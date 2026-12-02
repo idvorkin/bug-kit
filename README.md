@@ -320,8 +320,11 @@ With XcodeGen and a selected iOS simulator, run `scripts/test-ios-diagnostics.sh
 Host tests do not exercise the iOS UI. Typecheck it with an installed iOS SDK:
 
 ```sh
+modules="$(mktemp -d)"
+xcrun --sdk iphoneos swiftc -emit-module -module-name BugKitKeychain -swift-version 6 -target arm64-apple-ios17.0 \
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -emit-module-path "$modules/BugKitKeychain.swiftmodule" Sources/BugKitKeychain/*.swift
 xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -target arm64-apple-ios17.0 \
-  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Sources/BugKit/*.swift
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -I "$modules" Sources/BugKit/*.swift
 ```
 
 For device verification, shake, save with “Log it and another,” then save a second note. Confirm the listener receives two reports with their evidence. Record whether a fix was verified on the host, in a simulator or on a device; see the [test ladder](docs/ops/test-ladder.md).

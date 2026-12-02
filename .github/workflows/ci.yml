@@ -50,7 +50,9 @@ jobs:
           for spec in "iphoneos arm64-apple-ios17.0" "watchos arm64_32-apple-watchos10.0"; do
             set -- $spec
             sdk="$(xcrun --sdk "$1" --show-sdk-path)"
-            xcrun --sdk "$1" swiftc -emit-module -module-name BugKit -swift-version 6 -target "$2" -sdk "$sdk" \
+            xcrun --sdk "$1" swiftc -emit-module -module-name BugKitKeychain -swift-version 6 -target "$2" -sdk "$sdk" \
+              -emit-module-path "$out/$1/BugKitKeychain.swiftmodule" Sources/BugKitKeychain/*.swift
+            xcrun --sdk "$1" swiftc -emit-module -module-name BugKit -swift-version 6 -target "$2" -sdk "$sdk" -I "$out/$1" \
               -emit-module-path "$out/$1/BugKit.swiftmodule" Sources/BugKit/*.swift
             xcrun --sdk "$1" swiftc -typecheck -swift-version 6 -target "$2" -sdk "$sdk" -I "$out/$1" Tests/Adoption/*.swift
           done
@@ -60,8 +62,10 @@ jobs:
           sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
           out="$RUNNER_TEMP/extension"
           mkdir -p "$out"
+          xcrun --sdk iphoneos swiftc -emit-module -module-name BugKitKeychain -swift-version 6 -application-extension \
+            -target arm64-apple-ios17.0 -sdk "$sdk" -emit-module-path "$out/BugKitKeychain.swiftmodule" Sources/BugKitKeychain/*.swift
           xcrun --sdk iphoneos swiftc -emit-module -module-name BugKit -swift-version 6 -application-extension \
-            -target arm64-apple-ios17.0 -sdk "$sdk" -emit-module-path "$out/BugKit.swiftmodule" Sources/BugKit/*.swift
+            -target arm64-apple-ios17.0 -sdk "$sdk" -I "$out" -emit-module-path "$out/BugKit.swiftmodule" Sources/BugKit/*.swift
           xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -application-extension \
             -target arm64-apple-ios17.0 -sdk "$sdk" -I "$out" Tests/Adoption/ExtensionAdoption.swift
           cp Tests/Adoption/ExtensionUIUnavailable.swift.fixture "$out/ExtensionUIUnavailable.swift"
