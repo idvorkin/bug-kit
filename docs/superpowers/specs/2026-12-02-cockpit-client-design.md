@@ -9,10 +9,17 @@ Card's ledger sends one, and only Think a Card stops sending when the Cockpit re
 
 - **Nothing is lost offline.** A send made with no network, or while the Cockpit is down, waits and goes out when the
   Cockpit answers again, in the order it was made. Quitting the app does not lose it.
-- **Nothing is sent twice.** A send that reached the Cockpit is not repeated, even when the answer was lost on the way
-  back: every send carries its own idempotency key (`Idempotency-Key`), and a 409 for a repeat counts as delivered.
-  The Cockpit honouring that key per endpoint is a Cockpit change, asked for with each app's adoption; until then a
-  repeat after a lost answer can land twice, as it can today.
+- **Nothing is sent twice, to a Cockpit POST.** A send that reached the Cockpit is not done again, even when the
+  answer was lost on the way back. Every send carries its own idempotency key (`Idempotency-Key`), and the Cockpit
+  honours it on every POST (from 2026-12-02): a repeat of a send it took gets the first answer back, marked as a
+  replay, and the client counts that as delivered (and logs it as a replay). While the first attempt is still running
+  on the Cockpit, a repeat is answered 409: the send stays queued and the client backs off, as for a busy Cockpit.
+  Any other failure frees the key, so the retry runs again. The Cockpit keeps a key for 24 hours.
+- **One key, one body.** The key is a random UUID made with the send, never derived from the device or its address
+  (behind the Tailscale front door every device can look like one address). A send whose body changes before it goes
+  (edited or replaced) gets a new key, because the Cockpit answers a reused key with the first body's answer.
+- **Not covered.** The practice ledger (memdeck-ledger, on its own port), the whiteboard's suggest stream and board
+  asset uploads (PUT) don't take idempotency keys: a repeat there after a lost answer can still land twice.
 - **A refused key stops the sends, it does not spin.** When the Cockpit answers 401 or 403, the client stops sending,
   keeps what is waiting, and says the app needs pairing again. It starts again once the app has a new key.
 - **A busy Cockpit is waited on.** A 429 or 503 with Retry-After holds the outbox until that time.
@@ -35,7 +42,10 @@ carries the Origin of the Cockpit's address; a key, when there is one, goes as `
 ## Acceptance
 
 - A send made offline is delivered when the Cockpit is reachable again, in order, and only once.
-- The same send repeated after a lost answer carries the same idempotency key.
+- The same send repeated after a lost answer carries the same idempotency key; a 2xx replay of it is delivered and
+  logged as a replay.
+- 409 (the same key still running) keeps the send queued and backs off.
+- A changed or replaced body, or a different send under a waiting key, goes with a new key.
 - 401/403 keeps the outbox and reports "needs pairing"; nothing more is sent until a new key.
 - 429/503 with Retry-After holds sends until that time; no Retry-After holds for a short default.
 - 400/413/415/422 drops that one send and reports it; the rest go out.

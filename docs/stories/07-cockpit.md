@@ -12,7 +12,11 @@ Exercise Analyzer's workout sends.
 
 **Status**:
 - `CockpitClient` with `FileCockpitOutboxStore` (S6). Host: `CockpitClientTests` (offline then online, order, the lost-answer
-  repeat carrying one idempotency key, a file outbox surviving a new client). A device check is still to do, with the
+  repeat carrying one idempotency key, a file outbox surviving a new client).
+- Against the Cockpit's idempotency (cockpit a7f25ef): a 2xx `Idempotent-Replay` is delivered and logged as a replay,
+  409 keeps the send and backs off, a changed body gets a new key. Host: `CockpitClientTests`
+  (`testALostAnswerIsRepeatedWithTheSameKeyAndAReplayIsDelivered`, `testA409KeepsTheSendAndBacksOff`,
+  `testAChangedBodyGetsANewKey`). A device check is still to do, with the
   first app that adopts it.
 
 **Use Case**: as the person, I want what I did on the phone with no signal (a workout, a ledger entry, a reply) to reach
@@ -31,6 +35,17 @@ Scenario: The answer was lost
   Given A reached the Cockpit but its answer did not come back
   When the outbox is flushed again
   Then A is sent with the same idempotency key as before
+  And the Cockpit's replay of its first answer counts as delivered, logged as a replay
+
+Scenario: The first attempt is still running
+  Given A's first attempt has not finished on the Cockpit
+  When A is sent again and the Cockpit answers 409
+  Then A stays in the outbox and the client backs off before trying again
+
+Scenario: The body changed before it went
+  Given A waits in the outbox
+  When the app replaces A's body
+  Then the new body goes with a new idempotency key, never A's
 
 Scenario: The app was quit
   Given A waits in the outbox

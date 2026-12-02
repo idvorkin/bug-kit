@@ -955,4 +955,6 @@ stops with `.outboxUnavailable`. An outbox file that is not valid is moved aside
 once this way; the next call starts a new one. A `transport` of your own must not follow redirects.
 
 A report's `dropped` sends (400/413/415/422) are worth a session-log event or a `BugProblem`; `stopped.message` is the line to
-show. The log closure gets method, path, status, milliseconds and the send's id, never the key or a body.
+show. The log closure gets method, path, status (with "replay" when the Cockpit replayed an earlier answer),
+milliseconds and the send's id, never the key or a body. To change a waiting send, use `replace(id, json:)`: it keeps
+the send's place and gives it a new key, since the Cockpit answers a reused key with the first body's answer.

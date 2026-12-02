@@ -13,7 +13,10 @@ import Foundation
 public struct CockpitSend: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible,
   CustomReflectable
 {
-  /// The idempotency key: made once, sent with every attempt, so the Cockpit treats a repeat as already done.
+  /// The idempotency key: a random UUID made once, sent with every attempt, so the Cockpit replays its first answer
+  /// to a repeat. It belongs to this body: a changed send gets a new key (`CockpitClient.replace`), because the Cockpit
+  /// answers a reused key with the first body's answer. Random, never derived: behind the Tailscale front door every
+  /// device can look like one address.
   public let id: String
   public let method: String
   /// The path under the Cockpit's address, as "workout" or "events".
@@ -39,6 +42,14 @@ public struct CockpitSend: Codable, Equatable, Sendable, CustomStringConvertible
   public var debugDescription: String { description }
   public var customMirror: Mirror {
     Mirror(self, children: ["id": id, "method": method, "path": path, "bytes": body.count], displayStyle: .struct)
+  }
+
+  func sameContent(as other: CockpitSend) -> Bool {
+    method == other.method && path == other.path && contentType == other.contentType && body == other.body
+  }
+
+  func withNewKey() -> CockpitSend {
+    CockpitSend(method: method, path: path, contentType: contentType, body: body, createdAt: createdAt)
   }
 }
 
@@ -138,6 +149,8 @@ public enum CockpitStop: Equatable, Sendable {
 /// What one flush did.
 public struct CockpitFlushReport: Equatable, Sendable {
   public var delivered: [String] = []
+  /// Of `delivered`, those the Cockpit answered as a replay of an earlier attempt (`Idempotent-Replay: true`).
+  public var replayed: [String] = []
   /// Sends the Cockpit can never take (400/413/415/422): removed, by id and status.
   public var dropped: [CockpitDropped] = []
   public var waiting: Int = 0
@@ -204,11 +217,33 @@ public actor CockpitClient {
     loaded = sends
   }
 
-  /// Queues a send and keeps it on disk before anything goes out; `flush()` sends it.
+  /// Queues a send and keeps it on disk before anything goes out; `flush()` sends it. The same send queued twice is
+  /// kept once; a different send under a key already waiting gets a key of its own, so no key covers two bodies.
   @discardableResult
   public func enqueue(_ send: CockpitSend) throws -> CockpitSend {
-    try save(sends() + [send])
+    let waiting = try sends()
+    if let same = waiting.first(where: { $0.id == send.id }) {
+      if same.sameContent(as: send) { return same }
+      let renewed = send.withNewKey()
+      try save(waiting + [renewed])
+      return renewed
+    }
+    try save(waiting + [send])
     return send
+  }
+
+  /// Replaces a waiting send's body in its place in the queue, under a new key (the old key named the old body).
+  /// Returns nil when the send is no longer waiting (it went, or was dropped); queue the new body then.
+  @discardableResult
+  public func replace(_ id: String, json: Data) throws -> CockpitSend? {
+    var waiting = try sends()
+    guard let index = waiting.firstIndex(where: { $0.id == id }) else { return nil }
+    let old = waiting[index]
+    let renewed = CockpitSend(
+      method: old.method, path: old.path, contentType: old.contentType, body: json, createdAt: old.createdAt)
+    waiting[index] = renewed
+    try save(waiting)
+    return renewed
   }
 
   /// Queues a JSON body for `path` and returns the send (its id is the idempotency key).
@@ -261,21 +296,27 @@ public actor CockpitClient {
       let started = now()
       let status: Int?
       let retryAfter: String?
+      let replay: Bool
       do {
         let (_, response) = try await transport(Self.request(for: send, base: base, key: current))
         let http = response as? HTTPURLResponse
         status = http?.statusCode
         retryAfter = http?.value(forHTTPHeaderField: "Retry-After")
+        replay = http?.value(forHTTPHeaderField: "Idempotent-Replay")?.lowercased() == "true"
       } catch {
         status = nil
         retryAfter = nil
+        replay = false
       }
       let ms = Int((now().timeIntervalSince(started) * 1000).rounded())
-      log("cockpit send \(send.method) /\(send.path) \(status.map(String.init) ?? "no-answer") \(ms)ms id=\(send.id)")
+      let answer = status.map(String.init) ?? "no-answer"
+      let isReplay = replay && Self.outcome(status: status) == .delivered
+      log("cockpit send \(send.method) /\(send.path) \(answer)\(isReplay ? " replay" : "") \(ms)ms id=\(send.id)")
       switch Self.outcome(status: status) {
       case .delivered:
         report.stopped = remove(send)
         report.delivered.append(send.id)
+        if isReplay { report.replayed.append(send.id) }
       case .drop:
         report.stopped = remove(send)
         report.dropped.append(CockpitDropped(id: send.id, path: send.path, status: status ?? 0))
@@ -315,11 +356,14 @@ public actor CockpitClient {
 
   enum Outcome: Equatable { case delivered, drop, offline, needsPairing, busy, notTaken }
 
-  /// What an answer means for a send. 409 is "already done" (a repeat of an idempotency key).
+  /// What an answer means for a send. A 2xx replay (`Idempotent-Replay: true`) is the first answer to this key, so it
+  /// is delivered too. 409 is the same key still running on the Cockpit: keep the send and back off, the answer
+  /// will be replayed or the key released.
   static func outcome(status: Int?) -> Outcome {
     guard let status else { return .offline }
     switch status {
-    case 200..<300, 409: return .delivered
+    case 200..<300: return .delivered
+    case 409: return .busy
     case 400, 413, 415, 422: return .drop
     case 401, 403: return .needsPairing
     case 429, 503: return .busy

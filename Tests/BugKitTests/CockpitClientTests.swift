@@ -9,7 +9,8 @@ import XCTest
   import FoundationNetworking
 #endif
 
-/// A scripted Cockpit: answers in turn (a status, optional Retry-After, or `nil` for no answer) and records requests.
+/// A scripted Cockpit: answers in turn (a status with an optional Retry-After, or "replay" for
+/// `Idempotent-Replay: true`; `nil` for no answer) and records requests.
 private final class FakeCockpit: @unchecked Sendable {
   private let lock = NSLock()
   private var answers: [(Int, String?)?]
@@ -27,7 +28,11 @@ private final class FakeCockpit: @unchecked Sendable {
       }()
       guard let answer = answer ?? nil else { throw URLError(.notConnectedToInternet) }
       var headers: [String: String] = [:]
-      if let retry = answer.1 { headers["Retry-After"] = retry }
+      if answer.1 == "replay" {
+        headers["Idempotent-Replay"] = "true"
+      } else if let retry = answer.1 {
+        headers["Retry-After"] = retry
+      }
       let response = HTTPURLResponse(
         url: request.url!, statusCode: answer.0, httpVersion: "HTTP/1.1", headerFields: headers)!
       return (Data("{\"secret_reply\":true}".utf8), response)
@@ -130,15 +135,69 @@ final class CockpitClientTests: XCTestCase {
     XCTAssertEqual(keys, [a.id, a.id, b.id])
   }
 
-  // 060: the answer was lost; the repeat carries the same idempotency key, and 409 counts as done.
-  func testALostAnswerIsRepeatedWithTheSameKeyAndADuplicateIsDone() async throws {
-    let cockpit = FakeCockpit([nil, (409, nil)])
-    let sender = client(cockpit, key: Key(nil))
+  // 060: the answer was lost; the repeat carries the same key and the Cockpit replays the first answer.
+  func testALostAnswerIsRepeatedWithTheSameKeyAndAReplayIsDelivered() async throws {
+    let lines = Lines()
+    let cockpit = FakeCockpit([nil, (201, "replay")])
+    let sender = client(cockpit, key: Key(nil), lines: lines)
     let a = try await sender.enqueue(path: "events", json: body("A"))
     _ = await sender.flush()
     let report = await sender.flush()
     XCTAssertEqual(report.delivered, [a.id])
-    XCTAssertEqual(Set(cockpit.sent().map { $0.value(forHTTPHeaderField: "Idempotency-Key") }), [a.id])
+    XCTAssertEqual(report.replayed, [a.id])
+    XCTAssertEqual(report.waiting, 0)
+    XCTAssertEqual(cockpit.sent().map { $0.value(forHTTPHeaderField: "Idempotency-Key") }, [a.id, a.id])
+    XCTAssertTrue(lines.all.contains { $0.contains("201 replay") && $0.contains("id=\(a.id)") }, "\(lines.all)")
+  }
+
+  // 060: 409 is the same key still running on the Cockpit: the send stays queued and the client backs off.
+  func testA409KeepsTheSendAndBacksOff() async throws {
+    let clock = Clock()
+    let cockpit = FakeCockpit([(409, nil), (200, "replay")])
+    let sender = client(cockpit, key: Key(nil), clock: clock)
+    let a = try await sender.enqueue(path: "workout", json: body("A"))
+
+    let held = await sender.flush()
+    XCTAssertEqual(held.delivered, [])
+    XCTAssertEqual(held.waiting, 1)
+    XCTAssertEqual(held.stopped, .busy(until: clock.now.addingTimeInterval(30)))
+    let early = await sender.flush()
+    XCTAssertEqual(early.waiting, 1)
+    XCTAssertEqual(cockpit.sent().count, 1)
+
+    clock.now = clock.now.addingTimeInterval(31)
+    let done = await sender.flush()
+    XCTAssertEqual(done.delivered, [a.id])
+    XCTAssertEqual(cockpit.sent().map { $0.value(forHTTPHeaderField: "Idempotency-Key") }, [a.id, a.id])
+  }
+
+  // 060: a key never covers two bodies. A replaced body, or a different send under a waiting key, gets a new key.
+  func testAChangedBodyGetsANewKey() async throws {
+    let cockpit = FakeCockpit([])
+    let sender = client(cockpit, key: Key(nil))
+    let a = try await sender.enqueue(path: "workout", json: body("A"))
+    let b = try await sender.enqueue(path: "workout", json: body("B"))
+
+    let edited = try await sender.replace(a.id, json: body("A edited"))
+    XCTAssertNotNil(edited)
+    XCTAssertNotEqual(edited?.id, a.id)
+
+    // Re-queuing the identical send keeps one; a different body under b's key is given its own key.
+    let sameB = try await sender.enqueue(b)
+    XCTAssertEqual(sameB.id, b.id)
+    let clash = try await sender.enqueue(CockpitSend(id: b.id, path: "workout", body: body("C")))
+    XCTAssertNotEqual(clash.id, b.id)
+
+    let report = await sender.flush()
+    XCTAssertEqual(report.delivered, [edited!.id, b.id, clash.id])
+    let sent = cockpit.sent()
+    XCTAssertEqual(sent.map { $0.httpBody }, [body("A edited"), body("B"), body("C")])
+    XCTAssertEqual(Set(sent.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count, 3)
+    XCTAssertFalse(sent.contains { $0.value(forHTTPHeaderField: "Idempotency-Key") == a.id })
+    XCTAssertTrue(sent.allSatisfy { UUID(uuidString: $0.value(forHTTPHeaderField: "Idempotency-Key") ?? "") != nil })
+
+    let gone = try await sender.replace(a.id, json: body("late"))
+    XCTAssertNil(gone)
   }
 
   // 060: a quit keeps the outbox.
