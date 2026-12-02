@@ -2,12 +2,10 @@
 
 ### User Story 053:
 
-**Summary**: One table of keys drives the "?" sheet and the iPad's keyboard commands, so an app lists every key it answers in one place.
-
-**From**: Magic Monitor story 026 (the help card) and 062 (the iPad's bare keys); Audio Debugger story 016 (the key sheet, its iPad keyboard commands and the "Keys at a glance" check). Igor's shared-code list, item S8 (2026-12-02).
-
-**Status**:
-- Built: `KeyHelpTable`, `KeyHelpSection`, `KeyHelpEntry`, `KeyHelpCommand`, `KeyHelpSheet` and `KeyHelpCommandMenu` in BugKit. Host: `KeyHelpTests` (the table's rows, commands, markdown, problems; the commands' key equivalents). Typecheck: the iOS UI compiles. Device: still to do, when an app adopts it.
+- **Summary:** One table of keys drives the "?" sheet and the iPad's keyboard commands, so an app lists every key it answers in one place.
+- **From:** Magic Monitor story 026 (the help card) and 062 (the iPad's bare keys); Audio Debugger story 016 (the key sheet, its iPad keyboard commands and the "Keys at a glance" check). Igor's shared-code list, item S8 (2026-12-02).
+- **Status:**
+  - Built: `KeyHelpTable`, `KeyHelpSection`, `KeyHelpEntry`, `KeyHelpCommand`, `KeyHelpSheet` and `KeyHelpCommandMenu` in BugKit. Host: `KeyHelpTests` (the table's rows, commands, markdown, problems; the commands' key equivalents). Typecheck: the iOS UI compiles. Device: still to do, when an app adopts it.
 
 #### Use Case:
 
