@@ -789,6 +789,24 @@ What it needs, all of which an app that already has About and What's new has:
 `BugKitUpdates.check(cockpit:running:load:)` is the same comparison without the view, for a test or a status line.
 Host tests: `UpdatesTests`.
 
+
+### A Keychain item of your own (`BugKitKeychain`)
+
+For any other key (a cloud key, a ledger key), use `KeychainItem` from the `BugKitKeychain` product rather than raw
+`SecItem` calls. It is Foundation and Security only, so an app extension that must not link BugKit (a keyboard) can
+link it:
+
+```swift
+import BugKitKeychain
+
+let deepgram = KeychainItem(
+  service: "com.example.app.shared", account: "deepgram", accessGroup: appGroupID, accessibility: .afterFirstUnlock)
+try deepgram.write(string: key)  // updates in place; a refused write keeps the old value; "" removes it
+let key = deepgram.readString()  // nil when absent or unreadable (no Full Access, locked)
+```
+
+Errors are `KeychainError(call:status:)` and never carry the value. Host tests pass `backend: MemoryKeychain()`.
+
 ## Pair with the Cockpit
 
 Stories 042–045 (bug-kit #144). An app asks the Cockpit for its own key: Igor approves a card in his Inbox and the

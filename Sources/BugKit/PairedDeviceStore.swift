@@ -2,6 +2,7 @@
 // Igor's team names in its `keychain-access-groups` entitlement, so pairing in one app pairs them all, and Unpair in
 // one unpairs them all.
 
+import BugKitKeychain
 import Foundation
 #if canImport(Security)
   import Security
@@ -22,50 +23,28 @@ public protocol PairedDeviceStore: AnyObject {
   }
 
   public final class KeychainPairedDeviceStore: PairedDeviceStore {
-    private let query: [String: Any]
+    private let item: KeychainItem
 
     /// `accessGroup` is the shared group with the team prefix, as `ABCDE12345.com.idvorkin.paired-device`; nil keeps
     /// the item in the app's own group (a simulator build without the entitlement).
-    public init(accessGroup: String?) {
-      var query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "com.idvorkin.paired-device",
-        kSecAttrAccount as String: "device",
-        // On a Mac, the iOS-style Keychain, where access groups and "this device only" apply.
-        kSecUseDataProtectionKeychain as String: true,
-      ]
-      query[kSecAttrAccessGroup as String] = accessGroup
-      self.query = query
+    public init(accessGroup: String?, backend: KeychainBackend? = nil) {
+      item = KeychainItem(
+        service: "com.idvorkin.paired-device", account: "device", accessGroup: accessGroup, backend: backend)
     }
 
     public func load() -> PairedDevice? {
-      var item: CFTypeRef?
-      var lookup = query
-      lookup[kSecReturnData as String] = true
-      guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess,
-        let data = item as? Data
-      else {
-        return nil
-      }
-      return try? JSONDecoder().decode(PairedDevice.self, from: data)
+      item.read().flatMap { try? JSONDecoder().decode(PairedDevice.self, from: $0) }
     }
 
     /// Updates the item in place, so a refused save leaves the device paired as it was.
     public func save(_ device: PairedDevice) throws {
-      let values: [String: Any] = [
-        kSecValueData as String: try JSONEncoder().encode(device),
-        kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-      ]
-      let updated = SecItemUpdate(query as CFDictionary, values as CFDictionary)
-      if updated == errSecSuccess { return }
-      guard updated == errSecItemNotFound else {
-        throw PairedDeviceStoreFailed(call: "SecItemUpdate", status: updated)
+      let data = try JSONEncoder().encode(device)
+      do { try item.write(data) } catch let e as KeychainError {
+        throw PairedDeviceStoreFailed(call: e.call, status: e.status)
       }
-      let added = SecItemAdd(query.merging(values) { $1 } as CFDictionary, nil)
-      if added != errSecSuccess { throw PairedDeviceStoreFailed(call: "SecItemAdd", status: added) }
     }
 
-    public func remove() { SecItemDelete(query as CFDictionary) }
+    public func remove() { try? item.remove() }
   }
 #endif
 

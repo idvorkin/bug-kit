@@ -3,10 +3,8 @@
 // so the second app on a device reads what the first one made. Each app's key is an item in that app's own group,
 // so no other app can read it and each can be revoked alone.
 
+import BugKitKeychain
 import Foundation
-#if canImport(Security)
-  import Security
-#endif
 
 /// The shared identity. `insert` must never overwrite: two apps making the identity at once agree on the first.
 public protocol CockpitDeviceStore: AnyObject {
@@ -61,90 +59,67 @@ public struct CockpitStoreFailed: Error, CustomStringConvertible, Equatable {
 }
 
 #if canImport(Security)
-  /// Builds the base query for one generic-password item, in the data-protection Keychain on a Mac too.
-  private func itemQuery(service: String, account: String, accessGroup: String?) -> [String: Any] {
-    var query: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: service,
-      kSecAttrAccount as String: account,
-      kSecUseDataProtectionKeychain as String: true,
-    ]
-    query[kSecAttrAccessGroup as String] = accessGroup
-    return query
+  extension CockpitStoreFailed {
+    init(_ e: KeychainError) { self.init(call: e.call, status: e.status) }
   }
 
-  private func readItem(_ query: [String: Any]) -> Data? {
-    var item: CFTypeRef?
-    var lookup = query
-    lookup[kSecReturnData as String] = true
-    guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess else { return nil }
-    return item as? Data
-  }
-
-  /// The item's data, readable after the first unlock and never restored to another device.
-  private func thisDeviceOnly(_ data: Data) -> [String: Any] {
-    [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+  /// Runs a Keychain write, reporting a refusal as this store's own error type.
+  private func storeCall<T>(_ body: () throws -> T) throws -> T {
+    do { return try body() } catch let e as KeychainError { throw CockpitStoreFailed(e) }
   }
 
   public final class KeychainCockpitDeviceStore: CockpitDeviceStore {
-    private let query: [String: Any]
+    private let item: KeychainItem
 
     /// `accessGroup` is the shared group with the team prefix, as `<team-id>.com.idvorkin.paired-device` (the
     /// group `KeychainPairedDeviceStore` uses); nil keeps the item in the app's own group (a build without the
     /// entitlement, which then shares nothing).
-    public init(accessGroup: String?) {
-      query = itemQuery(service: "com.idvorkin.cockpit-device", account: "device", accessGroup: accessGroup)
+    public init(accessGroup: String?, backend: KeychainBackend? = nil) {
+      item = KeychainItem(
+        service: "com.idvorkin.cockpit-device", account: "device", accessGroup: accessGroup, backend: backend)
     }
 
     public func load() -> CockpitDevice? {
-      readItem(query).flatMap { try? JSONDecoder().decode(CockpitDevice.self, from: $0) }
+      item.read().flatMap { try? JSONDecoder().decode(CockpitDevice.self, from: $0) }
     }
 
     public func insert(_ device: CockpitDevice) throws -> Bool {
-      let values = thisDeviceOnly(try JSONEncoder().encode(device))
-      let added = SecItemAdd(query.merging(values) { $1 } as CFDictionary, nil)
-      if added == errSecDuplicateItem { return false }
-      if added != errSecSuccess { throw CockpitStoreFailed(call: "SecItemAdd", status: added) }
-      return true
+      let data = try JSONEncoder().encode(device)
+      return try storeCall { try item.insertIfAbsent(data) }
     }
 
     public func replace(_ device: CockpitDevice) throws {
-      let values: [String: Any] = [kSecValueData as String: try JSONEncoder().encode(device)]
-      let updated = SecItemUpdate(query as CFDictionary, values as CFDictionary)
-      if updated == errSecItemNotFound {
-        _ = try insert(device)
-      } else if updated != errSecSuccess {
-        throw CockpitStoreFailed(call: "SecItemUpdate", status: updated)
-      }
+      let data = try JSONEncoder().encode(device)
+      try storeCall { try item.write(data) }
     }
   }
 
   public final class KeychainCockpitKeyStore: CockpitKeyStore {
     private let accessGroup: String?
+    private let backend: KeychainBackend?
 
     /// `accessGroup` is this app's own group; nil (the usual) is the first group in the app's
     /// `keychain-access-groups`, which must be the app's own, never the shared one.
-    public init(accessGroup: String? = nil) { self.accessGroup = accessGroup }
+    public init(accessGroup: String? = nil, backend: KeychainBackend? = nil) {
+      self.accessGroup = accessGroup
+      self.backend = backend
+    }
 
-    private func query(_ app: String) -> [String: Any] {
-      itemQuery(service: "com.idvorkin.cockpit-key", account: app, accessGroup: accessGroup)
+    private func item(_ app: String) -> KeychainItem {
+      KeychainItem(service: "com.idvorkin.cockpit-key", account: app, accessGroup: accessGroup, backend: backend)
     }
 
     public func load(app: String) -> CockpitKey? {
-      readItem(query(app)).flatMap { try? JSONDecoder().decode(CockpitKey.self, from: $0) }
+      item(app).read().flatMap { try? JSONDecoder().decode(CockpitKey.self, from: $0) }
     }
 
     /// Updates in place, so a refused save leaves the old key as it was.
     public func save(_ key: CockpitKey, app: String) throws {
-      let values = thisDeviceOnly(try JSONEncoder().encode(key))
-      let updated = SecItemUpdate(query(app) as CFDictionary, values as CFDictionary)
-      if updated == errSecSuccess { return }
-      guard updated == errSecItemNotFound else { throw CockpitStoreFailed(call: "SecItemUpdate", status: updated) }
-      let added = SecItemAdd(query(app).merging(values) { $1 } as CFDictionary, nil)
-      if added != errSecSuccess { throw CockpitStoreFailed(call: "SecItemAdd", status: added) }
+      let data = try JSONEncoder().encode(key)
+      try storeCall { try item(app).write(data) }
     }
 
-    public func remove(app: String) { SecItemDelete(query(app) as CFDictionary) }
+    public func remove(app: String) { try? item(app).remove() }
   }
 #endif
 

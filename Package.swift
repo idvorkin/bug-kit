@@ -7,9 +7,14 @@ import PackageDescription
 let package = Package(
   name: "BugKit",
   platforms: [.iOS(.v17), .macOS(.v14), .watchOS(.v10)],
-  products: [.library(name: "BugKit", targets: ["BugKit"])],
+  products: [
+    .library(name: "BugKit", targets: ["BugKit"]),
+    // Foundation and Security only, so an app extension that must not link BugKit (a keyboard) can use it.
+    .library(name: "BugKitKeychain", targets: ["BugKitKeychain"]),
+  ],
   targets: [
-    .target(name: "BugKit"),
-    .testTarget(name: "BugKitTests", dependencies: ["BugKit"]),
+    .target(name: "BugKitKeychain"),
+    .target(name: "BugKit", dependencies: ["BugKitKeychain"]),
+    .testTarget(name: "BugKitTests", dependencies: ["BugKit", "BugKitKeychain"]),
   ]
 )

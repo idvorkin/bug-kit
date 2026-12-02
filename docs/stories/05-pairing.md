@@ -221,3 +221,36 @@ fallback.
 - **Scenario:** 90 days
 - **Given:** the key is 90 days old
 - **Then:** the app treats it as lapsed without waiting for a refusal.
+
+## One Keychain item type for every app (S4)
+
+### User Story 046:
+
+- **Summary:** Every app keeps its keys in the Keychain the same way, and a keyboard can read its shared key
+- **From:** Larry's shared-code review, S4 (Igor, 2026-12-02: "Do them all")
+- **Issues:** bead bug-s6t
+- **Status:** implemented on branch `s4-keychain-item` (`KeychainItem` in the new `BugKitKeychain` product;
+  `KeychainCockpitDeviceStore`, `KeychainCockpitKeyStore` and `KeychainPairedDeviceStore` now use it).
+  - Verified on the host by `KeychainItemTests`: every attribute name equals Apple's `Security` constant, and the
+    behaviour runs against `MemoryKeychain`. The pairing suites pass unchanged.
+  - Voice KB's shared key and Think a Card's ledger key adopt it in their own repos after this merges.
+
+#### Use Case:
+- **As** Igor
+- **I want** a key saved the same careful way in every app, including the voice keyboard's extension
+- **so that** a locked phone or a refused save never loses or garbles a key, and no app prints one
+
+#### Acceptance Criteria:
+- **Scenario:** Saving over an existing key
+- **Given:** an app already holds a key
+- **When:** it saves a new one and the Keychain refuses (the phone is locked)
+- **Then:** the old key is still there, and the error names only the Keychain call and its status, never the key.
+
+- **Scenario:** A keyboard extension reads the shared key
+- **Given:** the host app wrote a key into its App Group's Keychain group
+- **When:** the keyboard, with Allow Full Access, reads it
+- **Then:** it gets the key without linking BugKit, using only the small `BugKitKeychain` product.
+
+- **Scenario:** Saving a key that isn't there yet, or clearing one
+- **Then:** a first save adds it, a later save updates it in place, and an empty value removes it; removing one that
+  is absent is not an error.
