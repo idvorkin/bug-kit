@@ -45,7 +45,8 @@ carries the Origin of the Cockpit's address; a key, when there is one, goes as `
 
 ## Acceptance
 
-- A send made offline is delivered when the Cockpit is reachable again, in order, and only once.
+- A send made offline is delivered when the Cockpit is reachable again, in order; a repeat of a Cockpit POST within 24
+  hours is not done twice.
 - The same send repeated after a lost answer carries the same idempotency key; a 2xx replay of it is delivered and
   logged as a replay.
 - 409 (the same key still running) keeps the send queued and backs off.
