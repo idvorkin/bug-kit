@@ -167,7 +167,7 @@
     private let cockpit: URL?
     private let running: BugKitRunningBuild
     private let logger: BugLogger?
-    /// Settings-only (`init(logger:bundle:)`): with no `BugKitCockpitURL` in the Info.plist the row is not shown.
+    /// Settings-only (`init(logger:bundle:)`): with no usable `BugKitCockpitURL` the row is not shown.
     private let hideWithoutCockpit: Bool
 
     public init(cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil) {
@@ -175,7 +175,7 @@
     }
 
     /// Settings-only: the Cockpit comes from the app's Info.plist key `BugKitCockpitURL`
-    /// (`BugKitUpdates.cockpitURL(infoDictionary:)`); an app without the key shows no Updates row.
+    /// (`BugKitUpdates.cockpitURL(infoDictionary:)`); without a usable value it shows no Updates row.
     public init(logger: BugLogger? = nil, bundle: Bundle = .main) {
       self.cockpit = BugKitUpdates.cockpitURL(infoDictionary: bundle.infoDictionary ?? [:])
       self.running = BugKitRunningBuild(bundle: bundle); self.logger = logger; self.hideWithoutCockpit = true
