@@ -3,56 +3,76 @@
   import Foundation
   import Speech
 
-  /// Apple's recognizer, on the device when it supports that, behind the same calls as Deepgram. Asking for speech
-  /// permission is the app's job (a keyboard can't show that prompt); `start` throws `unavailable` without it.
+  /// Apple's on-device recognizer. Asking for speech permission is the app's job (a keyboard can't show that
+  /// prompt); `start` throws `unavailable` without it.
   @MainActor
   public final class AppleSpeechEngine: SpeechEngine {
+    @MainActor
+    private final class Session {
+      var request: SFSpeechAudioBufferRecognitionRequest?
+      var task: SFSpeechRecognitionTask?
+      var continuation: AsyncThrowingStream<SpeechSegment, Error>.Continuation?
+      var finishDeadline: ContinuousClock.Instant?
+      var outcome: Result<Void, Error>?
+
+      init(
+        request: SFSpeechAudioBufferRecognitionRequest,
+        continuation: AsyncThrowingStream<SpeechSegment, Error>.Continuation
+      ) {
+        self.request = request
+        self.continuation = continuation
+      }
+    }
+
     public nonisolated let name = "apple-speech"
     private let locale: Locale
     private let log: SpeechLog?
-    private var request: SFSpeechAudioBufferRecognitionRequest?
-    private var task: SFSpeechRecognitionTask?
-    private var continuation: AsyncThrowingStream<SpeechSegment, Error>.Continuation?
-    private var owner = UUID()
-    private var finishing = false
-    private let finishCap: Duration
+    private var session: Session?
 
-    public init(locale: Locale = .current, finishCap: Duration = .seconds(5), log: SpeechLog? = nil) {
-      self.locale = locale; self.finishCap = finishCap; self.log = log
+    public init(locale: Locale = .current, log: SpeechLog? = nil) {
+      self.locale = locale; self.log = log
     }
 
-    public func start() async throws -> AsyncThrowingStream<SpeechSegment, Error> {
-      await cancel()
+    public func start(credential _: (@Sendable () async throws -> SpeechCredential)?) async throws
+      -> AsyncThrowingStream<SpeechSegment, Error>
+    {
+      if let session { end(.failure(CancellationError()), session: session) }
+      session = nil
+      try Task.checkCancellation()
       guard SFSpeechRecognizer.authorizationStatus() == .authorized,
-        let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable
+        let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable,
+        recognizer.supportsOnDeviceRecognition
       else { throw SpeechEngineError.unavailable }
-      let generation = UUID()
-      owner = generation
       let request = SFSpeechAudioBufferRecognitionRequest()
       request.shouldReportPartialResults = true
-      request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-      self.request = request
-      finishing = false
+      request.requiresOnDeviceRecognition = true
       let (stream, continuation) = AsyncThrowingStream<SpeechSegment, Error>.makeStream(
-        bufferingPolicy: .bufferingNewest(64))
-      self.continuation = continuation
-      log?(
-        "speech.start",
-        ["engine": .mode("apple"), "on_device": .bool(request.requiresOnDeviceRecognition)])
-      task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-        let text = result?.bestTranscription.formattedString
-        let words = (result?.bestTranscription.segments ?? []).map {
-          SpeechWord(text: $0.substring, start: $0.timestamp, end: $0.timestamp + $0.duration)
+        bufferingPolicy: .bufferingOldest(64))
+      let session = Session(request: request, continuation: continuation)
+      self.session = session
+      log?("speech.start", ["engine": .mode("apple"), "on_device": .bool(true)])
+      session.task = recognizer.recognitionTask(with: request) { [weak self, weak session] result, error in
+        let segment = result.map {
+          SpeechSegment(
+            start: 0, text: $0.bestTranscription.formattedString, isFinal: $0.isFinal,
+            words: $0.bestTranscription.segments.compactMap {
+              guard $0.duration > 0 else { return nil }
+              return SpeechWord(text: $0.substring, start: $0.timestamp, end: $0.timestamp + $0.duration)
+            })
         }
-        let isFinal = result?.isFinal ?? false
         let failed = error != nil
+        let heardNothing = (error as NSError?).map {
+          $0.domain == "kAFAssistantErrorDomain" && [1110, 301].contains($0.code)
+        } ?? false
         Task { @MainActor in
-          guard let self, self.owner == generation else { return }
-          if let text { self.continuation?.yield(SpeechSegment(text: text, isFinal: isFinal, words: words)) }
-          if isFinal || (failed && self.finishing) {
-            self.continuation?.finish(); self.continuation = nil
+          guard let self, let session, let continuation = session.continuation else { return }
+          if let segment, case .dropped = continuation.yield(segment) {
+            self.end(.failure(SpeechEngineError.segmentOverflow), session: session)
           } else if failed {
-            self.continuation?.finish(throwing: SpeechEngineError.serviceError); self.continuation = nil
+            let endsQuietly = heardNothing && session.finishDeadline != nil
+            self.end(endsQuietly ? .success(()) : .failure(SpeechEngineError.serviceError), session: session)
+          } else if segment?.isFinal == true {
+            self.end(.success(()), session: session)
           }
         }
       }
@@ -60,38 +80,58 @@
     }
 
     public func appendAudio(_ pcm16: Data) async throws {
-      guard let request,
+      let frames = try SpeechAudio.frameCount(for: pcm16)
+      guard frames > 0 else { return }
+      guard let session, let request = session.request, session.finishDeadline == nil else {
+        throw SpeechEngineError.notStarted
+      }
+      guard let capacity = AVAudioFrameCount(exactly: frames),
         let format = AVAudioFormat(
           commonFormat: .pcmFormatInt16, sampleRate: SpeechAudio.sampleRate, channels: 1, interleaved: true),
-        let buffer = AVAudioPCMBuffer(
-          pcmFormat: format, frameCapacity: AVAudioFrameCount(pcm16.count / SpeechAudio.bytesPerSample)),
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity),
         let samples = buffer.int16ChannelData
-      else { throw SpeechEngineError.notStarted }
-      buffer.frameLength = buffer.frameCapacity
+      else { throw SpeechEngineError.invalidAudio }
+      buffer.frameLength = capacity
       pcm16.copyBytes(to: UnsafeMutableRawBufferPointer(start: samples[0], count: pcm16.count))
       request.append(buffer)
     }
 
     public func finish() async throws {
-      let generation = owner
-      finishing = true
-      request?.endAudio()
-      task?.finish()
+      guard let session else { return }
       let clock = ContinuousClock()
-      let deadline = clock.now.advanced(by: finishCap)
-      while owner == generation, continuation != nil, clock.now < deadline {
-        try await Task.sleep(for: .milliseconds(20))
+      do {
+        try Task.checkCancellation()
+        if session.finishDeadline == nil, let request = session.request {
+          session.finishDeadline = clock.now.advanced(by: .seconds(5))
+          request.endAudio()
+          session.task?.finish()
+        }
+        if let deadline = session.finishDeadline {
+          while session.outcome == nil, clock.now < deadline {
+            try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(20))))
+          }
+        }
+        try Task.checkCancellation()
+        end(.failure(SpeechEngineError.finishTimedOut), session: session)
+      } catch {
+        end(.failure(CancellationError()), session: session)
       }
-      guard owner == generation else { throw CancellationError() }
-      let timedOut = continuation != nil
-      await cancel()
-      if timedOut { throw SpeechEngineError.finishTimedOut }
+      try session.outcome?.get()
     }
 
     public func cancel() async {
-      owner = UUID()
-      task?.cancel(); task = nil; request = nil
-      continuation?.finish(); continuation = nil
+      if let session { end(.failure(CancellationError()), session: session) }
+    }
+
+    private func end(_ outcome: Result<Void, Error>, session: Session) {
+      guard let continuation = session.continuation else { return }
+      session.outcome = outcome
+      session.continuation = nil
+      session.task?.cancel(); session.task = nil; session.request = nil
+      switch outcome {
+      case .success: continuation.finish()
+      case .failure(let error): continuation.finish(throwing: error)
+      }
     }
   }
 #endif

@@ -343,20 +343,33 @@ import VoiceKit
 
 var options = DeepgramSpeechEngine.Options()
 options.finalization = .live            // or .service (exact, slower) or .forced(every: .seconds(1))
-let engine = DeepgramSpeechEngine(credential: { .apiKey(key) }, options: options) { event, fields in
+let engine = DeepgramSpeechEngine(options: options) { event, fields in
   log(event, fields)                      // counts, durations and modes only
 }
-let segments = try await engine.start()
-// feed 16 kHz mono PCM16 from your microphone: try await engine.appendAudio(pcm)
-for try await segment in segments { segment.isFinal ? commit(segment.text) : showPending(segment.text) }
-try await engine.finish()               // waits for the last words, at most `finishCap`
+let segments = try await engine.start { .apiKey(key) }
+let reader = Task { @MainActor in
+  for try await segment in segments { segment.isFinal ? commit(segment.text) : showPending(segment.text) }
+}
+do {
+  try await capturePCMUntilStopped { pcm16 in
+    try await engine.appendAudio(pcm16)
+  }
+  try await engine.finish()
+} catch {
+  await engine.cancel()
+  _ = await reader.result
+  throw error
+}
+try await reader.value
 ```
 
-- The key or token goes only into the WebSocket handshake (the `token` or `bearer` subprotocol), never the URL, a
-  log line or an error. VoiceKit never stores it; the caller passes it per session.
-- `AppleSpeechEngine` (iOS) takes the same calls; asking for speech permission stays with the app.
-- `SpeechTranscript` folds segments into one running text for callers that show a whole note.
-- Errors are `SpeechEngineError` and carry no words, reply body or key.
+- Your capture loop feeds 16 kHz mono PCM16 and returns after it has sent the last chunk. The five-second
+  `finish()` deadline covers the stop request and final results.
+- Pass a key or token to each Deepgram `start` call. VoiceKit sends it in the WebSocket handshake to
+  `api.deepgram.com` using the `token` or `bearer` subprotocol.
+- `AppleSpeechEngine` (iOS) uses `start()` and requires on-device recognition. The app requests speech permission.
+- Call `SpeechTranscript.update(segment)` for each segment to get the whole note.
+- Session failures use `SpeechEngineError` and carry no words, reply body or key. Cancellation uses `CancellationError`.
 - `SpeechInput` is the seam for step 2 (S5): a shared microphone input with the picker and route changes. Until then
   each app feeds audio itself.
 

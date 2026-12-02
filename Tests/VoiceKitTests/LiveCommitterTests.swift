@@ -5,8 +5,8 @@ import XCTest
 /// The oracle is Voice KB's live-mode rule as its research.md and issue #14 state it, with #14's recorded re-timing
 /// ("a: 6.12–6.28 → 6.20–6.36"), not the implementation.
 final class LiveCommitterTests: XCTestCase {
-  private func w(_ text: String, _ start: Double, _ end: Double) -> SpeechWord {
-    SpeechWord(text: text, start: start, end: end)
+  private func w(_ text: String, _ start: Double, _ end: Double, shown: String? = nil) -> DeepgramReply.Word {
+    DeepgramReply.Word(word: text, start: start, end: end, punctuated_word: shown)
   }
 
   func testAnInterimCommitsEveryWordButTheNewest() {
@@ -46,6 +46,17 @@ final class LiveCommitterTests: XCTestCase {
     XCTAssertEqual(second.committed.map(\.text), ["wait"])
   }
 
+  func testARetimedWordShownWithNewPunctuationOrCapitalsIsStillTheSameWord() {
+    for (isFinal, shown) in [(true, "a,"), (false, "A")] {
+      var committer = LiveCommitter()
+      _ = committer.take([w("give", 5.8, 6.05), w("a", 6.12, 6.28), w("wait", 6.4, 6.6)], isFinal: false)
+      let second = committer.take(
+        [w("give", 5.8, 6.05), w("a", 6.20, 6.40, shown: shown), w("wait", 6.45, 6.6), w("here", 6.7, 6.9)],
+        isFinal: isFinal)
+      XCTAssertEqual(second.committed.map(\.text), isFinal ? ["wait", "here"] : ["wait"])
+    }
+  }
+
   func testACommittedWordIsNeverTakenBack() {
     var committer = LiveCommitter()
     _ = committer.take([w("I", 0.1, 0.2), w("am", 0.3, 0.5), w("x", 0.6, 0.7)], isFinal: false)
@@ -57,11 +68,11 @@ final class LiveCommitterTests: XCTestCase {
 
   func testTheTranscriptNeverDuplicatesAReplayedFinal() {
     var transcript = SpeechTranscript()
-    _ = transcript.update(start: 0, text: "hello", isFinal: false)
-    _ = transcript.update(start: 0, text: "Hello there.", isFinal: true)
-    _ = transcript.update(start: 0, text: "Hello there.", isFinal: true)
-    let text = transcript.update(start: 2, text: "Next", isFinal: false)
+    _ = transcript.update(SpeechSegment(start: 0, text: "hello", isFinal: false))
+    _ = transcript.update(SpeechSegment(start: 0, text: "Hello there.", isFinal: true))
+    _ = transcript.update(SpeechSegment(start: 0, text: "Hello there.", isFinal: true))
+    let text = transcript.update(SpeechSegment(start: 2, text: "Next", isFinal: false))
     XCTAssertEqual(text, "Hello there. Next")
-    XCTAssertEqual(transcript.update(start: 0, text: "late interim", isFinal: false), "Hello there. Next")
+    XCTAssertEqual(transcript.update(SpeechSegment(start: 0, text: "late interim", isFinal: false)), "Hello there. Next")
   }
 }

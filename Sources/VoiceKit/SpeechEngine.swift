@@ -5,8 +5,11 @@ import Foundation
 public enum SpeechAudio {
   public static let sampleRate = 16_000.0
   public static let bytesPerSample = 2
-  /// Seconds of audio in a buffer of this format.
-  public static func seconds(of pcm16: Data) -> Double { Double(pcm16.count / bytesPerSample) / sampleRate }
+
+  static func frameCount(for pcm16: Data) throws -> Int {
+    guard pcm16.count.isMultiple(of: bytesPerSample) else { throw SpeechEngineError.invalidAudio }
+    return pcm16.count / bytesPerSample
+  }
 }
 
 /// One word with its time in the audio, when the engine knows it.
@@ -20,11 +23,29 @@ public struct SpeechWord: Equatable, Sendable {
 /// What an engine reports: either an interim guess, which a later segment replaces, or final words, which never
 /// change. `words` is empty when the engine has no word times.
 public struct SpeechSegment: Equatable, Sendable {
+  public let start: Double
   public let text: String
   public let isFinal: Bool
   public let words: [SpeechWord]
-  public init(text: String, isFinal: Bool, words: [SpeechWord] = []) {
-    self.text = text; self.isFinal = isFinal; self.words = words
+  let sliceStart: Double
+
+  public init(start: Double, text: String, isFinal: Bool, words: [SpeechWord] = []) {
+    self.init(start: start, sliceStart: start, text: text, isFinal: isFinal, words: words)
+  }
+
+  init(start: Double, sliceStart: Double, text: String, isFinal: Bool, words: [SpeechWord]) {
+    self.start = start; self.sliceStart = sliceStart; self.text = text; self.isFinal = isFinal; self.words = words
+  }
+}
+
+public enum SpeechCredential: Sendable {
+  case apiKey(String)
+  case accessToken(String)
+
+  var value: String {
+    switch self {
+    case .apiKey(let value), .accessToken(let value): value
+    }
   }
 }
 
@@ -33,26 +54,35 @@ public struct SpeechSegment: Equatable, Sendable {
 /// `SpeechEngineError.finishTimedOut`); `cancel` drops everything at once. Both end the segment stream.
 public protocol SpeechEngine: Sendable {
   var name: String { get }
-  func start() async throws -> AsyncThrowingStream<SpeechSegment, Error>
+  func start(credential: (@Sendable () async throws -> SpeechCredential)?) async throws
+    -> AsyncThrowingStream<SpeechSegment, Error>
   func appendAudio(_ pcm16: Data) async throws
   func finish() async throws
   func cancel() async
 }
 
+extension SpeechEngine {
+  public func start() async throws -> AsyncThrowingStream<SpeechSegment, Error> {
+    try await start(credential: nil)
+  }
+}
+
 /// Errors carry no words, no service reply and no key, so they are safe to log, show and file.
 public enum SpeechEngineError: Error, Equatable, LocalizedError, Sendable {
-  case notStarted, invalidEndpoint, missingCredential, serviceError, unreadableReply, connectionLost, finishTimedOut
+  case notStarted, invalidAudio, missingCredential, serviceError, unreadableReply, connectionLost, finishTimedOut
+  case segmentOverflow
   case unavailable
 
   public var errorDescription: String? {
     switch self {
     case .notStarted: "Speech recognition has not started"
-    case .invalidEndpoint: "The speech service needs a secure WebSocket endpoint"
-    case .missingCredential: "The speech service has no key"
+    case .invalidAudio: "Speech audio must contain complete PCM16 samples"
+    case .missingCredential: "The speech service could not obtain a credential"
     case .serviceError: "The speech service reported an error"
     case .unreadableReply: "The speech service returned an unreadable reply"
     case .connectionLost: "The connection to the speech service was lost"
     case .finishTimedOut: "The speech service did not finish in time"
+    case .segmentOverflow: "The speech transcript consumer could not keep up"
     case .unavailable: "Speech recognition is not available on this device"
     }
   }

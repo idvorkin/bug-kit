@@ -14,8 +14,8 @@ it (bug-kit#26). Design: [../superpowers/specs/2026-12-02-voicekit-design.md](..
   `DeepgramDictationProvider` (story 004)
 - **Status:** VoiceKit's `SpeechEngine`, `DeepgramSpeechEngine` and `AppleSpeechEngine`, in 1ac7dcd.
   - Verified on the host by `DeepgramSpeechEngineTests` against a fake socket replaying Deepgram frames: the
-    handshake (the key only as the `token` subprotocol, never in the URL), interim and final results with their
-    words, stop sending CloseStream and ending on Metadata, and a stop that never hears back ending after its cap.
+    socket factory receives the key separately from the Listen URL. The tests also cover interim and final
+    results with word timing, CloseStream followed by Metadata, and the deadline for the stop request and drain.
   - Typecheck: VoiceKit compiles for iOS with the app-extension restriction on, and an extension consumer
     (`Tests/Adoption/VoiceKitExtensionAdoption.swift`) typechecks against it in CI.
   - Not yet run: a real Deepgram session from an app or keyboard (the first adopter, Voice KB, verifies it on the
@@ -49,7 +49,7 @@ Scenario: A keyboard can use it
 - **Status:** `DeepgramSpeechEngine.Finalization` (`.service`, `.live`, `.forced(every:)`), in 1ac7dcd.
   - Verified on the host by `LiveCommitterTests` (holdback of one word; a committed word re-timed by the service
     is not written again; nothing committed is taken back; everything commits at the final) and by
-    `DeepgramSpeechEngineTests` (forced mode sends Finalize while audio flows and stops after stop).
+    `DeepgramSpeechEngineTests` (forced mode interleaves Finalize with PCM and stops at CloseStream).
   - Not yet run: the latency numbers on Igor's phone (Voice KB's phase 0).
 
 #### Use Case:
