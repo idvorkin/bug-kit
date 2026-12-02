@@ -170,6 +170,7 @@ These commands need no feature flag. Run the listener at least once to populate 
 | What's new | Add the `scripts/whats-new.sh` build phase, load `WhatsNewSeen.bundledFeed()`, then display `WhatsNewRow` / `WhatsNewView`; see the [complete setup](docs/integration.md). |
 | Updates (iOS) | Add `BugKitUpdatesLink(cockpit:logger:)` next to `BugKitAboutLink()` in Settings; it needs the About commit key, the What's new feed and a Cockpit serving `/builds/index.json`. See [Updates](docs/integration.md#updates). |
 | Pair with the Cockpit | Create `CockpitPairing(request: .current(app:appLabel:scopes:), devices: KeychainCockpitDeviceStore(accessGroup:), keys: KeychainCockpitKeyStore())` and call `pair(cockpit:onWaiting:)`. Igor approves a card in his Inbox, and the app keeps its own key. The device identity and the Cockpit's address are shared through the `com.idvorkin.paired-device` Keychain group, which needs an entitlement. See [Cockpit pairing](docs/integration.md#pair-with-the-cockpit). |
+| Your own Keychain item, readable from an extension | Link the `BugKitKeychain` product (no BugKit needed) and use `KeychainItem`. See [a Keychain item of your own](docs/integration.md#a-keychain-item-of-your-own-bugkitkeychain). |
 | Log retention | Call `BugStore().pruneLogs(logger: log.logger)` at launch. Add `keepNewest: 20` for a count cap; logs named by reports remain protected. |
 
 For CloudKit troubleshooting, add `--diagnostics` to the signed Mac reader for local full-error inspection.

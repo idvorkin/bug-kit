@@ -369,7 +369,7 @@ let reporter = BugReporter(
 
 Keep report paths relative to this `documents` root. Add `"app_group": "group.com.example.myapp"` to this app's listener entry; it then pulls the group's `Documents` through `appGroupDataContainer`, including logs and crash evidence. Existing entries without `app_group` still pull the app container. [Listener configuration](ops/listener.md#configure) includes the full entry and backfill commands.
 
-For memory-constrained keyboard extensions, link BugKit into the **host target only**: leave it out of the extension's package dependencies and Link Binary With Libraries phase (with XcodeGen, list `- package: BugKit` under the host's `dependencies` only), and keep the extension's existing minimal evidence writer. The host can read or attach that evidence through its hooks. Use distinct filenames or process prefixes for host and extension logs; this directory example does not establish cross-process safety for shared log/crash writers.
+For memory-constrained keyboard extensions, link BugKit into the **host target only**: leave it out of the extension's package dependencies and Link Binary With Libraries phase (with XcodeGen, list `- package: BugKit` under the host's `dependencies` only; the extension may link the separate [`BugKitKeychain`](#a-keychain-item-of-your-own-bugkitkeychain) product), and keep the extension's existing minimal evidence writer. The host can read or attach that evidence through its hooks. Use distinct filenames or process prefixes for host and extension logs; this directory example does not establish cross-process safety for shared log/crash writers.
 
 An extension that does have room can link BugKit: `BugReport`, `BugStore`, `BugReportWriter` and `SessionLog` compile with `APPLICATION_EXTENSION_API_ONLY = YES`. `BugReporter`, `BugReportSheet`, `BugReportButton` and `.bugReporting` use `UIApplication` and are unavailable in iOS application extensions, so using them there is a compile error. CI compiles an extension consumer of the model and store, and checks that one constructing `BugReporter` is rejected. Extension-safe does not mean small: host-only linking is still the setup for a 20 MB keyboard budget.
 
@@ -789,19 +789,18 @@ What it needs, all of which an app that already has About and What's new has:
 `BugKitUpdates.check(cockpit:running:load:)` is the same comparison without the view, for a test or a status line.
 Host tests: `UpdatesTests`.
 
-
 ### A Keychain item of your own (`BugKitKeychain`)
 
 For any other key (a cloud key, a ledger key), use `KeychainItem` from the `BugKitKeychain` product rather than raw
 `SecItem` calls. It is Foundation and Security only, so an app extension that must not link BugKit (a keyboard) can
-link it:
+link it. With XcodeGen, add `{ package: BugKit, product: BugKitKeychain }` to that target's `dependencies`:
 
 ```swift
 import BugKitKeychain
 
 let deepgram = KeychainItem(
   service: "com.example.app.shared", account: "deepgram", accessGroup: appGroupID, accessibility: .afterFirstUnlock)
-try deepgram.write(string: key)  // updates in place; a refused write keeps the old value; "" removes it
+try deepgram.write(string: newKey)  // updates in place; a refused write keeps the old value; "" removes it
 let key = deepgram.readString()  // nil when absent or unreadable (no Full Access, locked)
 ```
 
