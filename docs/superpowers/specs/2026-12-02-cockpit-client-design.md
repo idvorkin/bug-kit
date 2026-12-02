@@ -14,10 +14,14 @@ Card's ledger sends one, and only Think a Card stops sending when the Cockpit re
   honours it on every POST (from 2026-12-02): a repeat of a send it took gets the first answer back, marked as a
   replay, and the client counts that as delivered (and logs it as a replay). While the first attempt is still running
   on the Cockpit, a repeat is answered 409: the send stays queued and the client backs off, as for a busy Cockpit.
-  Any other failure frees the key, so the retry runs again. The Cockpit keeps a key for 24 hours.
+  Any other failure frees the key, so the retry runs again. The Cockpit keeps a key for 24 hours: a lost
+  answer retried later than that can land twice.
 - **One key, one body.** The key is a random UUID made with the send, never derived from the device or its address
-  (behind the Tailscale front door every device can look like one address). A send whose body changes before it goes
-  (edited or replaced) gets a new key, because the Cockpit answers a reused key with the first body's answer.
+  (behind the Tailscale front door every device can look like one address). An app cannot choose it. A waiting
+  send whose body changes (edited or replaced) gets a new key, because the Cockpit answers a reused key with the first
+  body's answer; the same body keeps its key. A replace waits for a running flush, so a send on the wire is never
+  swapped. If an earlier attempt's answer was lost, the Cockpit may already have the old body, and the new one then
+  lands beside it.
 - **Not covered.** The practice ledger (memdeck-ledger, on its own port), the whiteboard's suggest stream and board
   asset uploads (PUT) don't take idempotency keys: a repeat there after a lost answer can still land twice.
 - **A refused key stops the sends, it does not spin.** When the Cockpit answers 401 or 403, the client stops sending,

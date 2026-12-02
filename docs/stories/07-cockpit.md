@@ -5,7 +5,8 @@ Stories 060–069: one client every app uses to send to the Cockpit, with its ad
 
 ## 060: A send made offline goes out later, in order, once
 
-**Summary**: a send the Cockpit could not take now waits on disk and goes out when it answers, in order, never twice.
+**Summary**: a send the Cockpit could not take now waits on disk and goes out when it answers, in order. A repeat to a
+Cockpit POST within 24 hours is not done twice.
 
 **From**: S6 of the shared-code list (Igor, 2026-12-02, Cockpit thread igor2-88g.1989); Think a Card's ledger outbox;
 Exercise Analyzer's workout sends.
@@ -16,11 +17,12 @@ Exercise Analyzer's workout sends.
 - Against the Cockpit's idempotency (cockpit a7f25ef): a 2xx `Idempotent-Replay` is delivered and logged as a replay,
   409 keeps the send and backs off, a changed body gets a new key. Host: `CockpitClientTests`
   (`testALostAnswerIsRepeatedWithTheSameKeyAndAReplayIsDelivered`, `testA409KeepsTheSendAndBacksOff`,
-  `testAChangedBodyGetsANewKey`). A device check is still to do, with the
+  `testAChangedBodyGetsANewKey`, `testReplacingASendOnTheWireDoesNotSendBothBodies`,
+  `testReplacingWithTheSameBodyKeepsTheKey`). A device check is still to do, with the
   first app that adopts it.
 
-**Use Case**: as the person, I want what I did on the phone with no signal (a workout, a ledger entry, a reply) to reach
-the Cockpit later without my doing anything, so nothing I did is lost and nothing shows up twice.
+**Use Case**: as the person, I want what I did on the phone with no signal (a workout, a reply) to reach the Cockpit
+later without my doing anything, so nothing I did is lost, and a repeat within 24 hours does not show up twice.
 
 **Acceptance Criteria**:
 ```gherkin
@@ -46,6 +48,16 @@ Scenario: The body changed before it went
   Given A waits in the outbox
   When the app replaces A's body
   Then the new body goes with a new idempotency key, never A's
+
+Scenario: The body changed while it was being sent
+  Given A is on its way to the Cockpit
+  When the app replaces A's body and the Cockpit takes A
+  Then only A is sent, and the app is told A is no longer waiting
+
+Scenario: The body was replaced with the same body
+  Given A's answer was lost and A waits in the outbox
+  When the app replaces A's body with the same body
+  Then A is sent with the same idempotency key as before
 
 Scenario: The app was quit
   Given A waits in the outbox

@@ -1,6 +1,6 @@
 //  CockpitClient (S6, stories 060–064): the one place an app sends to the Cockpit. It owns the Cockpit's address, the
-//  app's key (when it has one) and an outbox: a send that cannot go now waits on disk and goes out later, in order,
-//  never twice. It is also the one place that decides what the Cockpit's answer means for a send. Foundation only, so
+//  app's key (when it has one) and an outbox: a send that cannot go now waits on disk and goes out later, in order.
+//  A repeat carries the same idempotency key, which a Cockpit POST honours for 24 hours. It is also the one place that decides what the Cockpit's answer means for a send. Foundation only, so
 //  it builds in an app extension and on Linux; the key and the bodies never reach a log, an error or a description.
 
 import Foundation
@@ -13,8 +13,8 @@ import Foundation
 public struct CockpitSend: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible,
   CustomReflectable
 {
-  /// The idempotency key: a random UUID made once, sent with every attempt, so the Cockpit replays its first answer
-  /// to a repeat. It belongs to this body: a changed send gets a new key (`CockpitClient.replace`), because the Cockpit
+  /// The idempotency key: a random UUID made once, sent with every attempt, so a Cockpit POST
+  /// replays its first answer to a repeat within 24 hours. It belongs to this body: a changed send gets a new key (`CockpitClient.replace`), because the Cockpit
   /// answers a reused key with the first body's answer. Random, never derived: behind the Tailscale front door every
   /// device can look like one address.
   public let id: String
@@ -26,8 +26,16 @@ public struct CockpitSend: Codable, Equatable, Sendable, CustomStringConvertible
   public let createdAt: Date
 
   public init(
-    id: String = UUID().uuidString, method: String = "POST", path: String,
-    contentType: String = "application/json", body: Data, createdAt: Date = Date()
+    method: String = "POST", path: String, contentType: String = "application/json", body: Data,
+    createdAt: Date = Date()
+  ) {
+    self.init(
+      id: UUID().uuidString, method: method, path: path, contentType: contentType, body: body, createdAt: createdAt)
+  }
+
+  init(
+    id: String, method: String = "POST", path: String, contentType: String = "application/json", body: Data,
+    createdAt: Date = Date()
   ) {
     self.id = id
     self.method = method
@@ -124,7 +132,7 @@ public enum CockpitStop: Equatable, Sendable {
   case offline
   /// 401 or 403: the key was refused. Nothing is sent until the app has another key.
   case needsPairing(status: Int)
-  /// 429 or 503, or a hold not over yet: nothing is sent before `until`.
+  /// 409, 429 or 503, or a hold not over yet: nothing is sent before `until`.
   case busy(until: Date)
   /// Any other answer, as a 404 (the Cockpit does not take this yet), a redirect or a 500: held for the default time.
   case notTaken(status: Int, until: Date)
@@ -149,8 +157,6 @@ public enum CockpitStop: Equatable, Sendable {
 /// What one flush did.
 public struct CockpitFlushReport: Equatable, Sendable {
   public var delivered: [String] = []
-  /// Of `delivered`, those the Cockpit answered as a replay of an earlier attempt (`Idempotent-Replay: true`).
-  public var replayed: [String] = []
   /// Sends the Cockpit can never take (400/413/415/422): removed, by id and status.
   public var dropped: [CockpitDropped] = []
   public var waiting: Int = 0
@@ -233,12 +239,16 @@ public actor CockpitClient {
   }
 
   /// Replaces a waiting send's body in its place in the queue, under a new key (the old key named the old body).
-  /// Returns nil when the send is no longer waiting (it went, or was dropped); queue the new body then.
+  /// A flush that is running ends first; the same body keeps its key. Returns nil when the send is no longer waiting:
+  /// it was delivered or dropped, and queuing the new body then makes a second send. If an earlier attempt's answer was
+  /// lost, the Cockpit may already have the old body, and the new one lands beside it.
   @discardableResult
-  public func replace(_ id: String, json: Data) throws -> CockpitSend? {
+  public func replace(_ id: String, json: Data) async throws -> CockpitSend? {
+    while let flushing { _ = await flushing.value }
     var waiting = try sends()
     guard let index = waiting.firstIndex(where: { $0.id == id }) else { return nil }
     let old = waiting[index]
+    if old.body == json { return old }
     let renewed = CockpitSend(
       method: old.method, path: old.path, contentType: old.contentType, body: json, createdAt: old.createdAt)
     waiting[index] = renewed
@@ -316,7 +326,6 @@ public actor CockpitClient {
       case .delivered:
         report.stopped = remove(send)
         report.delivered.append(send.id)
-        if isReplay { report.replayed.append(send.id) }
       case .drop:
         report.stopped = remove(send)
         report.dropped.append(CockpitDropped(id: send.id, path: send.path, status: status ?? 0))

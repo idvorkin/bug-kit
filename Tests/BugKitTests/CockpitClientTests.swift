@@ -144,7 +144,6 @@ final class CockpitClientTests: XCTestCase {
     _ = await sender.flush()
     let report = await sender.flush()
     XCTAssertEqual(report.delivered, [a.id])
-    XCTAssertEqual(report.replayed, [a.id])
     XCTAssertEqual(report.waiting, 0)
     XCTAssertEqual(cockpit.sent().map { $0.value(forHTTPHeaderField: "Idempotency-Key") }, [a.id, a.id])
     XCTAssertTrue(lines.all.contains { $0.contains("201 replay") && $0.contains("id=\(a.id)") }, "\(lines.all)")
@@ -198,6 +197,44 @@ final class CockpitClientTests: XCTestCase {
 
     let gone = try await sender.replace(a.id, json: body("late"))
     XCTAssertNil(gone)
+  }
+
+  // 060: an edit that keeps the body (an autosave) keeps the key, so a lost answer is still replayed.
+  func testReplacingWithTheSameBodyKeepsTheKey() async throws {
+    let cockpit = FakeCockpit([nil, (200, "replay")])
+    let sender = client(cockpit, key: Key(nil))
+    let a = try await sender.enqueue(path: "workout", json: body("A"))
+    _ = await sender.flush()
+    let same = try await sender.replace(a.id, json: body("A"))
+    XCTAssertEqual(same, a)
+    _ = await sender.flush()
+    XCTAssertEqual(cockpit.sent().map { $0.value(forHTTPHeaderField: "Idempotency-Key") }, [a.id, a.id])
+  }
+
+  // 060: a send on the wire is not swapped: the Cockpit takes the old body, and the edit is told so.
+  func testReplacingASendOnTheWireDoesNotSendBothBodies() async throws {
+    let cockpit = FakeCockpit([])
+    let started = Gate()
+    let gate = Gate()
+    let transport = cockpit.transport
+    let sender = CockpitClient(
+      base: base, key: { nil }, store: MemoryCockpitOutboxStore(),
+      transport: { request in
+        await started.open()
+        await gate.wait()
+        return try await transport(request)
+      })
+    let a = try await sender.enqueue(path: "workout", json: body("A"))
+    async let flushed = sender.flush()
+    await started.wait()
+    async let edited = sender.replace(a.id, json: body("A edited"))
+    try await Task.sleep(nanoseconds: 100_000_000)
+    await gate.open()
+    let report = await flushed
+    let replaced = try await edited
+    XCTAssertEqual(report.delivered, [a.id])
+    XCTAssertNil(replaced)
+    XCTAssertEqual(cockpit.sent().map(\.httpBody), [body("A")])
   }
 
   // 060: a quit keeps the outbox.
