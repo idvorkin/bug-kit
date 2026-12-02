@@ -14,6 +14,9 @@
 #   --force    copy even when the folder already has that file (otherwise it is only touched, so it sorts newest)
 #   --dry-run  say what it would publish; copy nothing
 #
+# Every ssh and scp runs within OTA_REMOTE_TIMEOUT seconds (default 120): a pending Tailscale SSH check otherwise hangs
+# it forever. Past the limit it says so and exits 75; the device install has already happened.
+#
 # Where: OTA_HOST and OTA_DIR, else "ota": {"host", "dir"} at the top of ~/.config/bug-kit/apps.json
 # (BUG_KIT_CONFIG). Neither: it says so and exits 0, publishing nothing. OTA_UPLOAD=0 turns it off.
 # A build from uncommitted changes is published as <prefix>-<sha8>-dirty.ipa, replacing the last one of that name, so
@@ -76,7 +79,10 @@ sha=${commit:0:8}
 file=$name-$sha$([ "$dirty" = 1 ] && echo -dirty).ipa
 published=$dir/$file
 
-remote=(ssh -o BatchMode=yes -o ConnectTimeout=15 -- "$host")
+limit=${OTA_REMOTE_TIMEOUT:-120}
+[[ "$limit" =~ ^[1-9][0-9]*$ ]] || { echo "ota-upload: OTA_REMOTE_TIMEOUT must be a positive number of seconds" >&2; exit 64; }
+capped() { timeout -s KILL "${limit}s" "$@"; }
+remote=(capped ssh -o BatchMode=yes -o ConnectTimeout=15 -- "$host")
 q() { printf "'%s'" "${1//\'/\'\"\'\"\'}"; }
 if [ "$dry" = 1 ]; then
   echo "ota-upload: dry run: would package $app as $host:$published"
@@ -98,9 +104,18 @@ sum=$(shasum -a 256 "$tmp/pkg.ipa" | cut -c1-16)
 size=$(($(stat -f %z "$tmp/pkg.ipa") / 1048576))
 stage="$dir/.$file.$$.$RANDOM.part"
 t0=$(date +%s)
-if ! scp -q -o BatchMode=yes -o ConnectTimeout=15 -- "$tmp/pkg.ipa" "$host:$stage" ||
-  ! "${remote[@]}" "mv -f -- $(q "$stage") $(q "$published")"; then
+capped scp -q -o BatchMode=yes -o ConnectTimeout=15 -- "$tmp/pkg.ipa" "$host:$stage"
+rc=$?
+if [ "$rc" -eq 0 ]; then
+  "${remote[@]}" "mv -f -- $(q "$stage") $(q "$published")"
+  rc=$?
+fi
+if [ "$rc" -ne 0 ]; then
   "${remote[@]}" "rm -f -- $(q "$stage")" >/dev/null 2>&1 || :
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    note "the copy of $file to $host didn't finish within ${limit}s (a pending Tailscale SSH check?); nothing replaced"
+    exit 75
+  fi
   note "the copy of $file to $host failed; nothing replaced"
   exit 1
 fi

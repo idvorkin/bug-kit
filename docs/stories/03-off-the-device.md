@@ -247,3 +247,43 @@ Part of the [BugKit stories](README.md).
 - **Given:** any build, keyed or not
 - **When:** its output says "No Accounts", or an unkeyed or failed build says "Failed to load credentials"
 - **Then:** the guard exits 78 and nothing is installed or retried; a keyed build that succeeded despite "Failed to load credentials" (xcodebuild logs it on a locked Mac) goes on
+
+### User Story 048:
+
+- **Summary:** One copy of the release scripts publishes any app over the air, with a build number every build carries
+- **From:** Igor, 2026-12-02 ("Do them all", recommendation S3 on Larry's shared-code page: the apps each had their own
+  asc-key, stamp-build-number, check-build-numbers and ota scripts; Magic Monitor and Audio Debugger were stuck at
+  build 1); the gotchas that hit on 2026-12-01: a stale SwiftPM checkout's signing guard (EA bead ea-d72), a copy hung
+  on a Tailscale SSH check, macOS's bash 3.2 silently loading no key
+- **Status:** Host tests (`scripts/tests/test_release_scripts.py`, under `/bin/bash` 3.2 with fake xcodebuild, lockf,
+  ssh and scp; `test_ota_upload.py` for the bounded copy). Not yet run against a real app: each app's switch-over PR
+  is the device check.
+
+**As** the person who installs every app from the builds page, **I want** each app's `just ota` to be the same
+shared script and every build to carry the commit count as its build number, **so that** any app publishes the same
+way, on a locked Mac, and a newer build always shows a bigger number.
+
+#### Acceptance Criteria:
+
+- **Given:** an app's checkout at a committed HEAD and an App Store Connect key configured
+- **When:** its `just ota` runs `ota-build.sh`
+- **Then:** the packages are resolved first, the archive and a development-only export are signed with the key through
+  the signing guard, every bundle carries the commit count, the package names this commit, and
+  `<name>-<sha8>.ipa` is on the builds page
+
+- **Given:** uncommitted build inputs, a required key that is missing, bundles that disagree, or a package that names
+  another commit
+- **When:** `ota-build.sh` runs
+- **Then:** it stops before copying anything and says why (65, 78 or 1)
+
+- **Given:** the copy to the builds host hangs (a pending Tailscale SSH check)
+- **When:** the time limit passes
+- **Then:** it stops, says the package is built and where, and exits 75; `ota-upload.sh` does the same
+
+- **Given:** a build where the commits can't be counted (a shallow clone, no git)
+- **When:** the stamp build phase runs
+- **Then:** the build fails and says why, unless `STAMP_BUILD_NUMBER_OPTIONAL=1`, which warns and keeps "1"
+
+- **Given:** a key file with shell syntax in a value, or a key file inside the checkout
+- **When:** `asc-key.sh` loads it
+- **Then:** the value is taken literally and never run, and a key inside the checkout is not used

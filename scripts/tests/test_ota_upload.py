@@ -191,3 +191,14 @@ def test_an_unknown_bugkit_commit_falls_through_to_gitsha(tmp_path):
     out = run(app, env)
     assert out.returncode == 0, out.stdout + out.stderr
     assert [p.name for p in builds.iterdir()] == ["demo-89c1cabb.ipa"]
+
+
+def test_a_hanging_copy_stops_at_the_limit_and_says_why(tmp_path):
+    app, builds, env = setup(tmp_path, {"BugKitCommit": SHA})
+    scp = Path(env["PATH"].split(":")[0]) / "scp"
+    scp.write_text("#!/bin/bash\nsleep 30\n")
+    env["OTA_REMOTE_TIMEOUT"] = "2"
+    out = run(app, env)
+    assert out.returncode == 75, out.stdout + out.stderr
+    assert "within 2s" in out.stdout and "Tailscale" in out.stdout
+    assert not [p for p in builds.iterdir() if p.suffix == ".ipa"]
