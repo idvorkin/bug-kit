@@ -27,7 +27,7 @@ The rungs are described in [../ops/test-ladder.md](../ops/test-ladder.md):
 |---|---|
 | [01-reporting.md](01-reporting.md) | 001–009: the shake, the dialog, "Log it and another", dictation, the keyboard |
 | [02-evidence.md](02-evidence.md) | 010–019: the report on disk, session logs, retention, extra files, crashes, UI diagnostics, automatic reports and errors that file themselves |
-| [03-off-the-device.md](03-off-the-device.md) | 020–028: pulling, filing once, the listener, never uploading pictures, signing on a locked Mac with a key |
+| [03-off-the-device.md](03-off-the-device.md) | 020–028, 048: pulling, filing once, the listener, never uploading pictures, signing on a locked Mac with a key, the shared release scripts |
 | [04-whats-new.md](04-whats-new.md) | 030–035: What's new, built from git and the stories, "Fixed in this build", and Updates against the Cockpit's builds |
 | [05-pairing.md](05-pairing.md) | 040–045: pairing a device from Larry's link; pairing each app with the Cockpit by approving a card, one shared device identity, re-asking when a key lapses |
 

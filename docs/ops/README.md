@@ -21,6 +21,7 @@ Pulling and deployment use `~/.config/bug-kit/apps.json`, the listener's file. W
 - `scripts/pull-reports.sh [--check] [app]`: pulls logs, reports and crash files from every device.
 - `scripts/deploy-all.sh <app> [--only …] [--register dev] [--watch] [--dry-run]`: builds once under the signing lock and installs on every device.
 - `scripts/ota-upload.sh <App.app> --name <prefix> [--repo dir]`: publishes an installed bundle to the over-the-air builds folder; `deploy-all.sh` runs it after every install ([deploying.md](deploying.md)).
+- `scripts/ota-build.sh`: builds an app's committed HEAD and publishes it over the air; it and the other shared release scripts (signing key, build numbers) are in [deploying.md](deploying.md#over-the-air-without-an-install-ota-buildsh-and-the-shared-release-scripts).
 - `scripts/whats-new.sh <out.json> --repo … --base-url …`: the What's new build phase.
 
 ## Sources
