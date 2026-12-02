@@ -332,6 +332,34 @@ Apple dictation treats zero-duration partial timing as unavailable, so a later t
 
 A private app's audio capture and Deepgram engine were the design reference for input selection and streaming segment finalization. Its `Engine` interface is different; an existing app-owned engine needs a `BugDictationProvider` adapter. Apps already using the shared BugKit report sheet get the mic menu when they enable dictation. CG/EA can opt into Deepgram by adding the factory hook; Mac apps can use the provider API with their own PCM capture, since the shared report sheet and mic picker are iOS views.
 
+## VoiceKit: speech to words in an app or a keyboard
+
+VoiceKit is the package's second library (`.product(name: "VoiceKit", package: "bug-kit")`), with no UI and nothing
+from BugKit, so a keyboard extension can link it (bug-kit#26). Stories 050–052; design in
+`docs/superpowers/specs/2026-12-02-voicekit-design.md`.
+
+```swift
+import VoiceKit
+
+var options = DeepgramSpeechEngine.Options()
+options.finalization = .live            // or .service (exact, slower) or .forced(every: .seconds(1))
+let engine = DeepgramSpeechEngine(credential: { .apiKey(key) }, options: options) { event, fields in
+  log(event, fields)                      // counts, durations and modes only
+}
+let segments = try await engine.start()
+// feed 16 kHz mono PCM16 from your microphone: try await engine.appendAudio(pcm)
+for try await segment in segments { segment.isFinal ? commit(segment.text) : showPending(segment.text) }
+try await engine.finish()               // waits for the last words, at most `finishCap`
+```
+
+- The key or token goes only into the WebSocket handshake (the `token` or `bearer` subprotocol), never the URL, a
+  log line or an error. VoiceKit never stores it; the caller passes it per session.
+- `AppleSpeechEngine` (iOS) takes the same calls; asking for speech permission stays with the app.
+- `SpeechTranscript` folds segments into one running text for callers that show a whole note.
+- Errors are `SpeechEngineError` and carry no words, reply body or key.
+- `SpeechInput` is the seam for step 2 (S5): a shared microphone input with the picker and route changes. Until then
+  each app feeds audio itself.
+
 ## macOS storage and Command Line Tools
 
 `BugStore()`, `SessionLog(prefix:)` and `CrashReports.shared` share `BugStorage.defaultDirectory`.

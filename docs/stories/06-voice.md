@@ -1,0 +1,114 @@
+# Voice
+
+Part of the [BugKit stories](README.md). Igor, 2026-12-02, on Larry's shared-code page (S1, thread
+igor2-88g.1989): *"Do them all."* VoiceKit is the package's second library: speech to words, the same in an app,
+a keyboard extension and BugKit's own dictation. It has no UI and links nothing from BugKit, so a keyboard can use
+it (bug-kit#26). Design: [../superpowers/specs/2026-12-02-voicekit-design.md](../superpowers/specs/2026-12-02-voicekit-design.md).
+
+---
+
+### User Story 050:
+
+- **Summary:** Stream speech to words through one engine API, in an app or a keyboard
+- **From:** Voice KB's `DeepgramEngine` (host) and `KeyboardDeepgram` (keyboard, its story 035), and BugKit's
+  `DeepgramDictationProvider` (story 004)
+- **Status:** VoiceKit's `SpeechEngine`, `DeepgramSpeechEngine` and `AppleSpeechEngine`, on branch voicekit-s1.
+  - Verified on the host by `DeepgramSpeechEngineTests` against a fake socket replaying Deepgram frames: the
+    handshake (the key only as the `token` subprotocol, never in the URL), interim and final results with their
+    words, stop sending CloseStream and ending on Metadata, and a stop that never hears back ending after its cap.
+  - Typecheck: VoiceKit compiles for iOS with the app-extension restriction on, and an extension consumer
+    (`Tests/Adoption/VoiceKitExtensionAdoption.swift`) typechecks against it in CI.
+  - Not yet run: a real Deepgram session from an app or keyboard (the first adopter, Voice KB, verifies it on the
+    phone); `AppleSpeechEngine` is verified by typecheck only.
+
+#### Use Case:
+- **As someone** who dictates into several of my own apps and my own keyboard
+- **I want to** have words appear the same way everywhere
+- **so that** a fix to dictation in one place fixes it in all of them, and the keyboard can transcribe on its own
+
+#### Acceptance Criteria:
+
+```gherkin
+Scenario: The same calls drive any engine
+  Given an app or keyboard that holds a Deepgram key or uses Apple's recognizer
+  When it starts a session, feeds it 16 kHz mono speech and stops it
+  Then words arrive as segments, each interim or final, with the words' times when the service gives them
+
+Scenario: A keyboard can use it
+  Given a keyboard extension that cannot link BugKit
+  When it imports VoiceKit
+  Then it builds, and nothing in VoiceKit needs the containing app or shows UI
+```
+
+---
+
+### User Story 051:
+
+- **Summary:** Choose how fast words become final: the service's final, live, or forced every second
+- **From:** Voice KB's three Deepgram modes (research.md, the Mac race on Igor's voice clone; its issue #14)
+- **Status:** `DeepgramSpeechEngine.Finalization` (`.service`, `.live`, `.forced(every:)`), on branch voicekit-s1.
+  - Verified on the host by `LiveCommitterTests` (holdback of one word; a committed word re-timed by the service
+    is not written again; nothing committed is taken back; everything commits at the final) and by
+    `DeepgramSpeechEngineTests` (forced mode sends Finalize while audio flows and stops after stop).
+  - Not yet run: the latency numbers on Igor's phone (Voice KB's phase 0).
+
+#### Use Case:
+- **As someone** who watches words land while I talk
+- **I want to** pick between exact-but-slower and fast-with-a-few-more-mistakes
+- **so that** typing as I talk feels immediate where speed matters, and exact where it doesn't
+
+#### Acceptance Criteria:
+
+```gherkin
+Scenario: Live mode holds back the last word
+  Given a session in live mode
+  When the service revises its current guess
+  Then every word but the newest is committed as final at once, and the newest waits for the next guess
+
+Scenario: A re-timed word is not written twice
+  Given "a" committed from 6.12 s to 6.28 s
+  When the service re-times it to 6.20 s to 6.36 s in a later guess
+  Then "a" is not committed again
+
+Scenario: Forced mode finalizes every second
+  Given a session in forced mode with a one-second interval
+  When audio flows for a few seconds
+  Then the service is asked to finalize about once a second, and not after stop
+```
+
+---
+
+### User Story 052:
+
+- **Summary:** Stop keeps every word, and failures never leak words, replies or keys
+- **From:** BugKit story 004 (dictation), Voice KB issues #11 (stop drain) and #12 (lost connection)
+- **Status:** on branch voicekit-s1.
+  - Verified on the host by `DeepgramSpeechEngineTests`:
+    - stop waits for Metadata, or ends after its cap and says so;
+    - a service `Error` message, an unreadable reply and a dropped socket each end the session once with
+      `SpeechEngineError`, whose description names no words, no reply body and no key;
+    - every log line carries only counts, durations and modes.
+
+#### Use Case:
+- **As someone** who stops talking and expects my last sentence to land
+- **I want to** have stop wait for the last words, briefly, and a failure to say so once
+- **so that** I don't lose words, and nothing I said or my key ends up in a log or a report
+
+#### Acceptance Criteria:
+
+```gherkin
+Scenario: Stop waits for the last words
+  Given a session with words still in flight
+  When I stop
+  Then the service is asked to close, the last finals arrive, and the session ends when the service says it is done
+
+Scenario: A service that never answers
+  Given a session whose service never confirms the end
+  When I stop
+  Then the session ends after a few seconds and reports that it timed out
+
+Scenario: Failures carry nothing private
+  Given a service error, an unreadable reply or a dropped connection
+  When the session ends
+  Then its error and its log lines name no words, no reply body and no key
+```
