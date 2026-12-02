@@ -11,8 +11,9 @@
 #   "$SRCROOT/<path to bug-kit>/scripts/stamp-build-number.sh" "$TARGET_BUILD_DIR/$INFOPLIST_PATH" [repo]
 # repo defaults to the git checkout holding $SRCROOT (or the current directory).
 #
-# An unset or empty CURRENT_PROJECT_VERSION selects the commit count. GitSha is filled
-# with the short commit only where the plist already has the key and nobody passed GIT_SHA.
+# A passed-in CURRENT_PROJECT_VERSION is left alone; unset, empty or 1 (the Xcode template's placeholder, which
+# check-build-numbers.sh refuses) selects the commit count. GitSha is filled with the short
+# commit only where the plist already has the key and nobody passed GIT_SHA.
 # When the commits can't be counted (a shallow clone, no git, not a checkout) the build FAILS and says why: a build that
 # quietly stays "1" is the bug this exists to prevent. STAMP_BUILD_NUMBER_OPTIONAL=1 makes that a warning (a build
 # outside any checkout, e.g. from an exported source tree).
@@ -32,7 +33,7 @@ fail() {
 [ -f "$plist" ] || fail "no Info.plist at $plist"
 plutil -lint -- "$plist" >/dev/null || fail "invalid Info.plist at $plist"
 
-if [ -z "${CURRENT_PROJECT_VERSION:-}" ]; then
+if [ "${CURRENT_PROJECT_VERSION:-1}" = 1 ]; then
   if count=$(release_commit_count "$repo" HEAD 2>&1); then
     if "$buddy" -c "Print :CFBundleVersion" "$plist" >/dev/null 2>&1; then
       "$buddy" -c "Set :CFBundleVersion $count" "$plist" || fail "can't write CFBundleVersion into $plist"

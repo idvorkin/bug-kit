@@ -152,25 +152,34 @@ def test_stamp_sets_the_commit_count_and_fills_a_gitsha_placeholder(tmp_path):
 
 
 @needs_mac
-@pytest.mark.parametrize("version", ["1", "4300"])
-def test_stamp_leaves_a_passed_in_build_number_alone(tmp_path, version):
+def test_stamp_leaves_a_passed_in_build_number_alone(tmp_path):
     repo = make_repo(tmp_path / "app")
-    plist = write_plist(tmp_path / "Info.plist", CFBundleVersion=version)
-    out = stamp(tmp_path, repo, plist, CURRENT_PROJECT_VERSION=version)
+    plist = write_plist(tmp_path / "Info.plist", CFBundleVersion="4300")
+    out = stamp(tmp_path, repo, plist, CURRENT_PROJECT_VERSION="4300")
     assert out.returncode == 0
-    assert plistlib.loads(plist.read_bytes())["CFBundleVersion"] == version
+    assert plistlib.loads(plist.read_bytes())["CFBundleVersion"] == "4300"
     assert "GitSha" not in plistlib.loads(plist.read_bytes())
 
 
 @needs_mac
-def test_stamp_fails_loudly_when_it_cannot_count_unless_told_it_is_optional(tmp_path):
+def test_stamp_replaces_the_xcode_template_placeholder(tmp_path):
+    repo = make_repo(tmp_path / "app", commits=4)
+    plist = write_plist(tmp_path / "Info.plist")
+    out = stamp(tmp_path, repo, plist, CURRENT_PROJECT_VERSION="1")
+    assert out.returncode == 0, out.stderr
+    assert plistlib.loads(plist.read_bytes())["CFBundleVersion"] == "4"
+
+
+@needs_mac
+@pytest.mark.parametrize("setting", [{}, {"CURRENT_PROJECT_VERSION": "1"}])
+def test_stamp_fails_loudly_when_it_cannot_count_unless_told_it_is_optional(tmp_path, setting):
     plist = write_plist(tmp_path / "Info.plist")
     not_a_repo = tmp_path / "plain"
     not_a_repo.mkdir()
-    out = stamp(tmp_path, not_a_repo, plist)
+    out = stamp(tmp_path, not_a_repo, plist, **setting)
     assert out.returncode == 1
     assert "error: stamp-build-number: can't count the commits" in out.stderr
-    out = stamp(tmp_path, not_a_repo, plist, STAMP_BUILD_NUMBER_OPTIONAL="1")
+    out = stamp(tmp_path, not_a_repo, plist, STAMP_BUILD_NUMBER_OPTIONAL="1", **setting)
     assert out.returncode == 0
     assert "warning" in out.stdout
     assert plistlib.loads(plist.read_bytes())["CFBundleVersion"] == "1"

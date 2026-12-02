@@ -175,12 +175,11 @@ the untracked check explicitly. A caller already holding the standard build lock
   source a process substitution). The resolved key file must be readable and outside Git checkouts. The values are
   never printed.
 - `scripts/stamp-build-number.sh "$TARGET_BUILD_DIR/$INFOPLIST_PATH"`, a run-script build phase on **every** target
-  (app, watch app, extensions): leave `CURRENT_PROJECT_VERSION` unset or empty to stamp the commit count as
-  `CFBundleVersion`. A nonempty setting, including `1`, preserves the built version. The script fills `GitSha` where
+  (app, watch app, extensions): stamps the commit count as `CFBundleVersion` when `CURRENT_PROJECT_VERSION` is unset,
+  empty or `1`, the Xcode template's placeholder. Any other value is left alone. The script fills `GitSha` where
   the plist has the key and no SHA was provided. It **fails the build** when it can't count (a shallow clone, no git):
   a build that quietly stays "1" can't be told from another, and an over-the-air install of an equal number can do
-  nothing. `STAMP_BUILD_NUMBER_OPTIONAL=1` warns and keeps the built version when history is unavailable. Use a
-  `CFBundleVersion` of `1` in the target's input plist if it needs that fallback with the build setting unset.
+  nothing. `STAMP_BUILD_NUMBER_OPTIONAL=1` warns and keeps the built version when history is unavailable.
 - `scripts/check-build-numbers.sh <.app|.ipa> [expected]`: every bundle has a build number, they agree, it isn't "1".
 
 ## Destination errors
