@@ -150,7 +150,9 @@ def test_retry_does_not_announce_recovery_until_a_poll_succeeds(tmp_path):
         status(tmp_path)
         assert read_line(p) == "listener_ok"
         status(tmp_path, last_successful_poll=prior_success, summary={"errors": 1, "reachable": 1})
-        assert read_line(p) == "listener_error last completed poll did not succeed"
+        assert read_line(p) == "listener_error last completed poll recorded 1 error(s)"
+        status(tmp_path, last_successful_poll=prior_success, summary={"errors": 1, "reachable": 1}, in_progress=True)
+        assert not select.select([p.stdout], [], [], 1.5)[0]
 
 
 @pytest.mark.parametrize(("fields", "expected"), [
@@ -168,10 +170,17 @@ def test_reports_missing_stale_and_invalid_status(tmp_path, fields, expected):
         assert read_line(p).startswith(f"listener_{expected} ")
 
 
-def test_a_poll_that_reached_no_device_is_an_error(tmp_path):
-    status(tmp_path, last_successful_poll=ago(3600), summary={"errors": 0, "reachable": 0})
-    with watch(tmp_path, "demo") as p:
-        assert read_line(p) == "listener_error last completed poll did not succeed"
+def test_an_away_phone_is_quiet_and_counts_as_recovery(tmp_path):
+    away = {"last_successful_poll": ago(3600), "summary": {"errors": 0, "reachable": 0}}
+    status(tmp_path, **away)
+    with watch(tmp_path, "demo", BUGS_EVERY="1") as p:
+        assert not select.select([p.stdout], [], [], 1.5)[0]
+        status(tmp_path, **away, in_progress=True)
+        assert not select.select([p.stdout], [], [], 1.5)[0]
+        status(tmp_path, **{**away, "last_error": "devicectl failed"})
+        assert read_line(p) == "listener_error devicectl failed"
+        status(tmp_path, **away)
+        assert read_line(p) == "listener_ok"
 
 
 def test_invalid_interval_uses_default_and_shutdown_stops_sleep(tmp_path):

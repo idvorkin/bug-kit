@@ -12,7 +12,7 @@
 #   filed <kind> <device> <issue url> <note>     (with no app: filed <app> <kind> <device> <issue url> <note>)
 #   listener_stale <age…>   status.json shows no poll started or completed for three intervals
 #   listener_missing <…>    no status at all
-#   listener_error <text>   its last completed poll failed
+#   listener_error <text>   its last completed poll failed or recorded errors (reaching no device is not an error)
 #   listener_ok             back after any of those
 # A dead or failing listener must not look like a quiet phone. The lines this monitor has read are kept in
 # <state>/monitor-<app>.lines or <state>/monitor.lines, so a re-arm replays what was filed while no monitor ran.
@@ -43,8 +43,9 @@ listener_state() {
        elif $completed == null then "missing no completed poll"
        elif .last_error != null and (.last_error | type) != "string" then "missing invalid last_error"
        elif (.last_error // "") != "" then "error \(.last_error | gsub("[\r\n]"; " "))"
-       elif .last_successful_poll == .last_poll_completed then "ok"
-       else "error last completed poll did not succeed"
+       elif (.summary.errors // 0) != 0 then "error last completed poll recorded \(.summary.errors) error(s)"
+       elif .in_progress == true and .last_successful_poll != .last_poll_completed then "hold"
+       else "ok"
        end)
     | "\($every) \(.)"' "$status" 2>/dev/null || printf '300 missing invalid %s\n' "$status"
 }
@@ -57,7 +58,7 @@ watch_listener() {
     snapshot=$(listener_state)
     every=${snapshot%% *}
     now=${snapshot#* }
-    if [ "${now%% *}" != "${state%% *}" ]; then
+    if [ "$now" != hold ] && [ "${now%% *}" != "${state%% *}" ]; then
       printf 'listener_%s\n' "$now" || return
       state=$now
     fi
