@@ -72,6 +72,73 @@
   }
 
   @MainActor
+  @Test func dictationUnpluggedSavedMicrophoneFallsBackToAutomaticAtStart() async throws {
+    // #163 (EA #429): the USB receiver saved on Sunday was unplugged today; tapping the mic without opening the
+    // menu failed with a bare "CaptureError error 0" instead of listening on whatever iOS routes to.
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    await fixture.dictation.refreshMicrophones()
+    fixture.dictation.selectMicrophone("usb")
+    fixture.capture.inputs.removeAll { $0.id == "usb" }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    #expect(fixture.dictation.problem == nil)
+    #expect(fixture.capture.starts == 2)
+    #expect(fixture.capture.preferred == nil)
+    #expect(fixture.dictation.selectedMicrophoneID == nil)
+    #expect(fixture.dictation.selectedMicrophoneName == "Automatic")
+    #expect(fixture.defaults.string(forKey: "bugkit.dictation_microphone") == nil)
+    let unavailable = try #require(fixture.events.last("dictation_input_unavailable"))
+    #expect(unavailable["input"] == .string("usb"))
+    #expect(unavailable["when"] == .string("start"))
+    await fixture.provider.emit("spoken")
+    try await fixture.until { fixture.note.value == "typed spoken" }
+  }
+
+  @MainActor
+  @Test func dictationCaptureStartFailureCarriesItsAudioState() async throws {
+    // #163: a start the microphone refuses names its case and copies the session around it, not "error 0".
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    fixture.capture.startError = DictationCaptureError.noAudioFormat
+    fixture.capture.failureStateOnStartError = [
+      "capture_error": "no_audio_format", "category": "AVAudioSessionCategoryPlayAndRecord",
+      "route_in": "MicrophoneBuiltIn", "format_sample_rate": .double(0), "format_channels": .int(0),
+    ]
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.problem != nil && !fixture.dictation.busy }
+    #expect(fixture.dictation.problem == "Voice input could not start")
+    let state = fixture.dictation.problemState
+    #expect(state["where"] == .string("start"))
+    #expect(state["stage"] == .string("capture"))
+    #expect(state["capture_error"] == .string("no_audio_format"))
+    #expect(state["category"] == .string("AVAudioSessionCategoryPlayAndRecord"))
+    #expect(state["route_in"] == .string("MicrophoneBuiltIn"))
+    #expect(state["format_sample_rate"] == .double(0))
+    #expect(state["speech_auth"] == .string("authorized"))
+    #expect(state["domain"] == .string("BugKit.DictationCapture"))
+    #expect(state["code"] == .int(2))
+    #expect(state["error"] == .string("The microphone reported no audio format"))
+    #expect(fixture.note.value == "")
+  }
+
+  @MainActor
+  @Test func dictationProviderStartFailureCopiesNoStaleCaptureState() async throws {
+    // #163: the capture's state belongs only to a failure at the capture stage.
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    fixture.capture.startError = DictationCaptureError.noAudioFormat
+    fixture.capture.failureStateOnStartError = ["capture_error": "no_audio_format"]
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.problem != nil && !fixture.dictation.busy }
+    fixture.capture.startError = nil
+    await fixture.provider.failNextStart()
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.problemState["stage"] == .string("provider") }
+    #expect(fixture.dictation.problemState["capture_error"] == nil)
+  }
+
+  @MainActor
   @Test func dictationEngineChangeFailureCarriesWhatChanged() async throws {
     // #128 (CG #1090): "The microphone stopped" on AirPods said where: audio_route and nothing about what changed.
     let fixture = try DictationFixture()
@@ -477,7 +544,8 @@
           },
           microphone: {
             counts.microphone += 1; return await microphone?() ?? true
-          }),
+          },
+          speechStatus: { "authorized" }),
         defaults: defaults, hostMicrophoneBusy: hostMicrophoneBusy)
     }
     func until(_ predicate: @MainActor () -> Bool) async throws {
@@ -516,11 +584,18 @@
     var preferred: String?
     var starts = 0, restores = 0, lists = 0
     var startError: Error?
+    var failureStateOnStartError: [String: JSONValue] = [:]
+    private(set) var startFailureState: [String: JSONValue] = [:]
     private var audio: AsyncStream<Data>.Continuation?
     func availableMicrophones() throws -> [BugMicrophone] { lists += 1; return inputs }
     func start(preferredInputID: String?) throws -> AsyncStream<Data> {
-      starts += 1; preferred = preferredInputID
-      if let startError { throw startError }
+      starts += 1; preferred = preferredInputID; startFailureState = [:]
+      // As the system's: a preferred input the session no longer offers can't be started on.
+      if let preferredInputID, !inputs.contains(where: { $0.id == preferredInputID }) {
+        startFailureState = ["capture_error": "microphone_unavailable"]
+        throw DictationCaptureError.microphoneUnavailable
+      }
+      if let startError { startFailureState = failureStateOnStartError; throw startError }
       let (stream, continuation) = AsyncStream<Data>.makeStream()
       audio = continuation; continuation.yield(Data([0, 0]))
       return stream
@@ -547,8 +622,11 @@
     private var join = DictationJoin(typed: "")
     private var finalRecognition: (String, Double, Double)?
     func holdStart(_ gate: @escaping @Sendable () async -> Void) { startGate = gate }
+    private var failStart = false
+    func failNextStart() { failStart = true }
     func start() async throws -> AsyncThrowingStream<String, Error> {
       starts += 1
+      if failStart { failStart = false; throw TestNoteError.failed }
       await startGate?()
       let (stream, continuation) = AsyncThrowingStream<String, Error>.makeStream()
       results = continuation; return stream

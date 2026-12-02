@@ -250,6 +250,12 @@ public struct DictationJoin: Equatable, Sendable {
       } catch { fail("Microphones could not be listed", ["where": "inputs"]) }
     }
 
+    /// Back to Automatic, also mid-start (when `selectMicrophone` declines because dictation is busy).
+    private func forgetMicrophone() {
+      selectedMicrophoneID = nil
+      defaults.removeObject(forKey: Self.microphoneKey)
+    }
+
     public func selectMicrophone(_ id: String?) {
       guard !busy, id == nil || microphones.contains(where: { $0.id == id }) else { return }
       selectedMicrophoneID = id
@@ -283,6 +289,7 @@ public struct DictationJoin: Equatable, Sendable {
       starting = true
       startTask = Task { [weak self] in
         guard let self else { return }
+        var stage = "permissions"
         do {
           if backend.requiresSpeechAuthorization, !(await self.permissions.speech()) {
             throw DictationPermissionError.speech
@@ -292,6 +299,7 @@ public struct DictationJoin: Equatable, Sendable {
           try Task.checkCancellation()
           guard self.owner == generation else { return }
           guard !self.hostMicrophoneBusy() else { throw DictationPermissionError.microphoneBusy }
+          stage = "provider"
           let results = try await backend.start()
           try Task.checkCancellation()
           guard self.owner == generation else { await backend.cancel(); return }
@@ -299,7 +307,19 @@ public struct DictationJoin: Equatable, Sendable {
           try Task.checkCancellation()
           guard self.owner == generation else { await backend.cancel(); return }
           guard !self.hostMicrophoneBusy() else { throw DictationPermissionError.microphoneBusy }
-          let audio = try self.capture.start(preferredInputID: self.selectedMicrophoneID)
+          stage = "capture"
+          let audio: AsyncStream<Data>
+          do {
+            audio = try self.capture.start(preferredInputID: self.selectedMicrophoneID)
+          } catch DictationCaptureError.microphoneUnavailable where self.selectedMicrophoneID != nil {
+            // #163: a saved microphone that is no longer connected falls back to Automatic, as a refresh would,
+            // instead of failing every dictation until the menu is opened.
+            let missing = self.selectedMicrophoneID
+            self.forgetMicrophone()
+            self.logger(
+              "dictation_input_unavailable", ["input": missing.map(JSONValue.string) ?? .null, "when": "start"])
+            audio = try self.capture.start(preferredInputID: nil)
+          }
           self.starting = false; self.listening = true; self.micTaken = false
           self.logger(
             "dictation_start",
@@ -337,7 +357,14 @@ public struct DictationJoin: Equatable, Sendable {
         } catch {
           guard self.owner == generation, !Task.isCancelled else { await backend.cancel(); return }
           let message = (error as? DictationPermissionError)?.localizedDescription ?? "Voice input could not start"
-          self.fail(message, Self.fields(of: error, ["where": "start", "provider": .string(backend.name)]))
+          // #163: what the audio and the permissions were, so the copied error explains itself.
+          var fields: [String: JSONValue] = [
+            "where": "start", "provider": .string(backend.name), "stage": .string(stage),
+            "speech_auth": .string(self.permissions.speechStatus()),
+            "saved_input": self.selectedMicrophoneID.map(JSONValue.string) ?? .null,
+          ]
+          if stage == "capture" { fields.merge(self.capture.startFailureState) { first, _ in first } }
+          self.fail(message, Self.fields(of: error, fields))
           self.halt(why: "error")
         }
       }
@@ -438,6 +465,8 @@ public struct DictationJoin: Equatable, Sendable {
   struct DictationPermissions {
     var speech: @MainActor () async -> Bool
     var microphone: @MainActor () async -> Bool
+    /// Speech recognition's authorisation as it is now, without asking (#163: copied with a start failure).
+    var speechStatus: @MainActor () -> String = { "unknown" }
   }
 
   private enum DictationPermissionError: Error, LocalizedError {
@@ -480,6 +509,15 @@ public struct DictationJoin: Equatable, Sendable {
       microphone: {
         await withCheckedContinuation { continuation in
           AVAudioApplication.requestRecordPermission { continuation.resume(returning: $0) }
+        }
+      },
+      speechStatus: {
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized: "authorized"
+        case .denied: "denied"
+        case .restricted: "restricted"
+        case .notDetermined: "not_determined"
+        @unknown default: "other"
         }
       })
   }
