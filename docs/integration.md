@@ -762,14 +762,15 @@ build turn is granted, verify the actual built Info.plist and open both links in
 
 ## Updates
 
-Story 035 (#151). `BugKitUpdatesLink(cockpit:logger:)`, next to `BugKitAboutLink()` in Settings, opens the shared
-`BugKitUpdatesView` (iOS): this build against the Cockpit's over-the-air builds. It says "Up to date", or "N newer
-builds are on the Cockpit" (kept builds: the Cockpit keeps one a day for a week, so not a count of commits) with an
-Install button for the newest build (its `itms-services://` link) and, for each newer build, the stories it added. A
-build the Cockpit doesn't list (a local build, or one older than the page keeps) sees every listed build. A listed
-build with no `sha` is never counted as newer; when this build names no commit, it says it can't compare and lists
-every build with Install. No Cockpit address, a failed read or an unreadable answer shows "Can't reach the Cockpit"
-as a copyable `BugProblem` (not filed automatically: offline is expected) with Retry.
+Story 035 (#151). `BugKitUpdatesLink(logger:)` (or `BugKitUpdatesLink(cockpit:logger:)`, both below), next to
+`BugKitAboutLink()` in Settings, opens the shared `BugKitUpdatesView` (iOS): this build against the Cockpit's over-the-air
+builds. It says "Up to date", or "N newer builds are on the Cockpit" (kept builds: the Cockpit keeps one a day for a
+week, so not a count of commits) with an Install button for the newest build (its `itms-services://` link) and, for
+each newer build, the stories it added. A build the Cockpit doesn't list (a local build, or one older than the page keeps) sees every listed build.
+A listed build with no `sha` is never counted as newer; when this build names no commit, it says it can't compare and lists
+every build with Install. A failed read or an unreadable answer shows "Can't reach the Cockpit" as a copyable
+`BugProblem` (not filed automatically: offline is expected) with Retry. With no Cockpit address, the `cockpit:` form
+shows that same error, and the settings-only form shows no row.
 
 Settings-only, the usual way: set the Cockpit in the app's Info.plist and add the one row.
 
@@ -778,7 +779,14 @@ Settings-only, the usual way: set the Cockpit in the app's Info.plist and add th
 ```
 
 ```swift
-BugKitUpdatesLink(logger: log.logger)  // reads BugKitCockpitURL; no key, no row
+BugKitUpdatesLink(logger: log.logger)  // reads BugKitCockpitURL; no usable key, no row
+```
+
+In an xcconfig, `//` starts a comment, so a plain `https://…` reaches the Info.plist as `https:` and the row is hidden.
+Split the slashes with an empty `$()`:
+
+```
+BUGKIT_COCKPIT_URL = https:/$()/your-cockpit.example
 ```
 
 An app whose Cockpit address is a runtime setting passes it instead:

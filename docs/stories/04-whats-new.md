@@ -174,7 +174,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - an app without the setting (absent, blank, an unexpanded build setting, or not an http/https address) shows no Updates row at all, rather than a row that can only say "Can't reach the Cockpit"
 
 - **Scenario:** No Cockpit, or it can't be read
-- **Given:** the app has no Cockpit address, or the read fails or returns something unreadable
+- **Given:** the app passes its Cockpit address to the Updates row itself and has none, or (with either form of the row) the read fails or returns something unreadable
 - **Then:** it says "Can't reach the Cockpit" with a copyable error (the address, the reason), never a wall of errors, and Retry tries again; nothing is filed automatically, since being offline is expected
 
 - **Scenario:** A build with local changes
