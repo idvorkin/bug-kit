@@ -295,3 +295,34 @@ def test_a_full_issue_page_is_a_failed_lookup_not_a_complete_marker_list(tmp_pat
                          env={**env, "GH_ISSUES": "10000"})
     assert run.returncode == 2, run.stdout + run.stderr
     assert "10000 issues or more" in run.stderr
+
+
+def test_roles_and_dest_put_one_app_where_its_own_tools_read(tmp_path):
+    env, _ = setup(tmp_path, {})
+    devices = json.loads((tmp_path / "devices.json").read_text())
+    devices["result"]["devices"].append({"identifier": "core-2", "hardwareProperties": {
+        "reality": "physical", "deviceType": "iPad", "marketingName": "iPad Pro 13-inch (M5)"}})
+    devices["result"]["devices"].append({"identifier": "core-3", "hardwareProperties": {
+        "reality": "physical", "deviceType": "iPhone", "marketingName": "iPhone 16"}})
+    (tmp_path / "devices.json").write_text(json.dumps(devices))
+    dest = tmp_path / "grabber-logs"
+    run = subprocess.run(["/bin/bash", str(SCRIPT), "--roles", "--dest", f"{dest}/", "demo"],
+                         capture_output=True, text=True, env=env)
+    assert run.returncode == 0, run.stderr
+    for d in ("phone", "ipad", "phone-b"):
+        assert (dest / d / "logs/app-20261010-150000.jsonl").exists(), d
+    assert not (tmp_path / "out").exists()
+
+
+def test_roles_alone_keeps_the_shared_tree(tmp_path):
+    env, _ = setup(tmp_path, {})
+    run = subprocess.run(["/bin/bash", str(SCRIPT), "demo", "--roles"], capture_output=True, text=True, env=env)
+    assert run.returncode == 0, run.stderr
+    assert (tmp_path / "out/demo/phone/bugs.jsonl").exists()
+
+
+@pytest.mark.parametrize("args", [["--dest", "x"], ["--check", "--dest", "x", "demo"], ["--dest"], ["--bogus"]])
+def test_bad_dest_and_option_use_exits_64(tmp_path, args):
+    env, _ = setup(tmp_path, {})
+    run = subprocess.run(["/bin/bash", str(SCRIPT), *args], capture_output=True, text=True, env=env)
+    assert run.returncode == 64

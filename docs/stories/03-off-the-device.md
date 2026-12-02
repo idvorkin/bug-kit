@@ -288,3 +288,35 @@ way, on a locked Mac, and a newer build always shows a bigger number.
 - **Given:** a key file with shell syntax in a value, or a key file inside the checkout
 - **When:** `asc-key.sh` loads it
 - **Then:** the value is taken literally and never run, and a key inside the checkout is not used
+
+
+### User Story 049:
+
+- **Summary:** Each app's pull-logs and bugs monitor are one line calling BugKit's shared scripts
+- **From:** Igor, 2026-12-02 ("Do them all", recommendation S7 on Larry's shared-code page): Context Grabber, Exercise
+  Analyzer, the voice keyboard and Think a Card each pulled logs with their own script, and only Exercise Analyzer
+  had the listener-era monitor
+- **Status:** Host tests (`scripts/tests/test_pull_reports.py` for `--roles` and `--dest`,
+  `scripts/tests/test_inbox_monitor.py` for the monitor, under `/bin/bash` 3.2 with a fake devicectl and a fake
+  listener state). Each app's switch-over PR is the device check.
+
+**As** the agent working on any one app, **I want** its `just pull-logs` and its bugs monitor to be BugKit's shared
+scripts, **so that** a fix to pulling or watching reaches every app at once and the paths I read don't change.
+
+#### Acceptance Criteria:
+
+- **Given:** an iPhone and an iPad plugged in or on the network
+- **When:** an app's pull-logs runs `pull-reports.sh --roles --dest <its folder> <app>`
+- **Then:** its logs, reports and crash files land in `<its folder>/phone/` and `<its folder>/ipad/`, as before
+
+- **Given:** `--dest` without an app, `--dest` with `--check`, or an unknown option
+- **When:** pull-reports runs
+- **Then:** it says what is wrong and exits 64, pulling nothing
+
+- **Given:** the listener files an issue for this app, or files one while no monitor was running
+- **When:** `inbox-monitor.sh <app>` is watching, or is armed again
+- **Then:** it prints one `filed …` line for it, and none for other apps
+
+- **Given:** the listener stops polling, fails its last poll or has no status
+- **When:** the monitor checks it
+- **Then:** it prints `listener_stale`, `listener_error` or `listener_missing` once, and `listener_ok` when it is back
