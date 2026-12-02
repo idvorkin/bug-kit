@@ -1,0 +1,300 @@
+//  CockpitClient (S6, stories 060–064): the one place an app sends to the Cockpit. It owns the Cockpit's address, the
+//  app's key (when it has one) and an outbox: a send that cannot go now waits on disk and goes out later, in order,
+//  never twice. It is also the one place that decides what the Cockpit's answer means for a send. Foundation only, so
+//  it builds in an app extension and on Linux; the key and the bodies never reach a log, an error or a description.
+
+import Foundation
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
+/// One send to the Cockpit: what to send and its own idempotency key, kept until the Cockpit has answered for it.
+public struct CockpitSend: Codable, Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible,
+  CustomReflectable
+{
+  /// The idempotency key: made once, sent with every attempt, so the Cockpit treats a repeat as already done.
+  public let id: String
+  public let method: String
+  /// The path under the Cockpit's address, as "workout" or "events".
+  public let path: String
+  public let contentType: String
+  public let body: Data
+  public let createdAt: Date
+
+  public init(
+    id: String = UUID().uuidString, method: String = "POST", path: String,
+    contentType: String = "application/json", body: Data, createdAt: Date = Date()
+  ) {
+    self.id = id
+    self.method = method
+    self.path = path
+    self.contentType = contentType
+    self.body = body
+    self.createdAt = createdAt
+  }
+
+  /// Never the body: it is the person's data.
+  public var description: String { "CockpitSend(\(id), \(method) /\(path), \(body.count) bytes)" }
+  public var debugDescription: String { description }
+  public var customMirror: Mirror {
+    Mirror(self, children: ["id": id, "method": method, "path": path, "bytes": body.count], displayStyle: .struct)
+  }
+}
+
+/// Where the outbox lives between launches.
+public protocol CockpitOutboxStore: Sendable {
+  func load() -> [CockpitSend]
+  func save(_ sends: [CockpitSend]) throws
+}
+
+/// The outbox in memory: for tests and for sends that need not survive a quit.
+public final class MemoryCockpitOutboxStore: CockpitOutboxStore, @unchecked Sendable {
+  private let lock = NSLock()
+  private var sends: [CockpitSend]
+
+  public init(_ sends: [CockpitSend] = []) { self.sends = sends }
+  public func load() -> [CockpitSend] {
+    lock.lock()
+    defer { lock.unlock() }
+    return sends
+  }
+
+  public func save(_ sends: [CockpitSend]) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    self.sends = sends
+  }
+}
+
+/// The outbox as one JSON file, written atomically, so a quit or a crash keeps every send.
+public final class FileCockpitOutboxStore: CockpitOutboxStore, @unchecked Sendable {
+  private let url: URL
+  private let lock = NSLock()
+
+  public init(url: URL) { self.url = url }
+
+  public func load() -> [CockpitSend] {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let data = try? Data(contentsOf: url) else { return [] }
+    return (try? JSONDecoder().decode([CockpitSend].self, from: data)) ?? []
+  }
+
+  public func save(_ sends: [CockpitSend]) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try JSONEncoder().encode(sends).write(to: url, options: .atomic)
+  }
+}
+
+/// Why a flush stopped with sends still waiting.
+public enum CockpitStop: Equatable, Sendable {
+  /// No answer: no network, the Cockpit is down, or the request timed out. A fixed reason, never a body.
+  case offline
+  /// 401 or 403: the key was refused. Nothing is sent until the app has another key.
+  case needsPairing(status: Int)
+  /// 429 or 503, or a hold not over yet: nothing is sent before `until`.
+  case busy(until: Date)
+  /// 404/405 (the Cockpit does not take this yet) or another 5xx: held for the default time.
+  case notTaken(status: Int, until: Date)
+
+  /// The words an app shows.
+  public var message: String {
+    switch self {
+    case .offline: return "Can't reach the Cockpit. It will be sent when the Cockpit is back."
+    case .needsPairing: return "The Cockpit no longer accepts this app's key. Pair it again; waiting sends are kept."
+    case .busy: return "The Cockpit is busy. Waiting sends go out shortly."
+    case .notTaken(let status, _): return "The Cockpit didn't take this (HTTP \(status)). It will try again later."
+    }
+  }
+}
+
+/// What one flush did.
+public struct CockpitFlushReport: Equatable, Sendable {
+  public var delivered: [String] = []
+  /// Sends the Cockpit can never take (400/422): removed, by id and status.
+  public var dropped: [CockpitDropped] = []
+  public var waiting: Int = 0
+  public var stopped: CockpitStop?
+
+  public init() {}
+}
+
+public struct CockpitDropped: Equatable, Sendable {
+  public var id: String
+  public var path: String
+  public var status: Int
+}
+
+/// The shared Cockpit sender. One per app (or per Cockpit address); safe from any task.
+public actor CockpitClient {
+  public typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+  /// The app's key, read at each send so a new pairing takes effect at once; nil for a tailnet app with none.
+  public typealias KeyProvider = @Sendable () async -> String?
+  /// One line per send: method, path, status, milliseconds, id. Never the key or a body.
+  public typealias Log = @Sendable (String) -> Void
+
+  public nonisolated let base: URL
+  private let key: KeyProvider
+  private let store: CockpitOutboxStore
+  private let transport: Transport
+  private let now: @Sendable () -> Date
+  private let log: Log
+  private let defaultHold: TimeInterval
+  private var sends: [CockpitSend]
+  private var heldUntil: Date?
+  /// The key the Cockpit refused, compared with the provider's next one; never logged or described.
+  private var refusedKey: String??
+  private var refusedStatus = 401
+
+  public init(
+    base: URL, key: @escaping KeyProvider, store: CockpitOutboxStore,
+    transport: @escaping Transport = CockpitClient.urlSessionTransport,
+    now: @escaping @Sendable () -> Date = Date.init, log: @escaping Log = { _ in }, defaultHold: TimeInterval = 30
+  ) {
+    self.base = base
+    self.key = key
+    self.store = store
+    self.transport = transport
+    self.now = now
+    self.log = log
+    self.defaultHold = defaultHold
+    sends = store.load()
+  }
+
+  /// How many sends wait.
+  public var waiting: Int { sends.count }
+
+  /// Queues a send and keeps it on disk before anything goes out; `flush()` sends it.
+  @discardableResult
+  public func enqueue(_ send: CockpitSend) throws -> CockpitSend {
+    sends.append(send)
+    try store.save(sends)
+    return send
+  }
+
+  /// Queues a JSON body for `path` and returns the send (its id is the idempotency key).
+  @discardableResult
+  public func enqueue(path: String, json: Data, method: String = "POST") throws -> CockpitSend {
+    try enqueue(CockpitSend(method: method, path: path, body: json, createdAt: now()))
+  }
+
+  /// Sends what waits, oldest first, stopping at the first send that can't go now; that one and the rest stay queued.
+  public func flush() async -> CockpitFlushReport {
+    var report = CockpitFlushReport()
+    if let until = heldUntil, now() < until {
+      report.waiting = sends.count
+      report.stopped = .busy(until: until)
+      return report
+    }
+    heldUntil = nil
+    let current = await key()
+    if let refused = refusedKey {
+      if refused == current {
+        report.waiting = sends.count
+        report.stopped = .needsPairing(status: refusedStatus)
+        return report
+      }
+      refusedKey = nil
+    }
+    while let send = sends.first {
+      let started = now()
+      let status: Int?
+      let retryAfter: String?
+      do {
+        let (_, response) = try await transport(Self.request(for: send, base: base, key: current))
+        let http = response as? HTTPURLResponse
+        status = http?.statusCode
+        retryAfter = http?.value(forHTTPHeaderField: "Retry-After")
+      } catch {
+        status = nil
+        retryAfter = nil
+      }
+      let ms = Int((now().timeIntervalSince(started) * 1000).rounded())
+      log("cockpit send \(send.method) /\(send.path) \(status.map(String.init) ?? "no-answer") \(ms)ms id=\(send.id)")
+      switch Self.outcome(status: status) {
+      case .delivered:
+        remove(send)
+        report.delivered.append(send.id)
+      case .drop:
+        remove(send)
+        report.dropped.append(CockpitDropped(id: send.id, path: send.path, status: status ?? 0))
+      case .offline:
+        report.stopped = .offline
+      case .needsPairing:
+        refusedKey = .some(current)
+        refusedStatus = status ?? 401
+        report.stopped = .needsPairing(status: status ?? 401)
+      case .busy:
+        let until = Self.retryDate(retryAfter, now: now()) ?? now().addingTimeInterval(defaultHold)
+        heldUntil = until
+        report.stopped = .busy(until: until)
+      case .notTaken:
+        let until = now().addingTimeInterval(defaultHold)
+        heldUntil = until
+        report.stopped = .notTaken(status: status ?? 0, until: until)
+      }
+      if report.stopped != nil { break }
+    }
+    report.waiting = sends.count
+    return report
+  }
+
+  private func remove(_ send: CockpitSend) {
+    sends.removeAll { $0.id == send.id }
+    // A failed save only risks a repeat, which the idempotency key makes harmless; the send is not lost.
+    try? store.save(sends)
+  }
+
+  // MARK: - The rules, testable on their own
+
+  enum Outcome: Equatable { case delivered, drop, offline, needsPairing, busy, notTaken }
+
+  /// What an answer means for a send. 409 is "already done" (a repeat of an idempotency key).
+  static func outcome(status: Int?) -> Outcome {
+    guard let status else { return .offline }
+    switch status {
+    case 200..<300, 409: return .delivered
+    case 400, 422: return .drop
+    case 401, 403: return .needsPairing
+    case 429, 503: return .busy
+    default: return .notTaken
+    }
+  }
+
+  /// Retry-After as seconds or an HTTP date.
+  static func retryDate(_ value: String?, now: Date) -> Date? {
+    guard let value = value?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
+    if let seconds = TimeInterval(value) { return now.addingTimeInterval(max(0, seconds)) }
+    let format = DateFormatter()
+    format.locale = Locale(identifier: "en_US_POSIX")
+    format.timeZone = TimeZone(identifier: "GMT")
+    format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+    return format.date(from: value)
+  }
+
+  /// The request for a send: Origin always, the key as Bearer when there is one, the idempotency key always.
+  public static func request(for send: CockpitSend, base: URL, key: String?) -> URLRequest {
+    var request = URLRequest(url: base.appendingPathComponent(send.path), timeoutInterval: 15)
+    request.httpMethod = send.method
+    request.httpBody = send.body
+    request.setValue(send.contentType, forHTTPHeaderField: "Content-Type")
+    request.setValue(origin(of: base), forHTTPHeaderField: "Origin")
+    request.setValue(send.id, forHTTPHeaderField: "Idempotency-Key")
+    if let key, !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+    return request
+  }
+
+  /// "https://host[:port]" of the Cockpit's address, as the Cockpit checks it.
+  public static func origin(of url: URL) -> String {
+    var parts = URLComponents()
+    parts.scheme = url.scheme
+    parts.host = url.host
+    parts.port = url.port
+    return parts.string ?? ""
+  }
+
+  public static let urlSessionTransport: Transport = { try await URLSession.shared.data(for: $0) }
+}

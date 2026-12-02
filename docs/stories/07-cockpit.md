@@ -1,0 +1,130 @@
+# Talking to the Cockpit
+
+Stories 060–069: one client every app uses to send to the Cockpit, with its address, its key and an outbox. Spec:
+[../superpowers/specs/2026-12-02-cockpit-client-design.md](../superpowers/specs/2026-12-02-cockpit-client-design.md).
+
+## 060: A send made offline goes out later, in order, once
+
+**Summary**: a send the Cockpit could not take now waits on disk and goes out when it answers, in order, never twice.
+
+**From**: S6 of the shared-code list (Igor, 2026-12-02, Cockpit thread igor2-88g.1989); Think a Card's ledger outbox;
+Exercise Analyzer's workout sends.
+
+**Status**:
+- `CockpitClient` with `FileCockpitOutboxStore` (S6). Host: `CockpitClientTests` (offline then online, order, the lost-answer
+  repeat carrying one idempotency key, a file outbox surviving a new client). A device check is still to do, with the
+  first app that adopts it.
+
+**Use Case**: as the person, I want what I did on the phone with no signal (a workout, a ledger entry, a reply) to reach
+the Cockpit later without my doing anything, so nothing I did is lost and nothing shows up twice.
+
+**Acceptance Criteria**:
+```gherkin
+Scenario: Offline, then back
+  Given the Cockpit does not answer
+  When the app sends A and then B
+  Then both wait in the outbox
+  When the Cockpit answers again and the outbox is flushed
+  Then A is sent before B, and each once
+
+Scenario: The answer was lost
+  Given A reached the Cockpit but its answer did not come back
+  When the outbox is flushed again
+  Then A is sent with the same idempotency key as before
+
+Scenario: The app was quit
+  Given A waits in the outbox
+  When the app is quit and opened again
+  Then A still waits and goes out on the next flush
+```
+
+## 061: A refused key stops the sends
+
+**Summary**: 401 or 403 stops sending, keeps the outbox, and says the app needs pairing again.
+
+**From**: Think a Card's ledger standing down on 401/403 (story 074 there).
+
+**Status**:
+- `CockpitClient` (S6). Host: `CockpitClientTests` (401 keeps the queue and reports `needsPairing`; nothing is sent
+  until a new key; then the queue drains).
+
+**Use Case**: as the person, when the Cockpit no longer accepts this app's key, I want the app to stop hammering it and
+tell me to pair again, and to send what waited once I have.
+
+**Acceptance Criteria**:
+```gherkin
+Scenario: The key is refused
+  Given A and B wait in the outbox
+  When the Cockpit answers A with 401
+  Then A and B stay in the outbox
+  And the client reports that the app needs pairing
+  And no further send is made until the app has a new key
+```
+
+## 062: A busy Cockpit is waited on; a send it can never take is dropped
+
+**Summary**: 429/503 hold the outbox until Retry-After; 400/422 drop that one send and say so.
+
+**From**: Think a Card's ledger (400 drops a batch; 503 stands down).
+
+**Status**:
+- `CockpitClient` (S6). Host: `CockpitClientTests` (Retry-After held; 400 drops one send and the next goes).
+
+**Use Case**: as the person, I want a busy Cockpit given time, and one bad send not to hold up every send behind it.
+
+**Acceptance Criteria**:
+```gherkin
+Scenario: Busy
+  When the Cockpit answers 503 with Retry-After 30
+  Then nothing more is sent for 30 seconds and the send stays queued
+
+Scenario: Never takeable
+  Given A and B wait in the outbox
+  When the Cockpit answers A with 400
+  Then A is dropped and reported, and B is sent
+```
+
+## 063: The key and the content never reach a log
+
+**Summary**: the client's report for each send names method, path, status, time and id; never the key or a body.
+
+**From**: the key rules in CockpitPairing (stories 042–045) and Voice KB's Deepgram key rule.
+
+**Status**:
+- `CockpitClient` (S6). Host: `CockpitClientTests` (every logged line, error and description is checked against the
+  key and the body).
+
+**Use Case**: as the person, I want my key and what I sent kept out of logs and bug reports, which agents read.
+
+**Acceptance Criteria**:
+```gherkin
+Scenario: A send is logged
+  When the client sends A with key K
+  Then the log line names the method, path, status, time and A's id
+  And it contains neither K nor A's body
+```
+
+## 064: Every request names its Cockpit, and its key when it has one
+
+**Summary**: Origin always; `Authorization: Bearer` when the app has a key; an idempotency key on every send.
+
+**From**: Exercise Analyzer's workout sends had no key (S6 finding); Grabber sends Origin only.
+
+**Status**:
+- `CockpitClient` (S6). Host: `CockpitClientTests` (headers with and without a key).
+
+**Use Case**: as the person, I want every app to identify itself to the Cockpit the same way, so a direct, public
+Cockpit endpoint can require a key without each app learning to send one.
+
+**Acceptance Criteria**:
+```gherkin
+Scenario: With a key
+  Given the app has key K
+  When it sends A
+  Then the request carries Origin, "Authorization: Bearer K" and A's idempotency key
+
+Scenario: Without a key
+  Given the app has no key
+  When it sends A
+  Then the request carries Origin and A's idempotency key, and no Authorization
+```

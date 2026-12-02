@@ -930,3 +930,23 @@ scheme fails with `CockpitPairingError.notHTTPS` before anything is sent, and is
 The key comes back once, and it is saved before `pair` returns. Neither the handle nor the key is printed or logged.
 
 BugKit has no pairing screen yet: each app shows the status words and the error with its own button.
+
+## Send to the Cockpit
+
+`CockpitClient` (stories 060–064) is the one sender: it adds the Origin, the key as `Authorization: Bearer` when the
+app has one, and an `Idempotency-Key` per send, and keeps what can't go yet in an outbox. Make one per app, with a file
+outbox in the app's (or App Group's) Application Support, and flush it at launch, on foregrounding and after each send:
+
+```swift
+let cockpit = CockpitClient(
+  base: cockpitURL,
+  key: { KeychainCockpitKeyStore().load(app: "exercise-analyzer")?.key },  // nil: Origin only, as before pairing
+  store: FileCockpitOutboxStore(url: supportDir.appendingPathComponent("cockpit-outbox.json")),
+  log: { sessionLog.event("cockpit_send", $0) })
+try await cockpit.enqueue(path: "workout", json: body)
+let report = await cockpit.flush()
+if case .needsPairing = report.stopped { /* show CockpitPairing's re-pair prompt */ }
+```
+
+A report's `dropped` sends (400/422) are worth a session-log event or a `BugProblem`; `stopped.message` is the line to
+show. The log closure gets method, path, status, milliseconds and the send's id, never the key or a body.
