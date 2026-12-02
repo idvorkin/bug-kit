@@ -28,7 +28,7 @@
 # An app's "pull_extra" list names more container paths to copy, each into <device>/<its last component>: EA's
 # watch files wait in Documents/Inbox/com.apple.watchconnectivity until the app takes them.
 #
-# Devices: `xcrun devicectl list devices`, physical iPhones and iPads, named by model (iphone-17-pro). No ids are
+# Devices: `xcrun devicectl list devices`, physical iPhones and iPads, named by model (iphone-17-pro) unless --roles. No ids are
 # kept anywhere. Config: BUG_KIT_CONFIG (default ~/.config/bug-kit/apps.json), the listener's file.
 set -uo pipefail
 CONFIG=${BUG_KIT_CONFIG:-$HOME/.config/bug-kit/apps.json}

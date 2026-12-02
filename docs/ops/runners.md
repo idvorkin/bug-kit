@@ -4,7 +4,7 @@
 
 `listener/bug-listener` polls every device and app every 5 minutes. It files each new report once, writes `inbox.jsonl`, and sends a Herdr notification. Run it in a Herdr pane, or under launchd (see [listener setup](listener.md)).
 
-The listener replaces the per-app monitors below for filing. Those are still useful while an agent is testing with the person.
+The listener replaces the per-app monitors below for filing. Those are still useful while an agent is testing with the person. To wake an agent on what the listener filed, use `scripts/inbox-monitor.sh` ([watching what the listener filed](pulling-and-filing.md#watching-what-the-listener-filed)).
 
 ## Monitor rather than `/loop`, while someone is testing
 
@@ -16,7 +16,7 @@ Monitor(command: "scripts/bugs-monitor.sh", description: "new shake reports on t
 
 A Monitor wakes the model only when a report appears. `/loop 5m just bugs-check` wakes it every five minutes to find nothing, so it is the fallback when Monitor is not available.
 
-With BugKit, the command is `scripts/bugs-monitor.sh [app]`. It runs `pull-reports.sh --check` every minute and prints:
+With BugKit, the command for polling devices directly is `scripts/bugs-monitor.sh [app]`. It runs `pull-reports.sh --check` every minute and prints:
 - `new <app> <device> <reported_at> <note>`, once per report;
 - `check_failed <reason>`, once, when the check cannot run (devicectl, the issue lookup, or the CloudKit read), so a broken check is not mistaken for silence;
 - `check_ok`, when it recovers;
