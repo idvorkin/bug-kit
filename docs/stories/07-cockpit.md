@@ -63,7 +63,7 @@ Scenario: The key is refused
 
 ## 062: A busy Cockpit is waited on; a send it can never take is dropped
 
-**Summary**: 429/503 hold the outbox until Retry-After; 400/422 drop that one send and say so.
+**Summary**: 429/503 hold the outbox until Retry-After; 400/413/415/422 drop that one send and say so.
 
 **From**: Think a Card's ledger (400 drops a batch; 503 stands down).
 

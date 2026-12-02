@@ -44,7 +44,8 @@ public struct CockpitSend: Codable, Equatable, Sendable, CustomStringConvertible
 
 /// Where the outbox lives between launches.
 public protocol CockpitOutboxStore: Sendable {
-  func load() -> [CockpitSend]
+  /// Empty only when nothing was ever kept; throws when what is kept can't be read.
+  func load() throws -> [CockpitSend]
   func save(_ sends: [CockpitSend]) throws
 }
 
@@ -67,18 +68,35 @@ public final class MemoryCockpitOutboxStore: CockpitOutboxStore, @unchecked Send
   }
 }
 
-/// The outbox as one JSON file, written atomically, so a quit or a crash keeps every send.
+public enum CockpitOutboxError: Error, Equatable, Sendable {
+  /// The file was not an outbox: it is kept under this name beside the outbox, which starts empty.
+  case corrupt(movedTo: String)
+}
+
+/// The outbox as one JSON file, written atomically, so a quit or a crash keeps every send. One client in one process
+/// per file.
 public final class FileCockpitOutboxStore: CockpitOutboxStore, @unchecked Sendable {
   private let url: URL
   private let lock = NSLock()
 
   public init(url: URL) { self.url = url }
 
-  public func load() -> [CockpitSend] {
+  public func load() throws -> [CockpitSend] {
     lock.lock()
     defer { lock.unlock() }
-    guard let data = try? Data(contentsOf: url) else { return [] }
-    return (try? JSONDecoder().decode([CockpitSend].self, from: data)) ?? []
+    let data: Data
+    do {
+      data = try Data(contentsOf: url)
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+      return []
+    }
+    do {
+      return try JSONDecoder().decode([CockpitSend].self, from: data)
+    } catch {
+      let aside = url.appendingPathExtension("corrupt-\(UUID().uuidString)")
+      try FileManager.default.moveItem(at: url, to: aside)
+      throw CockpitOutboxError.corrupt(movedTo: aside.lastPathComponent)
+    }
   }
 
   public func save(_ sends: [CockpitSend]) throws {
@@ -97,8 +115,12 @@ public enum CockpitStop: Equatable, Sendable {
   case needsPairing(status: Int)
   /// 429 or 503, or a hold not over yet: nothing is sent before `until`.
   case busy(until: Date)
-  /// 404/405 (the Cockpit does not take this yet) or another 5xx: held for the default time.
+  /// 404/405 (the Cockpit does not take this yet), a redirect or another 5xx: held for the default time.
   case notTaken(status: Int, until: Date)
+  /// The Cockpit's address is not https: the key and the bodies would cross the network in the clear.
+  case notHTTPS
+  /// The outbox could not be read or saved on this device.
+  case outboxUnavailable
 
   /// The words an app shows.
   public var message: String {
@@ -107,6 +129,8 @@ public enum CockpitStop: Equatable, Sendable {
     case .needsPairing: return "The Cockpit no longer accepts this app's key. Pair it again; waiting sends are kept."
     case .busy: return "The Cockpit is busy. Waiting sends go out shortly."
     case .notTaken(let status, _): return "The Cockpit didn't take this (HTTP \(status)). It will try again later."
+    case .notHTTPS: return "The Cockpit's address must start with https://. Check it; waiting sends are kept."
+    case .outboxUnavailable: return "This device couldn't read or save the waiting sends. It will try again later."
     }
   }
 }
@@ -114,7 +138,7 @@ public enum CockpitStop: Equatable, Sendable {
 /// What one flush did.
 public struct CockpitFlushReport: Equatable, Sendable {
   public var delivered: [String] = []
-  /// Sends the Cockpit can never take (400/422): removed, by id and status.
+  /// Sends the Cockpit can never take (400/413/415/422): removed, by id and status.
   public var dropped: [CockpitDropped] = []
   public var waiting: Int = 0
   public var stopped: CockpitStop?
@@ -131,7 +155,7 @@ public struct CockpitDropped: Equatable, Sendable {
 /// The shared Cockpit sender. One per app (or per Cockpit address); safe from any task.
 public actor CockpitClient {
   public typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
-  /// The app's key, read at each send so a new pairing takes effect at once; nil for a tailnet app with none.
+  /// The app's key, read at each flush so a new pairing takes effect at the next one; nil for a tailnet app with none.
   public typealias KeyProvider = @Sendable () async -> String?
   /// One line per send: method, path, status, milliseconds, id. Never the key or a body.
   public typealias Log = @Sendable (String) -> Void
@@ -143,7 +167,9 @@ public actor CockpitClient {
   private let now: @Sendable () -> Date
   private let log: Log
   private let defaultHold: TimeInterval
-  private var sends: [CockpitSend]
+  /// nil until the store has been read: nothing is saved over an outbox that was never read.
+  private var loaded: [CockpitSend]?
+  private var flushing: Task<CockpitFlushReport, Never>?
   private var heldUntil: Date?
   /// The key the Cockpit refused, compared with the provider's next one; never logged or described.
   private var refusedKey: String??
@@ -161,17 +187,27 @@ public actor CockpitClient {
     self.now = now
     self.log = log
     self.defaultHold = defaultHold
-    sends = store.load()
   }
 
   /// How many sends wait.
-  public var waiting: Int { sends.count }
+  public var waiting: Int { get throws { try sends().count } }
+
+  private func sends() throws -> [CockpitSend] {
+    if let loaded { return loaded }
+    let sends = try store.load()
+    loaded = sends
+    return sends
+  }
+
+  private func save(_ sends: [CockpitSend]) throws {
+    try store.save(sends)
+    loaded = sends
+  }
 
   /// Queues a send and keeps it on disk before anything goes out; `flush()` sends it.
   @discardableResult
   public func enqueue(_ send: CockpitSend) throws -> CockpitSend {
-    sends.append(send)
-    try store.save(sends)
+    try save(sends() + [send])
     return send
   }
 
@@ -182,10 +218,33 @@ public actor CockpitClient {
   }
 
   /// Sends what waits, oldest first, stopping at the first send that can't go now; that one and the rest stay queued.
+  /// One flush runs at a time: a call made while one runs waits for it and gets its report.
   public func flush() async -> CockpitFlushReport {
+    if let flushing { return await flushing.value }
+    let task = Task {
+      defer { flushing = nil }
+      var report = await drain()
+      report.waiting = loaded?.count ?? 0
+      return report
+    }
+    flushing = task
+    return await task.value
+  }
+
+  private func drain() async -> CockpitFlushReport {
     var report = CockpitFlushReport()
+    do {
+      try save(sends())
+    } catch {
+      log("cockpit outbox unavailable")
+      report.stopped = .outboxUnavailable
+      return report
+    }
+    guard base.scheme?.lowercased() == "https" else {
+      report.stopped = .notHTTPS
+      return report
+    }
     if let until = heldUntil, now() < until {
-      report.waiting = sends.count
       report.stopped = .busy(until: until)
       return report
     }
@@ -193,13 +252,12 @@ public actor CockpitClient {
     let current = await key()
     if let refused = refusedKey {
       if refused == current {
-        report.waiting = sends.count
         report.stopped = .needsPairing(status: refusedStatus)
         return report
       }
       refusedKey = nil
     }
-    while let send = sends.first {
+    while let send = loaded?.first {
       let started = now()
       let status: Int?
       let retryAfter: String?
@@ -216,10 +274,10 @@ public actor CockpitClient {
       log("cockpit send \(send.method) /\(send.path) \(status.map(String.init) ?? "no-answer") \(ms)ms id=\(send.id)")
       switch Self.outcome(status: status) {
       case .delivered:
-        remove(send)
+        report.stopped = remove(send)
         report.delivered.append(send.id)
       case .drop:
-        remove(send)
+        report.stopped = remove(send)
         report.dropped.append(CockpitDropped(id: send.id, path: send.path, status: status ?? 0))
       case .offline:
         report.stopped = .offline
@@ -238,14 +296,19 @@ public actor CockpitClient {
       }
       if report.stopped != nil { break }
     }
-    report.waiting = sends.count
     return report
   }
 
-  private func remove(_ send: CockpitSend) {
-    sends.removeAll { $0.id == send.id }
-    // A failed save only risks a repeat, which the idempotency key makes harmless; the send is not lost.
-    try? store.save(sends)
+  /// The send is done with even when the save fails; the next flush saves again before it sends anything.
+  private func remove(_ send: CockpitSend) -> CockpitStop? {
+    loaded?.removeAll { $0.id == send.id }
+    do {
+      try store.save(loaded ?? [])
+      return nil
+    } catch {
+      log("cockpit outbox unavailable")
+      return .outboxUnavailable
+    }
   }
 
   // MARK: - The rules, testable on their own
@@ -257,7 +320,7 @@ public actor CockpitClient {
     guard let status else { return .offline }
     switch status {
     case 200..<300, 409: return .delivered
-    case 400, 422: return .drop
+    case 400, 413, 415, 422: return .drop
     case 401, 403: return .needsPairing
     case 429, 503: return .busy
     default: return .notTaken
@@ -276,7 +339,7 @@ public actor CockpitClient {
   }
 
   /// The request for a send: Origin always, the key as Bearer when there is one, the idempotency key always.
-  public static func request(for send: CockpitSend, base: URL, key: String?) -> URLRequest {
+  static func request(for send: CockpitSend, base: URL, key: String?) -> URLRequest {
     var request = URLRequest(url: base.appendingPathComponent(send.path), timeoutInterval: 15)
     request.httpMethod = send.method
     request.httpBody = send.body
@@ -296,5 +359,19 @@ public actor CockpitClient {
     return parts.string ?? ""
   }
 
-  public static let urlSessionTransport: Transport = { try await URLSession.shared.data(for: $0) }
+  /// Follows no redirect: a 3xx is the Cockpit's answer, and the key and body go to its address only.
+  public static let urlSessionTransport: Transport = urlSessionTransport(.shared)
+
+  static func urlSessionTransport(_ session: URLSession) -> Transport {
+    { try await session.data(for: $0, delegate: NoRedirects()) }
+  }
+}
+
+private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
+  }
 }

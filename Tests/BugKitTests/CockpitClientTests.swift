@@ -65,6 +65,35 @@ private final class Key: @unchecked Sendable {
   init(_ value: String?) { self.value = value }
 }
 
+private actor Gate {
+  private var isOpen = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+  func wait() async {
+    if isOpen { return }
+    await withCheckedContinuation { waiters.append($0) }
+  }
+  func open() {
+    isOpen = true
+    waiters.forEach { $0.resume() }
+    waiters = []
+  }
+}
+
+private final class FlakyStore: CockpitOutboxStore, @unchecked Sendable {
+  var failLoads = false
+  var failSaves = false
+  private(set) var kept: [CockpitSend]
+  init(_ kept: [CockpitSend]) { self.kept = kept }
+  func load() throws -> [CockpitSend] {
+    if failLoads { throw CocoaError(.fileReadNoPermission) }
+    return kept
+  }
+  func save(_ sends: [CockpitSend]) throws {
+    if failSaves { throw CocoaError(.fileWriteOutOfSpace) }
+    kept = sends
+  }
+}
+
 final class CockpitClientTests: XCTestCase {
   private let base = URL(string: "https://cockpit.example.ts.net:8443")!
   private let secretKey = "sk-very-secret-key-123"
@@ -94,7 +123,7 @@ final class CockpitClientTests: XCTestCase {
     let second = await sender.flush()
     XCTAssertNil(second.stopped)
     XCTAssertEqual(second.delivered, [a.id, b.id])
-    let waiting = await sender.waiting
+    let waiting = try await sender.waiting
     XCTAssertEqual(waiting, 0)
     // A was tried twice (offline, then delivered), B once: never more.
     let keys = cockpit.sent().map { $0.value(forHTTPHeaderField: "Idempotency-Key") }
@@ -124,11 +153,130 @@ final class CockpitClientTests: XCTestCase {
 
     let online = FakeCockpit([])
     let second = client(online, key: Key(nil), store: FileCockpitOutboxStore(url: url))
-    let waiting = await second.waiting
+    let waiting = try await second.waiting
     XCTAssertEqual(waiting, 1)
     let report = await second.flush()
     XCTAssertEqual(report.delivered, [a.id])
-    XCTAssertEqual(FileCockpitOutboxStore(url: url).load(), [])
+    XCTAssertEqual(try FileCockpitOutboxStore(url: url).load(), [])
+  }
+
+  // 060: launch and foregrounding flush at once; the Cockpit is still answering the first.
+  func testOverlappingFlushesSendEachItemOnce() async throws {
+    let cockpit = FakeCockpit([])
+    let gate = Gate()
+    let transport = cockpit.transport
+    let sender = CockpitClient(
+      base: base, key: { nil }, store: MemoryCockpitOutboxStore(),
+      transport: { request in
+        await gate.wait()
+        return try await transport(request)
+      })
+    let a = try await sender.enqueue(path: "workout", json: body("A"))
+    async let first = sender.flush()
+    async let second = sender.flush()
+    try await Task.sleep(nanoseconds: 100_000_000)
+    await gate.open()
+    let reports = await [first, second]
+    XCTAssertEqual(reports.map(\.delivered), [[a.id], [a.id]])
+    XCTAssertEqual(cockpit.sent().count, 1)
+
+    let b = try await sender.enqueue(path: "workout", json: body("B"))
+    let later = await sender.flush()
+    XCTAssertEqual(later.delivered, [b.id])
+  }
+
+  // 060: the outbox can't be read yet (as before the first unlock).
+  func testAnOutboxThatCannotBeReadIsNotWrittenOver() async throws {
+    let a = CockpitSend(id: "a", path: "workout", body: body("A"))
+    let store = FlakyStore([a])
+    store.failLoads = true
+    let cockpit = FakeCockpit([])
+    let sender = client(cockpit, key: Key(nil), store: store)
+    do {
+      _ = try await sender.enqueue(path: "workout", json: body("B"))
+      XCTFail("enqueued over an unread outbox")
+    } catch {}
+    let stopped = await sender.flush()
+    XCTAssertEqual(stopped.stopped, .outboxUnavailable)
+    XCTAssertEqual(store.kept, [a])
+    XCTAssertEqual(cockpit.sent().count, 0)
+
+    store.failLoads = false
+    let c = try await sender.enqueue(path: "workout", json: body("C"))
+    let report = await sender.flush()
+    XCTAssertEqual(report.delivered, ["a", c.id])
+  }
+
+  // 060
+  func testACorruptOutboxFileIsMovedAsideAndReported() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appendingPathComponent("outbox.json")
+    let corrupt = Data("[{\"id\":1}]".utf8)
+    try corrupt.write(to: url)
+
+    let sender = client(FakeCockpit([]), key: Key(nil), store: FileCockpitOutboxStore(url: url))
+    let reported = await sender.flush()
+    XCTAssertEqual(reported.stopped, .outboxUnavailable)
+    let kept = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+    XCTAssertEqual(try kept.map { try Data(contentsOf: $0) }, [corrupt])
+
+    let a = try await sender.enqueue(path: "workout", json: body("A"))
+    let report = await sender.flush()
+    XCTAssertEqual(report.delivered, [a.id])
+  }
+
+  // 060: a file that is there but unreadable is an error, not an empty outbox.
+  func testAnUnreadableOutboxFileThrows() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cockpit-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    XCTAssertThrowsError(try FileCockpitOutboxStore(url: folder).load())
+    XCTAssertEqual(try FileCockpitOutboxStore(url: folder.appendingPathComponent("none.json")).load(), [])
+  }
+
+  // 060: the app makes the send again after a failed enqueue; only that one goes.
+  func testASendThatCouldNotBeKeptIsNotQueued() async throws {
+    let store = FlakyStore([])
+    store.failSaves = true
+    let cockpit = FakeCockpit([])
+    let sender = client(cockpit, key: Key(nil), store: store)
+    do {
+      _ = try await sender.enqueue(path: "workout", json: body("A"))
+      XCTFail("enqueue hid a failed save")
+    } catch {}
+    store.failSaves = false
+    let again = try await sender.enqueue(path: "workout", json: body("A"))
+    let report = await sender.flush()
+    XCTAssertEqual(report.delivered, [again.id])
+    XCTAssertEqual(cockpit.sent().count, 1)
+  }
+
+  // 060: a delivery that can't be taken off the saved outbox stops the flush, and the next flush saves first.
+  func testADeliveryThatCannotBeSavedIsReportedAndNotRepeated() async throws {
+    let store = FlakyStore([])
+    let cockpit = FakeCockpit([])
+    let transport = cockpit.transport
+    let sender = CockpitClient(
+      base: base, key: { nil }, store: store,
+      transport: { request in
+        store.failSaves = true
+        return try await transport(request)
+      })
+    let a = try await sender.enqueue(path: "workout", json: body("A"))
+    let b = try await sender.enqueue(path: "workout", json: body("B"))
+    let first = await sender.flush()
+    XCTAssertEqual(first.delivered, [a.id])
+    XCTAssertEqual(first.stopped, .outboxUnavailable)
+    XCTAssertEqual(first.waiting, 1)
+    let held = await sender.flush()
+    XCTAssertEqual(held.stopped, .outboxUnavailable)
+    XCTAssertEqual(cockpit.sent().count, 1)
+
+    store.failSaves = false
+    let second = await sender.flush()
+    XCTAssertEqual(second.delivered, [b.id])
   }
 
   // 061
@@ -187,6 +335,17 @@ final class CockpitClientTests: XCTestCase {
     XCTAssertEqual(report.waiting, 0)
   }
 
+  // 062: RFC 9110: 413 content too large, 415 unsupported media type; the same send can never be taken.
+  func testATooLargeOrUnsupportedSendIsDroppedAndTheNextGoes() async throws {
+    let sender = client(FakeCockpit([(413, nil), (415, nil), (200, nil)]), key: Key(nil))
+    _ = try await sender.enqueue(path: "workout", json: body("A"))
+    _ = try await sender.enqueue(path: "workout", json: body("B"))
+    let c = try await sender.enqueue(path: "workout", json: body("C"))
+    let report = await sender.flush()
+    XCTAssertEqual(report.dropped.map(\.status), [413, 415])
+    XCTAssertEqual(report.delivered, [c.id])
+  }
+
   // 062: 404 (the Cockpit doesn't take this yet) keeps the send and holds.
   func testANotYetTakenSendIsKeptAndHeld() async throws {
     let clock = Clock()
@@ -214,6 +373,19 @@ final class CockpitClientTests: XCTestCase {
       XCTAssertFalse(text.contains("secret_reply"), text)
     }
     XCTAssertTrue(lines.all.contains { $0.contains("POST /workout") && $0.contains("id=\(a.id)") })
+  }
+
+  // 063
+  func testNothingIsSentInTheClear() async throws {
+    let cockpit = FakeCockpit([])
+    let sender = CockpitClient(
+      base: URL(string: "http://cockpit.example")!, key: { "k" }, store: MemoryCockpitOutboxStore(),
+      transport: cockpit.transport)
+    _ = try await sender.enqueue(path: "workout", json: body("A"))
+    let report = await sender.flush()
+    XCTAssertEqual(report.stopped, .notHTTPS)
+    XCTAssertEqual(report.waiting, 1)
+    XCTAssertEqual(cockpit.sent().count, 0)
   }
 
   // 064
@@ -260,7 +432,39 @@ final class CockpitClientTests: XCTestCase {
     override func stopLoading() {}
   }
 
+  /// A login gate: 302 for the send, 200 for the page it points to.
+  private final class RedirectProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+      let gated = request.url!.path == "/workout"
+      let response = HTTPURLResponse(
+        url: request.url!, statusCode: gated ? 302 : 200, httpVersion: "HTTP/1.1",
+        headerFields: gated ? ["Location": "/login"] : [:])!
+      if gated {
+        let login = URLRequest(url: URL(string: "https://cockpit.example/login")!)
+        client?.urlProtocol(self, wasRedirectedTo: login, redirectResponse: response)
+      }
+      client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+      client?.urlProtocol(self, didLoad: Data())
+      client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+  }
+
   final class CockpitClientURLSessionTests: XCTestCase {
+    func testARedirectIsNotADelivery() async throws {
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [RedirectProtocol.self]
+      let sender = CockpitClient(
+        base: URL(string: "https://cockpit.example")!, key: { "k" }, store: MemoryCockpitOutboxStore(),
+        transport: CockpitClient.urlSessionTransport(URLSession(configuration: config)))
+      _ = try await sender.enqueue(path: "workout", json: Data("{}".utf8))
+      let report = await sender.flush()
+      guard case .notTaken(status: 302, _) = report.stopped else { return XCTFail("\(report)") }
+      XCTAssertEqual(report.waiting, 1)
+    }
+
     func testASendGoesThroughURLSession() async throws {
       let config = URLSessionConfiguration.ephemeral
       config.protocolClasses = [CockpitProtocol.self]
@@ -268,7 +472,7 @@ final class CockpitClientTests: XCTestCase {
       CockpitProtocol.seen = []
       let sender = CockpitClient(
         base: URL(string: "https://cockpit.example")!, key: { "k" }, store: MemoryCockpitOutboxStore(),
-        transport: { try await session.data(for: $0) })
+        transport: CockpitClient.urlSessionTransport(session))
       _ = try await sender.enqueue(path: "workout", json: Data("{}".utf8))
       let report = await sender.flush()
       XCTAssertEqual(report.delivered.count, 1)

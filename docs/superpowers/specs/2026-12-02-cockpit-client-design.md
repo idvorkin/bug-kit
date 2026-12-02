@@ -16,8 +16,13 @@ Card's ledger sends one, and only Think a Card stops sending when the Cockpit re
 - **A refused key stops the sends, it does not spin.** When the Cockpit answers 401 or 403, the client stops sending,
   keeps what is waiting, and says the app needs pairing again. It starts again once the app has a new key.
 - **A busy Cockpit is waited on.** A 429 or 503 with Retry-After holds the outbox until that time.
-- **A send the Cockpit can never take is dropped, and said so.** A 400 or 422 removes that one send and reports it, so
-  one bad send does not block every send behind it.
+- **A send the Cockpit can never take is dropped, and said so.** A 400, 413, 415 or 422 removes that one send and reports
+  it, so one bad send does not block every send behind it. Any other answer, as a 404 from an endpoint the Cockpit does
+  not have yet, keeps the send and holds the whole outbox for a short default, so the order is kept.
+- **Nothing goes in the clear.** An address that is not https is refused before anything is sent, as in CockpitPairing;
+  what waits is kept. A redirect is never followed: it is not a delivery.
+- **An outbox that can't be read is never written over.** Nothing is sent or queued until it can be read; a corrupt file
+  is moved aside and reported.
 - **The key and the content never reach a log.** What the client reports for each send is its method, path, status,
   time taken and its own id. Never the key, a body or a reply.
 
@@ -33,7 +38,10 @@ carries the Origin of the Cockpit's address; a key, when there is one, goes as `
 - The same send repeated after a lost answer carries the same idempotency key.
 - 401/403 keeps the outbox and reports "needs pairing"; nothing more is sent until a new key.
 - 429/503 with Retry-After holds sends until that time; no Retry-After holds for a short default.
-- 400/422 drops that one send and reports it; the rest go out.
+- 400/413/415/422 drops that one send and reports it; the rest go out.
+- Overlapping flushes send each item once.
+- A failed read or save of the outbox is reported; a send whose save failed is not queued.
+- A non-https address sends nothing; a redirect leaves the send queued.
 - No log line, error or description contains the key or a body.
 - The client builds for an app extension (no UIApplication) and on Linux.
 
