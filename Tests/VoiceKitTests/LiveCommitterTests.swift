@@ -73,6 +73,7 @@ final class LiveCommitterTests: XCTestCase {
     _ = transcript.update(SpeechSegment(start: 0, text: "Hello there.", isFinal: true))
     let text = transcript.update(SpeechSegment(start: 2, text: "Next", isFinal: false))
     XCTAssertEqual(text, "Hello there. Next")
-    XCTAssertEqual(transcript.update(SpeechSegment(start: 0, text: "late interim", isFinal: false)), "Hello there. Next")
+    XCTAssertEqual(
+      transcript.update(SpeechSegment(start: 0, text: "late interim", isFinal: false)), "Hello there. Next")
   }
 }

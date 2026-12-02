@@ -9,7 +9,9 @@ struct LiveCommitter: Sendable {
   private var lastCommitted = ""
 
   /// What to report for one service result: the words to commit now (may be empty) and the pending tail.
-  mutating func take(_ words: [DeepgramReply.Word], isFinal: Bool) -> (
+  mutating func take(
+    _ words: [DeepgramReply.Word], isFinal: Bool
+  ) -> (
     committed: [SpeechWord], pending: [SpeechWord]
   ) {
     let mids = words.map { ($0.start + $0.end) / 2 }

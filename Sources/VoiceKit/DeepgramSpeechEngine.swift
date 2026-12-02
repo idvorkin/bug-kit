@@ -83,7 +83,9 @@ public actor DeepgramSpeechEngine: SpeechEngine {
     return components.url!
   }
 
-  public func start(credential provider: (@Sendable () async throws -> SpeechCredential)?) async throws
+  public func start(
+    credential provider: (@Sendable () async throws -> SpeechCredential)?
+  ) async throws
     -> AsyncThrowingStream<SpeechSegment, Error>
   {
     let owner = UUID()
@@ -180,8 +182,11 @@ public actor DeepgramSpeechEngine: SpeechEngine {
     }
     if let began = session.finishStartedAt {
       let capped: Bool
-      if case .failure(let error) = outcome { capped = error as? SpeechEngineError == .finishTimedOut }
-      else { capped = false }
+      if case .failure(let error) = outcome {
+        capped = error as? SpeechEngineError == .finishTimedOut
+      } else {
+        capped = false
+      }
       log?(
         "speech.finish",
         [
@@ -268,19 +273,22 @@ public actor DeepgramSpeechEngine: SpeechEngine {
     let sliceStart = options.finalization == .live ? max(start, session.committer.committedEnd) : start
     guard options.finalization == .live, !words.isEmpty else {
       yield(
-        SpeechSegment(start: start, sliceStart: sliceStart, text: alternative.transcript, isFinal: isFinal,
-                      words: words.map(\.speechWord)), session: session)
+        SpeechSegment(
+          start: start, sliceStart: sliceStart, text: alternative.transcript, isFinal: isFinal,
+          words: words.map(\.speechWord)), session: session)
       return
     }
     let (committed, pending) = session.committer.take(words, isFinal: isFinal)
     if !committed.isEmpty {
       yield(
-        SpeechSegment(start: start, sliceStart: sliceStart, text: committed.map(\.text).joined(separator: " "),
-                      isFinal: true, words: committed), session: session)
+        SpeechSegment(
+          start: start, sliceStart: sliceStart, text: committed.map(\.text).joined(separator: " "),
+          isFinal: true, words: committed), session: session)
     }
     yield(
-      SpeechSegment(start: start, sliceStart: max(start, session.committer.committedEnd),
-                    text: pending.map(\.text).joined(separator: " "), isFinal: false, words: pending), session: session)
+      SpeechSegment(
+        start: start, sliceStart: max(start, session.committer.committedEnd),
+        text: pending.map(\.text).joined(separator: " "), isFinal: false, words: pending), session: session)
   }
 
   private func yield(_ segment: SpeechSegment, session: Session) {

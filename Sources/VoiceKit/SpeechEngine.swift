@@ -56,7 +56,9 @@ public enum SpeechCredential: Sendable {
 /// `SpeechEngineError.finishTimedOut`); `cancel` drops everything at once. Both end the segment stream.
 public protocol SpeechEngine: Sendable {
   var name: String { get }
-  func start(credential: (@Sendable () async throws -> SpeechCredential)?) async throws
+  func start(
+    credential: (@Sendable () async throws -> SpeechCredential)?
+  ) async throws
     -> AsyncThrowingStream<SpeechSegment, Error>
   func appendAudio(_ pcm16: Data) async throws
   func finish() async throws

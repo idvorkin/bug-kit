@@ -68,7 +68,9 @@ actor FakeSpeechSocket: SpeechSocket {
 }
 
 /// A Deepgram Results frame. Words are (word, start, end); punctuation as Deepgram's smart_format gives it.
-func results(_ words: [(String, Double, Double)], final: Bool, transcript: String? = nil, start: Double = 0)
+func results(
+  _ words: [(String, Double, Double)], final: Bool, transcript: String? = nil, start: Double = 0
+)
   -> SpeechSocketMessage
 {
   let wordJSON = words.map {
@@ -195,7 +197,8 @@ final class DeepgramSpeechEngineTests: XCTestCase {
 
   func testAnUnreadableReplyAndADroppedSocketEachEndTheSession() async throws {
     let unreadable = FakeSpeechSocket(replies: [.string("not json")])
-    let stream1 = try await engine(unreadable).start { .apiKey(secretKey) }  // engine not kept: the stream must still end
+    // engine not kept: the stream must still end
+    let stream1 = try await engine(unreadable).start { .apiKey(secretKey) }
     do { for try await _ in stream1 {}; XCTFail() } catch {
       XCTAssertEqual(error as? SpeechEngineError, .unreadableReply)
     }

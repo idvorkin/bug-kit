@@ -34,7 +34,9 @@
       self.locale = locale; self.log = log
     }
 
-    public func start(credential _: (@Sendable () async throws -> SpeechCredential)?) async throws
+    public func start(
+      credential _: (@Sendable () async throws -> SpeechCredential)?
+    ) async throws
       -> AsyncThrowingStream<SpeechSegment, Error>
     {
       if let session { end(.failure(CancellationError()), session: session) }
@@ -62,9 +64,10 @@
             })
         }
         let failed = error != nil
-        let heardNothing = (error as NSError?).map {
-          $0.domain == "kAFAssistantErrorDomain" && [1110, 301].contains($0.code)
-        } ?? false
+        let heardNothing =
+          (error as NSError?).map {
+            $0.domain == "kAFAssistantErrorDomain" && [1110, 301].contains($0.code)
+          } ?? false
         Task { @MainActor in
           guard let self, let session, let continuation = session.continuation else { return }
           if let segment, case .dropped = continuation.yield(segment) {
