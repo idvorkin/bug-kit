@@ -7,38 +7,31 @@
 #      Store Connect key may not sign),
 #   4. check every bundle carries that build number (check-build-numbers.sh) and the package names this commit,
 #   5. copy <name>-<sha8>.ipa to the Cockpit's builds folder, staged then renamed, within a time limit (a pending
-#      Tailscale SSH check otherwise hangs it forever),
-#   6. record the deploy (and run --record's command with the full commit).
-# Archive and export sign under ~/tmp/agent/locks/xcode-signing.lock through signing-guard.sh, with the App Store
-# Connect key when one is configured (asc-key.sh), so they go ahead on a locked Mac (story 028). The whole run holds the
-# build lane's lock (--lane-lock).
+#      Tailscale SSH check otherwise hangs it forever), and record the upload.
+# Preparation through export holds ~/tmp/agent/locks/xcode-signing.lock. Archive and export use the App Store Connect
+# key through signing-guard.sh, so they go ahead on a locked Mac (story 028). The whole run holds the build lane's lock.
 #
 #   ota-build.sh --project ios/App.xcodeproj --scheme App --name vkb [options]
 #     --project P | --workspace W   what to build (one of them)
 #     --scheme S                    the app's scheme
 #     --name PREFIX                 the file's prefix: PREFIX-<sha8>.ipa (grabber, ea, vkb, …)
 #     --key-file REL                the app's gitignored key file, relative to the checkout (default scripts/asc-key.local)
-#     --require-key                 refuse (exit 78) without a usable key instead of signing with Xcode's Apple ID
 #     --derived DIR                 derived data and outputs (default build/ota)
 #     --before CMD                  a shell command run first, in the checkout (secrets, xcodegen, …)
 #     --setting K=V                 an extra build setting for the archive, repeatable
-#     --inputs PATHSPEC             untracked files under it count as uncommitted build inputs, repeatable
-#     --lane-lock FILE|none         the build lane's lock (default ~/tmp/agent/locks/build.lock)
-#     --timeout SECONDS             the copy's limit (default OTA_REMOTE_TIMEOUT or 120)
-#     --record CMD                  run CMD <full commit> after a successful copy (e.g. a deploys ledger)
-#     --dry-run                     print the plan and stop
+#     --inputs PATHSPEC             scope untracked input checks, repeatable (default: whole checkout)
+#     --build-lock-held             the caller already holds ~/tmp/agent/locks/build.lock
 # Where it copies: OTA_HOST and OTA_DIR, else "ota": {"host", "dir"} in ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG),
-# as ota-upload.sh.
+# as ota-upload.sh. The copy uses python3 and OTA_REMOTE_TIMEOUT (default 120 seconds).
 #
 # Exits: 0 built and copied; 1 the build or package is wrong; 64 bad arguments; 65 uncommitted build inputs; 69 no
-# signing guard; 75 the lane or the Cockpit was unavailable (the package stays built); 78 a signing credential needs a
-# person; otherwise a failed build's own code.
+# signing guard or python3; 75 the lane or the Cockpit was unavailable (an exported package stays built);
+# 78 a signing credential needs a person; otherwise a failed build's own code.
 set -uo pipefail
 kit=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 
-usage() { sed -n '17,32p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
-project="" workspace="" scheme="" name="" key_file=scripts/asc-key.local require_key=0 derived=build/ota before=""
-lane_lock=$HOME/tmp/agent/locks/build.lock limit=${OTA_REMOTE_TIMEOUT:-120} record="" dry=0
+usage() { sed -n '/^#   ota-build\.sh/,/^# Where/{ /^# Where/d; p; }' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
+project="" workspace="" scheme="" name="" key_file=scripts/asc-key.local derived=build/ota before="" build_lock_held=0
 settings=() inputs=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -47,16 +40,15 @@ while [ $# -gt 0 ]; do
     --scheme) [ $# -ge 2 ] || usage; scheme=$2; shift 2 ;;
     --name) [ $# -ge 2 ] || usage; name=$2; shift 2 ;;
     --key-file) [ $# -ge 2 ] || usage; key_file=$2; shift 2 ;;
-    --require-key) require_key=1; shift ;;
     --derived) [ $# -ge 2 ] || usage; derived=$2; shift 2 ;;
     --before) [ $# -ge 2 ] || usage; before=$2; shift 2 ;;
-    --setting) [ $# -ge 2 ] && [[ "$2" == *=* ]] || usage; settings+=("$2"); shift 2 ;;
+    --setting)
+      [ $# -ge 2 ] && [[ "$2" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || usage
+      case "$2" in BUGKIT_COMMIT=* | CURRENT_PROJECT_VERSION=*) usage ;; esac
+      settings+=("$2"); shift 2 ;;
     --inputs) [ $# -ge 2 ] || usage; inputs+=("$2"); shift 2 ;;
-    --lane-lock) [ $# -ge 2 ] || usage; lane_lock=$2; shift 2 ;;
-    --timeout) [ $# -ge 2 ] || usage; limit=$2; shift 2 ;;
-    --record) [ $# -ge 2 ] || usage; record=$2; shift 2 ;;
-    --dry-run) dry=1; shift ;;
-    -h | --help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --build-lock-held) build_lock_held=1; shift ;;
+    -h | --help) sed -n '2,/^set /{ /^set /d; p; }' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "ota-build: unknown argument $1" >&2; usage ;;
   esac
 done
@@ -66,7 +58,6 @@ done
   exit 64
 }
 [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "ota-build: --name must be letters, digits, . _ -" >&2; exit 64; }
-[[ "$limit" =~ ^[1-9][0-9]*$ ]] || { echo "ota-build: --timeout must be a positive number of seconds" >&2; exit 64; }
 where=(-project "$project")
 [ -z "$workspace" ] || where=(-workspace "$workspace")
 
@@ -77,67 +68,74 @@ host=${OTA_HOST:-$(jq -r '.ota.host // empty' "$config" 2>/dev/null)}
 dir=${OTA_DIR:-$(jq -r '.ota.dir // empty' "$config" 2>/dev/null)}
 dir=${dir#\~/}
 log=${OTA_UPLOAD_LOG:-$HOME/tmp/agent/notes/ota-uploads.log}
-guard=${OTA_SIGNING_GUARD:-$kit/signing-guard.sh}
 
 # shellcheck source=asc-key.sh
 . "$kit/asc-key.sh"
-asc_key_load "$key_file"
-asc_key_flags
-
-commit=$(git rev-parse HEAD) || exit 1
-sha=${commit:0:8}
-count=$(git rev-list --count "$commit") || exit 1
-file=$name-$sha.ipa
-archive=$derived/Archives/$name-$sha.xcarchive
-out=$derived/Export/$name-$sha-dev
-
-if [ "$dry" = 1 ]; then
-  echo "ota-build: dry run, from $repo:"
-  echo "  build:    $scheme at $sha, build $count"
-  echo "  signs:    with $(asc_key_mode)"
-  echo "  archive:  $archive"
-  echo "  export:   $out (development)"
-  echo "  copy:     ${host:-<no OTA_HOST>}:${dir:-<no OTA_DIR>}/$file within ${limit}s"
-  exit 0
-fi
+. "$kit/release-common.sh"
+. "$kit/ota-remote.sh"
 
 [ -n "$host" ] && [ -n "$dir" ] || { echo "ota-build: no OTA_HOST/OTA_DIR and no \"ota\" in $config" >&2; exit 64; }
-if [ "$require_key" = 1 ] && ! asc_key_ready; then
+ota_remote_ready ota-build || exit $?
+
+locks=$HOME/tmp/agent/locks
+mkdir -p "$locks" || exit 1
+if [ "$build_lock_held" = 0 ]; then
+  exec 9<>"$locks/build.lock" || exit 1
+  lockf -t 3600 9 || { echo "ota-build: the build lane stayed busy" >&2; exit 75; }
+fi
+exec 8<>"$locks/xcode-signing.lock" || exit 1
+lockf -t 900 8 || { echo "ota-build: the signing lane stayed busy" >&2; exit 75; }
+
+asc_key_load "$key_file"
+asc_key_flags
+if ! asc_key_ready; then
   echo "ota-build: no usable App Store Connect key (set ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH in $key_file)" >&2
   exit 78
 fi
-[ -x "$guard" ] || { echo "ota-build: no signing guard at $guard" >&2; exit 69; }
 
-# The build lane, for the whole run (an fd lock, so the before-step and both builds sit inside it).
-if [ "$lane_lock" != none ]; then
-  mkdir -p "$(dirname "$lane_lock")" || exit 1
-  exec 9<>"$lane_lock" || exit 1
-  lockf -t 3600 9 || { echo "ota-build: the build lane ($lane_lock) stayed busy" >&2; exit 75; }
-fi
+commit=$(git rev-parse --verify HEAD) || exit 1
+sha=${commit:0:8}
+count=$(release_commit_count "$repo" "$commit") || exit 1
+file=$name-$sha.ipa
+archive=$derived/Archives/$name-$sha.xcarchive
+out=$derived/Export/$name-$sha-dev
+packages=$derived/SourcePackages
 
-dirty=$(git status --porcelain=v1 --untracked-files=no) || exit 1
-untracked=""
-[ ${#inputs[@]} -eq 0 ] || untracked=$(git ls-files --others --exclude-standard -- "${inputs[@]}") || exit 1
-if [ -n "$dirty$untracked" ]; then
-  echo "ota-build: the checkout has uncommitted build inputs; commit or stash them first:" >&2
-  printf '%s\n%s\n' "$dirty" "$untracked" | sed '/^$/d; s/^/  /' >&2
-  exit 65
-fi
+check_checkout() {
+  local head dirty untracked
+  head=$(git rev-parse --verify HEAD) || exit 1
+  if [ "$head" != "$commit" ]; then
+    echo "ota-build: HEAD changed from $commit to $head during the release" >&2
+    exit 65
+  fi
+  dirty=$(git status --porcelain=v1 --untracked-files=no --ignore-submodules=none) || exit 1
+  untracked=$(git ls-files --others --exclude-standard -- ${inputs[@]+"${inputs[@]}"}) || exit 1
+  if [ -n "$dirty$untracked" ]; then
+    echo "ota-build: the checkout has uncommitted build inputs; commit or stash them first:" >&2
+    printf '%s\n%s\n' "$dirty" "$untracked" | sed '/^$/d; s/^/  /' >&2
+    exit 65
+  fi
+}
 
+check_checkout
 if [ -n "$before" ]; then
   /bin/bash -c "$before" || { echo "ota-build: --before failed" >&2; exit 1; }
 fi
 mkdir -p "$derived/Archives" "$derived/logs" || exit 1
-xcodebuild -resolvePackageDependencies "${where[@]}" -scheme "$scheme" -derivedDataPath "$derived" -quiet ||
+xcodebuild -resolvePackageDependencies "${where[@]}" -scheme "$scheme" -derivedDataPath "$derived" \
+  -clonedSourcePackagesDirPath "$packages" -quiet ||
   { echo "ota-build: resolving packages failed" >&2; exit 1; }
+guard=$packages/checkouts/bug-kit/scripts/signing-guard.sh
+[ -x "$guard" ] || { echo "ota-build: no signing guard at $guard" >&2; exit 69; }
+check_checkout
 
-signing=$HOME/tmp/agent/locks/xcode-signing.lock
 t0=$(date +%s)
-echo "ota-build: archiving $name at $sha, build $count, signing with $(asc_key_mode) ($derived/logs/archive.log)"
-rm -rf "$archive"
-lockf -k "$signing" "$guard" xcodebuild "${where[@]}" -scheme "$scheme" -configuration Release \
+echo "ota-build: archiving $name at $sha, build $count, signing with the App Store Connect key ($derived/logs/archive.log)"
+rm -rf "$archive" || exit 1
+/bin/bash "$guard" xcodebuild "${where[@]}" -scheme "$scheme" -configuration Release \
   -destination generic/platform=iOS -derivedDataPath "$derived" -archivePath "$archive" \
-  -allowProvisioningUpdates ${ASC_AUTH[@]+"${ASC_AUTH[@]}"} \
+  -clonedSourcePackagesDirPath "$packages" -disableAutomaticPackageResolution \
+  -allowProvisioningUpdates "${ASC_AUTH[@]}" \
   BUGKIT_COMMIT="$commit" CURRENT_PROJECT_VERSION="$count" ${settings[@]+"${settings[@]}"} \
   archive >"$derived/logs/archive.log" 2>&1
 rc=$?
@@ -159,8 +157,8 @@ rm -rf "$out" && mkdir -p "$out" || exit 1
   echo '</dict></plist>'
 } >"$out/ExportOptions.plist" || exit 1
 echo "ota-build: exporting development-signed ($derived/logs/export.log)"
-lockf -k "$signing" "$guard" xcodebuild -exportArchive -archivePath "$archive" -exportPath "$out" \
-  -exportOptionsPlist "$out/ExportOptions.plist" -allowProvisioningUpdates ${ASC_AUTH[@]+"${ASC_AUTH[@]}"} \
+/bin/bash "$guard" xcodebuild -exportArchive -archivePath "$archive" -exportPath "$out" \
+  -exportOptionsPlist "$out/ExportOptions.plist" -allowProvisioningUpdates "${ASC_AUTH[@]}" \
   >"$derived/logs/export.log" 2>&1
 rc=$?
 if [ "$rc" -ne 0 ] || ! grep -q "EXPORT SUCCEEDED" "$derived/logs/export.log"; then
@@ -168,38 +166,42 @@ if [ "$rc" -ne 0 ] || ! grep -q "EXPORT SUCCEEDED" "$derived/logs/export.log"; t
   echo "ota-build: export failed ($rc)" >&2
   exit $((rc == 0 ? 1 : rc))
 fi
-ipa=$(find "$out" -maxdepth 1 -name '*.ipa' | head -1)
-[ -f "$ipa" ] || { echo "ota-build: the export left no .ipa in $out" >&2; exit 1; }
+exec 8>&-
+ipas=("$out/"*.ipa)
+ipa=${ipas[0]}
+[ "${#ipas[@]}" -eq 1 ] && [ -f "$ipa" ] || { echo "ota-build: expected one .ipa in $out" >&2; exit 1; }
 t2=$(date +%s)
 
-"$kit/check-build-numbers.sh" "$ipa" "$count" || { echo "ota-build: $ipa's build numbers are wrong; nothing copied" >&2; exit 1; }
-plist=$(mktemp) || exit 1
-trap 'rm -f "$plist"' EXIT
-unzip -p "$ipa" 'Payload/*.app/Info.plist' >"$plist" 2>/dev/null || { echo "ota-build: can't read $ipa" >&2; exit 1; }
-said=$(plutil -extract BugKitCommit raw "$plist" 2>/dev/null || plutil -extract GitSha raw "$plist" 2>/dev/null) || said=""
-case "$commit" in
-  "$said"*) [ ${#said} -ge 7 ] || said="" ;;
-  *) said="" ;;
-esac
-[ -n "$said" ] || { echo "ota-build: the package doesn't say it is $commit (BugKitCommit/GitSha); nothing copied" >&2; exit 1; }
-
-sum=$(shasum -a 256 "$ipa" | cut -c1-16)
-stage="$dir/.$file.$$.$RANDOM.part"
-if ! timeout -s KILL "${limit}s" /bin/bash -c '
-  scp -q -o BatchMode=yes -o ConnectTimeout=15 -- "$1" "$2:$3" &&
-    ssh -o BatchMode=yes -o ConnectTimeout=15 -- "$2" mv -f -- "$3" "$4" && exit 0
-  ssh -o BatchMode=yes -o ConnectTimeout=15 -- "$2" rm -f -- "$3" >/dev/null 2>&1
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+app=$(release_ipa_app "$ipa" "$tmp") || exit 1
+/bin/bash "$kit/check-build-numbers.sh" "$app" "$count" || {
+  echo "ota-build: $ipa's build numbers are wrong; nothing copied" >&2
   exit 1
-' ota-build "$ipa" "$host" "$stage" "$dir/$file"; then
-  echo "ota-build: couldn't copy to $host:$dir/$file within ${limit}s (a pending Tailscale SSH check?);" \
-    "the package is built at $ipa: fix the copy and rerun" >&2
-  exit 75
+}
+release_commit_marker "$app/Info.plist"
+if [ -z "$commit_marker" ] || [[ "$commit_marker" = *-dirty ]] ||
+  [ "$(git rev-parse --verify --quiet "$commit_marker^{commit}")" != "$commit" ]; then
+  echo "ota-build: the package doesn't say it is $commit (BugKitCommit/GitSha/BUGKIT_COMMIT); nothing copied" >&2
+  exit 1
 fi
+
+sum=$(shasum -a 256 "$ipa" | cut -c1-16) || exit 1
+check_checkout
+ota_remote_run ota_remote_copy "$host" "$dir/$file" "$ipa"
+case $? in
+  0) ;;
+  124)
+    echo "ota-build: publication to $host:$dir/$file unconfirmed within ${limit}s (a pending Tailscale SSH check?); package at $ipa" >&2
+    exit 75
+    ;;
+  *)
+    echo "ota-build: publication to $host:$dir/$file failed; package at $ipa" >&2
+    exit 75
+    ;;
+esac
 t3=$(date +%s)
 line="$file -> $host:$dir/$file (build $count, sha256 $sum; archive $((t1 - t0)) s, export $((t2 - t1)) s, copy $((t3 - t2)) s)"
 echo "ota-build: $line"
 mkdir -p "$(dirname "$log")" 2>/dev/null && echo "$(date '+%F %T') $name: $line" >>"$log" || true
-if [ -n "$record" ]; then
-  /bin/bash -c "$record \"\$1\"" record "$commit" || echo "ota-build: warning: --record failed; the build is published" >&2
-fi
 exit 0

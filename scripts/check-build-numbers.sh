@@ -8,26 +8,34 @@
 # Exits: 0 all good; 1 they disagree, are the placeholder or aren't [expected]; 2 a bundle has no build number, or there
 # is no app to read.
 set -uo pipefail
+kit=$(cd "$(dirname "$0")" && pwd -P) || exit 2
+. "$kit/release-common.sh"
 src=${1:?an .app or .ipa}
 want=${2:-}
+src=${src%/}
+[[ "$src" = /* ]] || src=$PWD/$src
+tmp=$(mktemp -d) || exit 2
+trap 'rm -rf "$tmp"' EXIT
 if [ "${src##*.}" = ipa ]; then
-  tmp=$(mktemp -d) || exit 2
-  trap 'rm -rf "$tmp"' EXIT
-  unzip -q -o "$src" -d "$tmp" || { echo "check-build-numbers: can't unzip $src" >&2; exit 2; }
-  src=$(find "$tmp/Payload" -maxdepth 1 -name '*.app' | head -1)
+  src=$(release_ipa_app "$src" "$tmp") || exit 2
 fi
-[ -n "$src" ] && [ -d "$src" ] || { echo "check-build-numbers: no app at ${src:-the package}" >&2; exit 2; }
+[ -d "$src" ] && [[ "$src" = *.app ]] || { echo "check-build-numbers: no app at $src" >&2; exit 2; }
+find -H "$src" \( -name Frameworks -o -name '*.bundle' \) -prune -o \
+  \( -name '*.app' -o -name '*.appex' \) -print0 >"$tmp/bundles" || exit 2
 versions=()
-while IFS= read -r plist; do
-  case "$plist" in */Frameworks/* | *.bundle/*) continue ;; esac
-  id=$(plutil -extract CFBundleIdentifier raw "$plist" 2>/dev/null) || continue
-  v=$(plutil -extract CFBundleVersion raw "$plist" 2>/dev/null) || {
+while IFS= read -r -d '' bundle; do
+  plist=$bundle/Info.plist
+  if ! id=$(plutil -extract CFBundleIdentifier raw "$plist" 2>/dev/null) || [ -z "$id" ]; then
+    echo "check-build-numbers: $bundle has no readable bundle identifier" >&2
+    exit 2
+  fi
+  if ! v=$(plutil -extract CFBundleVersion raw "$plist" 2>/dev/null) || [ -z "$v" ]; then
     echo "check-build-numbers: $id has no build number" >&2
     exit 2
-  }
+  fi
   echo "$id $v"
   versions+=("$v")
-done < <(find "$src" -name Info.plist -not -path '*/Frameworks/*' | sort)
+done <"$tmp/bundles"
 [ ${#versions[@]} -gt 0 ] || { echo "check-build-numbers: no bundles in $src" >&2; exit 2; }
 first=${versions[0]}
 for v in "${versions[@]}"; do

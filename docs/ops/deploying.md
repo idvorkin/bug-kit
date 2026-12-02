@@ -146,8 +146,9 @@ skipped when the script is absent.
   installs only on the devices it lists. The page writes the install manifest itself from the ipa's Info.plist, so
   the ipa goes alone.
 
-- **Bounded:** every `ssh` and `scp` runs within `OTA_REMOTE_TIMEOUT` seconds (default 120). A pending Tailscale SSH
-  check otherwise hangs it forever (2026-12-01); past the limit it says so and exits 75.
+- **Bounded:** `python3` enforces one `OTA_REMOTE_TIMEOUT` deadline (default 120 seconds) for the upload attempt,
+  including the existing-file check, touch, and staged copy. A pending Tailscale SSH check can hang (2026-12-01).
+  At the deadline the script exits 75 and reports that publication is unconfirmed.
 
 ## Over the air without an install: `ota-build.sh` and the shared release scripts
 
@@ -155,26 +156,31 @@ An app's `just ota` publishes its committed HEAD with no device attached, on a l
 script (story 048), so the apps' own `ota.sh` copies become a one-line recipe:
 
 ```sh
-"$KIT/scripts/ota-build.sh" --project ios/App.xcodeproj --scheme App --name vkb --require-key \
-  --before "cd ios && ./gen-secrets.sh" --inputs ios/Sources --record "scripts/record-deploy.sh ipad"
+"$KIT/scripts/ota-build.sh" --project ios/App.xcodeproj --scheme App --name vkb --before "cd ios && ./gen-secrets.sh"
 ```
 
-It resolves the packages first (so its own `signing-guard.sh` is the pinned one, never a stale checkout), archives in
-Release with the build number set to the commit count, exports **for development only** (a Developer-role App Store
+It requires an App Store Connect key, resolves the packages, then uses the resolved BugKit checkout's
+`signing-guard.sh` for both signing steps. It archives in Release with the build number set to the commit count,
+exports **for development only** (a Developer-role App Store
 Connect key may not use cloud distribution signing, so there is no App Store export), checks every bundle with
 `check-build-numbers.sh`, checks the package names this commit, then copies `<name>-<sha8>.ipa` staged and renamed,
-within `--timeout` seconds (exit 75 leaves the package built). `--dry-run` prints the plan, never the key.
+within `OTA_REMOTE_TIMEOUT` (exit 75 leaves the exported package on disk). The checkout must stay clean, including
+untracked files. Ignore generated files such as the derived-data directory in Git. Repeat `--inputs PATHSPEC` to scope
+the untracked check explicitly. A caller already holding the standard build lock passes `--build-lock-held`.
 
 - `scripts/asc-key.sh`, sourced: `asc_key_load <app's local file>; asc_key_flags` fills `ASC_AUTH` with the three
   `-authenticationKey*` flags. Values come from the environment, the app's gitignored `KEY=value` file, the main
-  checkout's copy of it when run from a worktree (`ASC_KEY_LOCAL_ONLY=1` turns that off), then
+  checkout's copy of it when run from a worktree, then
   `~/.config/bug-kit/asc-key.local` for every app. Read line by line, never sourced (macOS's `/bin/bash` 3.2 can't
-  source a process substitution). A key file inside the checkout is refused; the values are never printed.
+  source a process substitution). The resolved key file must be readable and outside Git checkouts. The values are
+  never printed.
 - `scripts/stamp-build-number.sh "$TARGET_BUILD_DIR/$INFOPLIST_PATH"`, a run-script build phase on **every** target
-  (app, watch app, extensions): the commit count as `CFBundleVersion`, unless `CURRENT_PROJECT_VERSION` was passed;
-  `GitSha` filled where the plist has the key. It **fails the build** when it can't count (a shallow clone, no git):
+  (app, watch app, extensions): leave `CURRENT_PROJECT_VERSION` unset or empty to stamp the commit count as
+  `CFBundleVersion`. A nonempty setting, including `1`, preserves the built version. The script fills `GitSha` where
+  the plist has the key and no SHA was provided. It **fails the build** when it can't count (a shallow clone, no git):
   a build that quietly stays "1" can't be told from another, and an over-the-air install of an equal number can do
-  nothing. `STAMP_BUILD_NUMBER_OPTIONAL=1` builds anyway, with a warning.
+  nothing. `STAMP_BUILD_NUMBER_OPTIONAL=1` warns and keeps the built version when history is unavailable. Use a
+  `CFBundleVersion` of `1` in the target's input plist if it needs that fallback with the build setting unset.
 - `scripts/check-build-numbers.sh <.app|.ipa> [expected]`: every bundle has a build number, they agree, it isn't "1".
 
 ## Destination errors

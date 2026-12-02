@@ -271,18 +271,19 @@ way, on a locked Mac, and a newer build always shows a bigger number.
   the signing guard, every bundle carries the commit count, the package names this commit, and
   `<name>-<sha8>.ipa` is on the builds page
 
-- **Given:** uncommitted build inputs, a required key that is missing, bundles that disagree, or a package that names
+- **Given:** uncommitted build inputs, a missing key, bundles that disagree, or a package that names
   another commit
 - **When:** `ota-build.sh` runs
 - **Then:** it stops before copying anything and says why (65, 78 or 1)
 
 - **Given:** the copy to the builds host hangs (a pending Tailscale SSH check)
 - **When:** the time limit passes
-- **Then:** it stops, says the package is built and where, and exits 75; `ota-upload.sh` does the same
+- **Then:** it reports that publication is unconfirmed, prints the path to the retained export, and exits 75.
+  `ota-upload.sh` also reports the timeout and exits 75, then removes its temporary package.
 
 - **Given:** a build where the commits can't be counted (a shallow clone, no git)
 - **When:** the stamp build phase runs
-- **Then:** the build fails and says why, unless `STAMP_BUILD_NUMBER_OPTIONAL=1`, which warns and keeps "1"
+- **Then:** the build fails and says why, unless `STAMP_BUILD_NUMBER_OPTIONAL=1`, which warns and keeps the built version.
 
 - **Given:** a key file with shell syntax in a value, or a key file inside the checkout
 - **When:** `asc-key.sh` loads it
