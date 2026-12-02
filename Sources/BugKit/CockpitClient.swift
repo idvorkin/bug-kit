@@ -115,7 +115,7 @@ public enum CockpitStop: Equatable, Sendable {
   case needsPairing(status: Int)
   /// 429 or 503, or a hold not over yet: nothing is sent before `until`.
   case busy(until: Date)
-  /// 404/405 (the Cockpit does not take this yet), a redirect or another 5xx: held for the default time.
+  /// Any other answer, as a 404 (the Cockpit does not take this yet), a redirect or a 500: held for the default time.
   case notTaken(status: Int, until: Date)
   /// The Cockpit's address is not https: the key and the bodies would cross the network in the clear.
   case notHTTPS
