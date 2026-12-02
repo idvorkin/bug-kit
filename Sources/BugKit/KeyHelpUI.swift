@@ -5,8 +5,8 @@
   import SwiftUI
 
   extension KeyHelpCommand {
-    /// The key as SwiftUI's keyboard shortcuts name it.
-    public var equivalent: KeyEquivalent {
+    /// The key as SwiftUI's keyboard shortcuts name it; nil when the key is not valid.
+    public var equivalent: KeyEquivalent? {
       switch key {
       case "space": .space
       case "escape": .escape
@@ -17,7 +17,7 @@
       case "right": .rightArrow
       case "up": .upArrow
       case "down": .downArrow
-      default: KeyEquivalent(Character(key))
+      default: isValidKey ? KeyEquivalent(Character(key)) : nil
       }
     }
 
@@ -25,27 +25,33 @@
     public var modifiers: EventModifiers { shift ? .shift : [] }
   }
 
-  /// The table's sections as titled grids: plain views, so an app can also draw them with `ImageRenderer`.
-  public struct KeyHelpList: View {
-    private let title: String
-    private let table: KeyHelpTable
-    private let columns: Int
+  /// The table's sections as titled grids. On iOS they fall back to one column when `columns` do not fit.
+  struct KeyHelpList: View {
+    let title: String
+    let table: KeyHelpTable
+    let columns: Int
 
-    public init(title: String, table: KeyHelpTable, columns: Int = 1) {
-      self.title = title
-      self.table = table
-      self.columns = columns
-    }
-
-    public var body: some View {
+    var body: some View {
       VStack(alignment: .leading, spacing: 12) {
         if !title.isEmpty { Text(title).font(.title3.bold()) }
-        HStack(alignment: .top, spacing: 28) {
-          ForEach(Array(table.columns(columns).enumerated()), id: \.offset) { _, column in
-            VStack(alignment: .leading, spacing: 16) {
-              ForEach(Array(column.enumerated()), id: \.offset) { _, section in
-                KeyHelpSectionView(section: section)
-              }
+        #if os(iOS)
+          let shown = CGFloat(table.columns(columns).count)
+          ViewThatFits(in: .horizontal) {
+            grid(columns).frame(idealWidth: shown * 276 + (shown - 1) * 28)
+            grid(1)
+          }
+        #else
+          grid(columns)
+        #endif
+      }
+    }
+
+    private func grid(_ count: Int) -> some View {
+      HStack(alignment: .top, spacing: 28) {
+        ForEach(Array(table.columns(count).enumerated()), id: \.offset) { _, column in
+          VStack(alignment: .leading, spacing: 16) {
+            ForEach(Array(column.enumerated()), id: \.offset) { _, section in
+              KeyHelpSectionView(section: section)
             }
           }
         }
@@ -73,8 +79,7 @@
     }
   }
 
-  /// The "?" sheet: the title, every section, and Done. Esc closes it (Done is the cancel action); "?" while it is
-  /// open closes it too, when the app routes "?" to `onDone`.
+  /// The "?" sheet: the title, every section, and Done. Esc closes it (Done is the cancel action).
   public struct KeyHelpSheet: View {
     private let title: String
     private let table: KeyHelpTable
@@ -97,7 +102,9 @@
         }
       }
       .padding(20)
-      .frame(minWidth: columns > 1 ? 620 : 420)
+      #if os(macOS)
+        .frame(minWidth: columns > 1 ? 620 : 420)
+      #endif
     }
   }
 
@@ -127,7 +134,7 @@
             guard !blocked() else { return }
             perform(command)
           }
-          .keyboardShortcut(command.equivalent, modifiers: command.modifiers)
+          .keyboardShortcut(command.equivalent.map { KeyboardShortcut($0, modifiers: command.modifiers) })
         }
       }
     }

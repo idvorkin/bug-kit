@@ -8,25 +8,29 @@ import Foundation
 /// One bare key a row stands for, as an iPad keyboard command: the key, the title the ⌘ list shows, and whether it
 /// is pressed with ⇧.
 public struct KeyHelpCommand: Sendable, Equatable, Hashable {
-  /// A single character ("r", "?", "["), or a named key: "space", "escape", "return", "tab", "delete", "left",
-  /// "right", "up", "down".
+  /// A single visible character ("r", "?", "["), or a named key: "space", "escape", "return", "tab", "delete",
+  /// "left", "right", "up", "down". Always lowercase: "R" is the same key as "r".
   public let key: String
   public let title: String
   public let shift: Bool
 
   public init(_ key: String, _ title: String, shift: Bool = false) {
-    self.key = key
+    self.key = key.lowercased()
     self.title = title
     self.shift = shift
   }
 
-  /// The named keys `key` may be; anything else must be one character.
+  /// The named keys `key` may be; anything else must be one visible character.
   public static let namedKeys: Set<String> = [
     "space", "escape", "return", "tab", "delete", "left", "right", "up", "down",
   ]
 
-  /// True when `key` is a named key or a single character.
-  public var isValidKey: Bool { Self.namedKeys.contains(key) || key.count == 1 }
+  /// True when `key` is a named key or a single visible character.
+  public var isValidKey: Bool {
+    if Self.namedKeys.contains(key) { return true }
+    guard key.count == 1, let character = key.first else { return false }
+    return character.isLetter || character.isNumber || character.isPunctuation || character.isSymbol
+  }
 }
 
 /// One row of the sheet: the keys as they read ("R / T / Y", "Esc or ⌘.", "pinch"), what they do, and the bare
@@ -76,17 +80,13 @@ public struct KeyHelpTable: Sendable, Equatable {
   /// Every bare key command, in order: what the iPad registers.
   public var commands: [KeyHelpCommand] { entries.flatMap(\.commands) }
 
-  /// The bare keys the commands own (without ⇧ variants told apart), for a screen's own key handler to leave alone
-  /// so no key fires twice.
-  public var ownedKeys: Set<String> { Set(commands.map(\.key)) }
-
   /// Every row as a markdown table row, in order, for an app's test against its "Keys at a glance".
   public var markdownRows: [String] { entries.map(\.markdownRow) }
 
   /// The table's mistakes, each a sentence naming the row; empty when the table is sound. An app's host test asserts
   /// this is empty:
   /// - a row with no keys or no action;
-  /// - a command whose key is neither a named key nor one character;
+  /// - a command whose key is neither a named key nor one visible character;
   /// - two commands on the same key with the same ⇧ (the second would never fire);
   /// - two commands with the same title (the ⌘ list would show it twice).
   public var problems: [String] {
@@ -102,7 +102,7 @@ public struct KeyHelpTable: Sendable, Equatable {
       }
       for command in entry.commands {
         if !command.isValidKey {
-          found.append("Row \"\(entry.keys)\": \"\(command.key)\" is not one character or a named key")
+          found.append("Row \"\(entry.keys)\": \"\(command.key)\" is not one visible character or a named key")
         }
         let slot = (command.shift ? "⇧" : "") + command.key
         if let earlier = byKey[slot] {
@@ -123,9 +123,10 @@ public struct KeyHelpTable: Sendable, Equatable {
   public func columns(_ count: Int) -> [[KeyHelpSection]] {
     let count = max(1, min(count, sections.count))
     guard count > 1 else { return [sections] }
-    let perColumn = (sections.count + count - 1) / count
-    return stride(from: 0, to: sections.count, by: perColumn).map {
-      Array(sections[$0..<min($0 + perColumn, sections.count)])
+    let (perColumn, extra) = sections.count.quotientAndRemainder(dividingBy: count)
+    return (0..<count).map { column in
+      let start = column * perColumn + min(column, extra)
+      return Array(sections[start..<(start + perColumn + (column < extra ? 1 : 0))])
     }
   }
 }

@@ -25,11 +25,12 @@ Scenario: The sheet lists every key in its sections
 Scenario: A wide window shows the sections side by side
   Given the app asks for two columns
   When the sheet opens
-  Then the sections fill the columns in their order, the first half in the first column
+  Then the sections fill the columns in their order, the first columns taking any extra section
+  And on an iPhone or iPad too narrow for them, the sections stay in one column
 
 Scenario: The sheet closes from the keyboard
   Given the sheet is open
-  When I press Esc, or "?" again, or tap Done
+  When I press Esc or tap Done
   Then the sheet closes
 
 Scenario: The iPad lists the bare keys when ⌘ is held
@@ -46,3 +47,34 @@ Scenario: The docs' key table is generated from the same rows
   Given the app keeps a "Keys at a glance" markdown table in its stories
   Then the table's markdown rows match it line for line, so a test can catch the docs drifting from the keys
 ```
+
+## Adopting it in an app
+
+Write every key the app answers once, as a `KeyHelpTable`, and draw both the "?" sheet and the iPad's
+⌘-list from it:
+
+```swift
+import BugKit
+
+enum AppKeys {
+  static let table = KeyHelpTable([
+    KeyHelpSection("Live", [
+      KeyHelpEntry("Space", "open replay on the last frame", [KeyHelpCommand("space", "Open Replay")]),
+      KeyHelpEntry("H", "smart zoom follows hands", [KeyHelpCommand("h", "Smart Zoom")]),
+    ]),
+    KeyHelpSection("Touch", monospacedKeys: false, [KeyHelpEntry("pinch", "zoom at the fingers")]),
+  ])
+}
+
+// The sheet ("?" opens it; Esc or Done closes it):
+.sheet(isPresented: $model.showKeys) { KeyHelpSheet(title: "Keys", table: AppKeys.table, columns: 2) { model.showKeys = false } }
+
+// The iPad's keyboard commands (holding ⌘ lists them); `blocked` keeps keys from firing behind a sheet:
+.commands { KeyHelpCommandMenu("Replay", table: AppKeys.table, blocked: { model.anySheetOpen }) { model.press($0) } }
+```
+
+A row with no commands (a gesture, a ⌘ menu item, digits the screen handles itself) is shown but registers nothing.
+In the app's host
+tests, assert `AppKeys.table.problems` is empty (two rows claiming one key, a repeated title, an empty row, a key
+that is neither one visible character nor a named key), and compare `markdownRows` with the stories' "Keys at a glance" so the
+docs cannot drift from the keys.

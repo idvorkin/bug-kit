@@ -50,7 +50,6 @@ private enum KeyEntryShorthand {
       "Play / Pause", "Replay Last 5 s", "Replay Last 10 s", "Replay Last 20 s", "Back 1 s", "Forward 1 s",
       "Back 5 s", "Forward 5 s", "Show Every Key",
     ])
-  #expect(audioDebugger.ownedKeys == ["space", "r", "t", "y", "left", "right", "?"])
 }
 
 @Test func aSoundTableHasNoProblems() {
@@ -63,6 +62,26 @@ private enum KeyEntryShorthand {
     KeyHelpEntry("R", "Reset", [KeyHelpCommand("r", "Reset")]),
   ])
   #expect(table.problems == ["Key r is claimed by both \"Replay\" and \"Reset\""])
+}
+
+@Test func aCapitalLetterIsTheSameKeyAsItsLowercase() {
+  let table = KeyHelpTable(entries: [
+    KeyHelpEntry("R", "Replay", [KeyHelpCommand("r", "Replay")]),
+    KeyHelpEntry("R", "Reset", [KeyHelpCommand("R", "Reset")]),
+  ])
+  #expect(table.problems == ["Key r is claimed by both \"Replay\" and \"Reset\""])
+  #expect(table.commands.map(\.key) == ["r", "r"])
+}
+
+@Test(arguments: ["", " ", "\t", "\r", "\n", "\u{1B}", "\u{8}", "\u{7F}", "\u{F700}"])
+func aKeyThatCannotBeSeenIsNotValid(key: String) {
+  let table = KeyHelpTable(entries: [KeyHelpEntry("Key", "Act", [KeyHelpCommand(key, "Act")])])
+  #expect(table.problems.count == 1)
+}
+
+@Test(arguments: ["?", "[", "/", "+", "`", "1", "é"])
+func aVisibleCharacterIsAValidKey(key: String) {
+  #expect(KeyHelpCommand(key, "Act").isValidKey)
 }
 
 @Test func theSameKeyWithAndWithoutShiftIsFine() {
@@ -87,7 +106,7 @@ private enum KeyEntryShorthand {
       "Two commands are titled \"Go\"",
       "A row with no keys: \"Nothing to press\"",
       "Row \"PgUp\" says nothing about what it does",
-      "Row \"PgUp\": \"pageup\" is not one character or a named key",
+      "Row \"PgUp\": \"pageup\" is not one visible character or a named key",
     ])
 }
 
@@ -96,6 +115,11 @@ private enum KeyEntryShorthand {
   let table = KeyHelpTable(sections)
   #expect(table.columns(2).map { $0.map(\.title) } == [["Live", "Replay", "Camera head"], ["Anywhere", "Mouse"]])
   #expect(table.columns(1).map { $0.map(\.title) } == [["Live", "Replay", "Camera head", "Anywhere", "Mouse"]])
+  #expect(table.columns(4).map(\.count) == [2, 1, 1, 1])
+  #expect(
+    KeyHelpTable(Array(sections.prefix(4))).columns(3).map { $0.map(\.title) } == [
+      ["Live", "Replay"], ["Camera head"], ["Anywhere"],
+    ])
   // More columns than sections: one section each, no empty columns.
   #expect(KeyHelpTable(Array(sections.prefix(2))).columns(4).count == 2)
 }
@@ -116,6 +140,8 @@ private enum KeyEntryShorthand {
     #expect(KeyHelpCommand("down", "Down").equivalent == .downArrow)
     #expect(KeyHelpCommand("r", "Replay").equivalent == KeyEquivalent("r"))
     #expect(KeyHelpCommand("?", "Keys").equivalent == KeyEquivalent("?"))
+    #expect(KeyHelpCommand("pageup", "Page Up").equivalent == nil)
+    #expect(KeyHelpCommand("", "Nothing").equivalent == nil)
     #expect(KeyHelpCommand("left", "Back 5 s", shift: true).modifiers == .shift)
     #expect(KeyHelpCommand("left", "Back 1 s").modifiers == [])
   }

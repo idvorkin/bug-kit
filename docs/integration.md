@@ -717,37 +717,6 @@ cover the save. A real watch entry reaching an issue on the Mac still needs Igor
 app's old watch reporter until it passes.
 
 
-## Keys: the "?" sheet and the iPad's keyboard commands
-
-Story 053. Write every key the app answers once, as a `KeyHelpTable`, and draw both the "?" sheet and the iPad's
-⌘-list from it:
-
-```swift
-import BugKit
-
-enum AppKeys {
-  static let table = KeyHelpTable([
-    KeyHelpSection("Live", [
-      KeyHelpEntry("Space", "open replay on the last frame", [KeyHelpCommand("space", "Open Replay")]),
-      KeyHelpEntry("H", "smart zoom follows hands", [KeyHelpCommand("h", "Smart Zoom")]),
-    ]),
-    KeyHelpSection("Touch", monospacedKeys: false, [KeyHelpEntry("pinch", "zoom at the fingers")]),
-  ])
-}
-
-// The sheet ("?" opens it; Esc, "?" again or Done closes it):
-.sheet(isPresented: $model.showKeys) { KeyHelpSheet(title: "Keys", table: AppKeys.table, columns: 2) { model.showKeys = false } }
-
-// The iPad's keyboard commands (holding ⌘ lists them); `blocked` keeps keys from firing behind a sheet:
-.commands { KeyHelpCommandMenu("Replay", table: AppKeys.table, blocked: { model.anySheetOpen }) { model.press($0) } }
-```
-
-A row with no commands (a gesture, a ⌘ menu item, digits the screen handles itself) is shown but registers nothing.
-`ownedKeys` is the set the screen's own key handler should leave alone, so no key fires twice. In the app's host
-tests, assert `AppKeys.table.problems` is empty (two rows claiming one key, a repeated title, an empty row, a key
-that is neither one character nor a named key), and compare `markdownRows` with the stories' "Keys at a glance" so the
-docs cannot drift from the keys.
-
 ## About / version in Settings
 
 Requires BugKit 0.3.3 or later (pin 0.3.18 exactly, as in [CloudKit adoption](#each-apps-agent)). Place `BugKitAboutLink()`
