@@ -19,9 +19,11 @@ DEVICES = {"result": {"devices": [{"identifier": "core-1", "hardwareProperties":
 STUB = """#!/bin/bash
 if [ "$2" = list ]; then for a; do last=$a; done; cp "{devices}" "$last"; exit 0; fi
 while [ $# -gt 0 ]; do case $1 in --source) src=$2; shift;; --destination) dst=$2; shift;;
+  --device) device=$2; shift;;
   --domain-type) type=$2; shift;; --domain-identifier) id=$2; shift;; esac; shift; done
 echo "$type $id $src" >> "{copies}"
 container="{containers}/$type/$id"
+[ ! -d "$container/$device" ] || container="$container/$device"
 [ -e "$container/$src" ] || {{ echo "error: No such file $src" >&2; exit 1; }}
 rm -rf "$dst"; cp -R "$container/$src" "$dst"
 """
@@ -299,30 +301,44 @@ def test_a_full_issue_page_is_a_failed_lookup_not_a_complete_marker_list(tmp_pat
 
 def test_roles_and_dest_put_one_app_where_its_own_tools_read(tmp_path):
     env, _ = setup(tmp_path, {})
-    devices = json.loads((tmp_path / "devices.json").read_text())
-    devices["result"]["devices"].append({"identifier": "core-2", "hardwareProperties": {
-        "reality": "physical", "deviceType": "iPad", "marketingName": "iPad Pro 13-inch (M5)"}})
-    devices["result"]["devices"].append({"identifier": "core-3", "hardwareProperties": {
-        "reality": "physical", "deviceType": "iPhone", "marketingName": "iPhone 16"}})
-    (tmp_path / "devices.json").write_text(json.dumps(devices))
+    container = tmp_path / "containers" / DEFAULT[0] / DEFAULT[1]
+    devices = []
+    for device, kind in [("phone-a", "iPhone"), ("ipad-c", "iPad"), ("phone-b", "iPhone"),
+                         ("ipad-a", "iPad"), ("phone-c", "iPhone"), ("ipad-b", "iPad")]:
+        devices.append({"identifier": device, "hardwareProperties": {
+            "reality": "physical", "deviceType": kind, "udid": f"hw-{device}", "marketingName": kind}})
+        logs = container / device / "Documents/logs"
+        logs.mkdir(parents=True)
+        (logs / "device.log").write_text(device)
+    (tmp_path / "devices.json").write_text(json.dumps({"result": {"devices": devices}}))
     dest = tmp_path / "grabber-logs"
-    run = subprocess.run(["/bin/bash", str(SCRIPT), "--roles", "--dest", f"{dest}/", "demo"],
+    run = subprocess.run(["/bin/bash", str(SCRIPT), "demo", "--dest", f"{dest}/", "--roles"],
                          capture_output=True, text=True, env=env)
     assert run.returncode == 0, run.stderr
-    for d in ("phone", "ipad", "phone-b"):
-        assert (dest / d / "logs/app-20261010-150000.jsonl").exists(), d
+    assert {p.name: (p / "logs/device.log").read_text() for p in dest.iterdir()} == {
+        "phone": "phone-a", "phone-b": "phone-b", "phone-b-b": "phone-c",
+        "ipad": "ipad-c", "ipad-b": "ipad-a", "ipad-b-b": "ipad-b",
+    }
     assert not (tmp_path / "out").exists()
 
 
-def test_roles_alone_keeps_the_shared_tree(tmp_path):
+def test_dest_without_roles_uses_model_directory(tmp_path):
     env, _ = setup(tmp_path, {})
-    run = subprocess.run(["/bin/bash", str(SCRIPT), "demo", "--roles"], capture_output=True, text=True, env=env)
+    dest = tmp_path / "app logs"
+    run = subprocess.run(["/bin/bash", str(SCRIPT), "--dest", str(dest), "demo"],
+                         capture_output=True, text=True, env=env)
     assert run.returncode == 0, run.stderr
-    assert (tmp_path / "out/demo/phone/bugs.jsonl").exists()
+    assert (dest / "iphone-17-pro/bugs.jsonl").exists()
 
 
-@pytest.mark.parametrize("args", [["--dest", "x"], ["--check", "--dest", "x", "demo"], ["--dest"], ["--bogus"]])
+@pytest.mark.parametrize("args", [
+    ["--dest", "x"], ["--check", "--dest", "x", "demo"], ["--dest"], ["--bogus"],
+    ["--dest", "--bogus", "demo"], ["--dest", "/", "--check", "demo"], ["--dest", "", "demo"],
+    ["--dest", "x", "--dest", "y", "demo"], ["other", "demo"], [""],
+    ["demo", "--roles"], ["demo", "--check", "--roles"],
+])
 def test_bad_dest_and_option_use_exits_64(tmp_path, args):
     env, _ = setup(tmp_path, {})
-    run = subprocess.run(["/bin/bash", str(SCRIPT), *args], capture_output=True, text=True, env=env)
+    run = subprocess.run(["/bin/bash", str(SCRIPT), *args], capture_output=True, text=True, env=env, cwd=tmp_path)
     assert run.returncode == 64
+    assert not (tmp_path / "copies").exists()

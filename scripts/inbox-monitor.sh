@@ -12,62 +12,114 @@
 #   filed <kind> <device> <issue url> <note>     (with no app: filed <app> <kind> <device> <issue url> <note>)
 #   listener_stale <age…>   status.json shows no poll started or completed for three intervals
 #   listener_missing <…>    no status at all
-#   listener_error <text>   its last poll failed (status.json's last_error)
+#   listener_error <text>   its last completed poll failed
 #   listener_ok             back after any of those
 # A dead or failing listener must not look like a quiet phone. The lines this monitor has read are kept in
-# <state>/monitor-<app>.lines, so a re-arm replays what was filed while no monitor ran; with no marker it starts at
-# the end. BUGS_STATE points at another state folder and BUGS_EVERY sets the listener check's seconds (tests).
+# <state>/monitor-<app>.lines or <state>/monitor.lines, so a re-arm replays what was filed while no monitor ran.
+# With no marker it starts at the end. BUGS_STATE points at another state folder and BUGS_EVERY sets the listener
+# check's seconds (tests).
 set -uo pipefail
 STATE="${BUGS_STATE:-$HOME/tmp/agent/bugs}"
 APP=${1:-}
-case "$APP" in -*) echo "usage: inbox-monitor.sh [app]" >&2; exit 64 ;; esac
+if [ "$#" -gt 1 ] || [[ "$APP" == -* || "$APP" == */* ]]; then
+  echo "usage: inbox-monitor.sh [app]" >&2
+  exit 64
+fi
+command -v jq >/dev/null || { echo "inbox-monitor: jq is required" >&2; exit 2; }
+
 listener_state() {
-  local status="$STATE/status.json" last every age error then
-  [ -f "$status" ] || { echo "missing no $status"; return; }
-  # The later of the last poll's start and completion: a poll of two locked devices takes ~6.5 min, so completions
-  # land ~18 min apart and a healthy listener would read stale three intervals after the previous completion
-  # (ea-5k0, 2026-10-14); a hung poll still goes stale three intervals after it started.
-  last=$(jq -r '[.last_poll_started, .last_poll_completed] | map(select(. != null)) | max // empty' "$status")
-  every=$(jq -r '.poll_seconds // 300' "$status")
-  [ -n "$last" ] || { echo "missing no poll in $status"; return; }
-  then=$(date -j -u -f '%Y-%m-%dT%H:%M:%S' "${last%%.*}" +%s 2>/dev/null ||
-    date -u -d "${last%%.*}" +%s 2>/dev/null) || { echo "stale unreadable last poll $last"; return; }
-  age=$(( $(date +%s) - then ))
-  if [ "$age" -gt $(( every * 3 )) ]; then echo "stale ${age}s since the last poll activity (every ${every}s)"; return; fi
-  error=$(jq -r '.last_error // empty | tostring | gsub("\n"; " ")' "$status")
-  if [ -n "$error" ]; then echo "error $error"; else echo ok; fi
+  local status="$STATE/status.json"
+  [ -f "$status" ] || { printf '300 missing no %s\n' "$status"; return; }
+  jq -ers '
+    def epoch: try (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch null;
+    select(length == 1) | .[0] | objects
+    | (.poll_seconds | if type == "number" and . > 0 and . <= 2147483647 then ceil else 300 end) as $every
+    | (.last_poll_started | epoch) as $started | (.last_poll_completed | epoch) as $completed
+    | ((now | floor) - ([$started, $completed] | max // 0)) as $age
+    | (if (.last_poll_started != null and $started == null) or
+          (.last_poll_completed != null and $completed == null) then "stale unreadable poll timestamp"
+       elif $started == null and $completed == null then "missing no poll"
+       elif $age > 3 * $every then "stale \($age)s since the last poll activity (every \($every)s)"
+       elif $completed == null then "missing no completed poll"
+       elif .last_error != null and (.last_error | type) != "string" then "missing invalid last_error"
+       elif (.last_error // "") != "" then "error \(.last_error | gsub("[\r\n]"; " "))"
+       elif .last_successful_poll == .last_poll_completed then "ok"
+       else "error last completed poll did not succeed"
+       end)
+    | "\($every) \(.)"' "$status" 2>/dev/null || printf '300 missing invalid %s\n' "$status"
 }
 
 watch_listener() {
-  local state=ok now
+  set +m
+  local state=ok snapshot now every override=${BUGS_EVERY:-}
+  [[ "$override" =~ ^[1-9][0-9]{0,8}$ ]] || override=
   while true; do
-    now=$(listener_state)
+    snapshot=$(listener_state)
+    every=${snapshot%% *}
+    now=${snapshot#* }
     if [ "${now%% *}" != "${state%% *}" ]; then
-      if [ "$now" = ok ]; then echo "listener_ok"; else echo "listener_$now"; fi
+      printf 'listener_%s\n' "$now" || return
       state=$now
     fi
-    sleep "${BUGS_EVERY:-$(jq -r '.poll_seconds // 300' "$STATE/status.json" 2>/dev/null || echo 300)}"
+    sleep "${override:-$every}"
   done
 }
+
+save_mark() {
+  printf '%s\n' "$1" >"$scratch/lines" && mv -f "$scratch/lines" "$MARK"
+}
+
+read_inbox() {
+  set +m
+  local line text
+  while IFS= read -r line; do
+    text=$(jq -r --arg app "$APP" \
+      'objects | select(has("key") and ($app == "" or .app == $app))
+       | "filed \(if $app == "" then "\(.app) " else "" end)\(.kind) \(.device) \(.ref // "no-ref") \(.note // "" | gsub("[\r\n]"; " "))"' \
+      <<<"$line")
+    case $? in
+      0) if [ -n "$text" ]; then printf '%s\n' "$text" || return 2; fi ;;
+      2|5) echo "skip inbox line $((read_lines + 1)): unreadable (${line:0:60})" >&2 ;;
+      *) return 2 ;;
+    esac
+    read_lines=$((read_lines + 1))
+    save_mark "$read_lines" || return 2
+  done
+  return 2
+}
+
+cleanup() {
+  local pid
+  for pid in "${TAIL:-}" "${READER:-}" "${WATCH:-}"; do
+    [ -n "$pid" ] && kill -TERM -- "-$pid" 2>/dev/null
+  done
+  wait 2>/dev/null
+  rm -rf "$scratch"
+}
+
+INBOX="$STATE/inbox.jsonl"
+MARK="$STATE/monitor${APP:+-$APP}.lines"
+mkdir -p "$STATE" && touch "$INBOX" || exit 2
+scratch=$(mktemp -d "$STATE/.monitor.XXXXXX") || exit 2
+trap cleanup EXIT
+trap 'exit 0' TERM INT
+if [ -e "$MARK" ]; then
+  if ! read -r read_lines <"$MARK" || ! [[ "$read_lines" =~ ^(0|[1-9][0-9]{0,17})$ ]]; then
+    echo "inbox-monitor: invalid checkpoint $MARK" >&2
+    exit 2
+  fi
+else
+  read_lines=$(wc -l <"$INBOX") || exit 2
+  read_lines=${read_lines//[[:space:]]/}
+  save_mark "$read_lines" || exit 2
+fi
+
+mkfifo "$scratch/inbox" || exit 2
+set -m
+tail -n "+$((read_lines + 1))" -f "$INBOX" >"$scratch/inbox" &
+TAIL=$!
+read_inbox <"$scratch/inbox" &
+READER=$!
 watch_listener &
 WATCH=$!
-
-mkdir -p "$STATE" && touch "$STATE/inbox.jsonl"
-# The inbox lines this app's monitor has read, so a re-arm replays what was filed while no monitor ran (three
-# reports were lost in such a gap on 2026-10-15). With no marker yet it starts at the end, as before.
-MARK="$STATE/monitor-${APP:-all}.lines"
-read_lines=$(cat "$MARK" 2>/dev/null || wc -l < "$STATE/inbox.jsonl")
-[ "$read_lines" -le "$(wc -l < "$STATE/inbox.jsonl")" ] || read_lines=0  # the inbox was rotated
-( tail -n "+$((read_lines + 1))" -F "$STATE/inbox.jsonl" | while IFS= read -r line; do
-    read_lines=$((read_lines + 1))
-    jq -r --arg app "$APP" \
-      'select($app == "" or .app == $app)
-       | "filed \(if $app == "" then "\(.app) " else "" end)\(.kind) \(.device) \(.ref // "no-ref") \(.note // "" | gsub("\n"; " "))"' \
-      <<<"$line" 2>/dev/null
-    echo "$read_lines" > "$MARK"
-  done ) &
-PIPE=$!
-# The Monitor harness ends the watch by killing this script: take the watcher and the tail pipeline (the subshell's
-# children) along, or every expired monitor leaves a `tail -F` behind.
-trap 'pkill -P "$PIPE" 2>/dev/null; kill "$PIPE" "$WATCH" 2>/dev/null' EXIT TERM INT
-wait "$PIPE"
+wait "$READER" 2>/dev/null
