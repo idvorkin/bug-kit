@@ -21,7 +21,9 @@ public struct SpeechWord: Equatable, Sendable {
 }
 
 /// What an engine reports: either an interim guess, which a later segment replaces, or final words, which never
-/// change. `words` is empty when the engine has no word times.
+/// change. `words` is empty when the engine has no word times. `start` is where the service's result begins and stays
+/// the same while that result is revised. Live mode can split one result into several segments with the same `start`,
+/// so use `SpeechTranscript` rather than `start` alone to build the whole text.
 public struct SpeechSegment: Equatable, Sendable {
   public let start: Double
   public let text: String

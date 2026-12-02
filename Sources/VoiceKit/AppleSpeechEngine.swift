@@ -4,7 +4,8 @@
   import Speech
 
   /// Apple's on-device recognizer. Asking for speech permission is the app's job (a keyboard can't show that
-  /// prompt); `start` throws `unavailable` without it.
+  /// prompt); `start` throws `unavailable` without it, or when this device and locale can't recognize on-device:
+  /// audio never goes to Apple's servers.
   @MainActor
   public final class AppleSpeechEngine: SpeechEngine {
     @MainActor
