@@ -139,26 +139,4 @@
       }
     }
   }
-
-  #Preview("Keys, two columns") {
-    KeyHelpSheet(
-      title: "Magic Monitor keys",
-      table: KeyHelpTable([
-        KeyHelpSection(
-          "Live",
-          [
-            KeyHelpEntry("Space", "open replay on the last frame", [KeyHelpCommand("space", "Open Replay")]),
-            KeyHelpEntry("H", "smart zoom follows hands", [KeyHelpCommand("h", "Smart Zoom")]),
-          ]),
-        KeyHelpSection(
-          "Replay",
-          [
-            KeyHelpEntry(
-              "← →", "one frame", [KeyHelpCommand("left", "Back a Frame"), KeyHelpCommand("right", "Forward a Frame")]),
-            KeyHelpEntry("⌘S", "save the clip"),
-          ]),
-        KeyHelpSection("Touch", monospacedKeys: false, [KeyHelpEntry("pinch", "zoom at the fingers")]),
-      ]),
-      columns: 2, onDone: {})
-  }
 #endif
