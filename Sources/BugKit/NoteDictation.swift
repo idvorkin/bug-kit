@@ -361,7 +361,6 @@ public struct DictationJoin: Equatable, Sendable {
           var fields: [String: JSONValue] = [
             "where": "start", "provider": .string(backend.name), "stage": .string(stage),
             "speech_auth": .string(self.permissions.speechStatus()),
-            "saved_input": self.selectedMicrophoneID.map(JSONValue.string) ?? .null,
           ]
           if stage == "capture" { fields.merge(self.capture.startFailureState) { first, _ in first } }
           self.fail(message, Self.fields(of: error, fields))

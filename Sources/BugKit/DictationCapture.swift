@@ -224,6 +224,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
 
     func start(preferredInputID: String?) throws -> AsyncStream<Data> {
       stop(); restore()
+      engine = AVAudioEngine()
       startFailureState = [:]
       let session = AVAudioSession.sharedInstance()
       saved = SessionState(session)
@@ -241,29 +242,25 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
         try startEngine(continuation)
         return stream
       } catch {
-        startFailureState = failureState(session, error: error, requested: preferredInputID)
+        startFailureState = failureState(session, error: error)
         stop(); restore(); throw error
       }
     }
 
     /// #163: what a failed start copies with its error, read before the session is restored.
-    private func failureState(_ session: AVAudioSession, error: Error, requested: String?) -> [String: JSONValue] {
+    private func failureState(_ session: AVAudioSession, error: Error) -> [String: JSONValue] {
       let route = session.currentRoute
       let format = engine.inputNode.outputFormat(forBus: 0)
-      var state: [String: JSONValue] = [
+      return [
         "capture_error": .string((error as? DictationCaptureError)?.name ?? "system"),
         "category": .string(session.category.rawValue),
         "mode": .string(session.mode.rawValue),
         "route_in": .string(route.inputs.map(\.portType.rawValue).joined(separator: ",")),
         "route_out": .string(route.outputs.map(\.portType.rawValue).joined(separator: ",")),
         "inputs": .string((session.availableInputs ?? []).map(\.portType.rawValue).joined(separator: ",")),
-        "session_sample_rate": .double(session.sampleRate),
-        "input_channels": .int(session.inputNumberOfChannels),
         "format_sample_rate": .double(format.sampleRate),
         "format_channels": .int(Int(format.channelCount)),
       ]
-      state["requested_input"] = requested.map(JSONValue.string) ?? .null
-      return state
     }
 
     /// A fresh engine whose tap reads the input's current format into the dictation's one audio stream. Starting
