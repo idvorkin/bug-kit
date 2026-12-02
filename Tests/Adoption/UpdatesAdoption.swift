@@ -18,6 +18,20 @@ import Foundation
       }
     }
   }
+
+  /// Settings-only: the Cockpit comes from the app's Info.plist key BugKitCockpitURL; without it, no row.
+  struct SettingsWithUpdatesFromInfoPlist: View {
+    let log: SessionLog
+
+    var body: some View {
+      NavigationStack {
+        List {
+          BugKitAboutLink()
+          BugKitUpdatesLink(logger: log.logger)
+        }
+      }
+    }
+  }
 #endif
 
 func checkForUpdates(cockpit: URL?) async -> String {

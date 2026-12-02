@@ -771,6 +771,18 @@ build with no `sha` is never counted as newer; when this build names no commit, 
 every build with Install. No Cockpit address, a failed read or an unreadable answer shows "Can't reach the Cockpit"
 as a copyable `BugProblem` (not filed automatically: offline is expected) with Retry.
 
+Settings-only, the usual way: set the Cockpit in the app's Info.plist and add the one row.
+
+```xml
+<key>BugKitCockpitURL</key><string>https://your-cockpit.example</string>   <!-- or $(BUGKIT_COCKPIT_URL) from an xcconfig -->
+```
+
+```swift
+BugKitUpdatesLink(logger: log.logger)  // reads BugKitCockpitURL; no key, no row
+```
+
+An app whose Cockpit address is a runtime setting passes it instead:
+
 ```swift
 BugKitUpdatesLink(cockpit: cockpitURL, logger: log.logger)  // cockpitURL: the app's own Cockpit address, or nil
 ```

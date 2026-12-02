@@ -167,18 +167,31 @@
     private let cockpit: URL?
     private let running: BugKitRunningBuild
     private let logger: BugLogger?
+    /// Settings-only (`init(logger:bundle:)`): with no `BugKitCockpitURL` in the Info.plist the row is not shown.
+    private let hideWithoutCockpit: Bool
 
     public init(cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil) {
-      self.cockpit = cockpit; self.running = running; self.logger = logger
+      self.cockpit = cockpit; self.running = running; self.logger = logger; self.hideWithoutCockpit = false
+    }
+
+    /// Settings-only: the Cockpit comes from the app's Info.plist key `BugKitCockpitURL`
+    /// (`BugKitUpdates.cockpitURL(infoDictionary:)`); an app without the key shows no Updates row.
+    public init(logger: BugLogger? = nil, bundle: Bundle = .main) {
+      self.cockpit = BugKitUpdates.cockpitURL(infoDictionary: bundle.infoDictionary ?? [:])
+      self.running = BugKitRunningBuild(bundle: bundle); self.logger = logger; self.hideWithoutCockpit = true
     }
 
     public var body: some View {
-      NavigationLink {
-        BugKitUpdatesView(cockpit: cockpit, running: running, logger: logger)
-      } label: {
-        Label("Updates", systemImage: "arrow.down.app")
+      if hideWithoutCockpit && cockpit == nil {
+        EmptyView()
+      } else {
+        NavigationLink {
+          BugKitUpdatesView(cockpit: cockpit, running: running, logger: logger)
+        } label: {
+          Label("Updates", systemImage: "arrow.down.app")
+        }
+        .accessibilityIdentifier("bugkit-updates-link")
       }
-      .accessibilityIdentifier("bugkit-updates-link")
     }
   }
 #endif
