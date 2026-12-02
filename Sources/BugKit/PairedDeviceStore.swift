@@ -29,7 +29,8 @@ public protocol PairedDeviceStore: AnyObject {
     /// the item in the app's own group (a simulator build without the entitlement).
     public init(accessGroup: String?, backend: KeychainBackend? = nil) {
       item = KeychainItem(
-        service: "com.idvorkin.paired-device", account: "device", accessGroup: accessGroup, backend: backend)
+        service: "com.idvorkin.paired-device", account: "device", accessGroup: accessGroup,
+        backend: backend ?? SystemKeychain.shared)
     }
 
     public func load() -> PairedDevice? {

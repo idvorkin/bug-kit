@@ -20,6 +20,7 @@ import Testing
     #expect(KeychainKey.accessible == kSecAttrAccessible as String)
     #expect(KeychainKey.valueData == kSecValueData as String)
     #expect(KeychainKey.returnData == kSecReturnData as String)
+    #expect(KeychainKey.returnAttributes == kSecReturnAttributes as String)
     #expect(KeychainKey.useDataProtectionKeychain == kSecUseDataProtectionKeychain as String)
     #expect(KeychainKey.accessibleValue(.afterFirstUnlock) == kSecAttrAccessibleAfterFirstUnlock as String)
     #expect(
@@ -31,17 +32,66 @@ import Testing
   }
 #endif
 
-@Test func anItemIsNamedByServiceAccountAndGroup() {
-  let shared = KeychainItem(
-    service: "com.example.shared", account: "deepgram", accessGroup: "group.com.example",
-    accessibility: .afterFirstUnlock, backend: MemoryKeychain())
-  #expect(shared.query[KeychainKey.service] as? String == "com.example.shared")
-  #expect(shared.query[KeychainKey.account] as? String == "deepgram")
-  #expect(shared.query[KeychainKey.accessGroup] as? String == "group.com.example")
-  #expect(shared.query[KeychainKey.useDataProtectionKeychain] as? Bool == true)
-  let own = KeychainItem(service: "s", account: "a", dataProtectionKeychain: false, backend: MemoryKeychain())
-  #expect(own.query[KeychainKey.accessGroup] == nil)
-  #expect(own.query[KeychainKey.useDataProtectionKeychain] == nil)
+private final class CheckingKeychain: KeychainBackend {
+  private let memory = MemoryKeychain(defaultAccessGroup: "T.com.example.app")
+  private let expectedGroup: String
+  private let expectedAccessibility: String
+
+  init(group: String, accessibility: String) {
+    expectedGroup = group
+    expectedAccessibility = accessibility
+  }
+
+  func defaultAccessGroup() -> String {
+    #expect(expectedGroup == "T.com.example.app")
+    return memory.defaultAccessGroup()
+  }
+
+  private func check(_ query: [String: Any]) {
+    #expect(query["class"] as? String == "genp")
+    #expect(query["svce"] as? String == "com.example.credentials")
+    #expect(query["acct"] as? String == "deepgram")
+    #expect(query["agrp"] as? String == expectedGroup)
+    #expect(query["nleg"] as? Bool == true)
+  }
+
+  func copyData(_ query: [String: Any]) -> (status: Int32, data: Data?) {
+    check(query)
+    #expect(query["r_Data"] as? Bool == true)
+    return memory.copyData(query)
+  }
+
+  func add(_ attributes: [String: Any]) -> Int32 {
+    check(attributes)
+    #expect(attributes["pdmn"] as? String == expectedAccessibility)
+    return memory.add(attributes)
+  }
+
+  func update(_ query: [String: Any], _ changes: [String: Any]) -> Int32 {
+    check(query)
+    #expect(changes["pdmn"] as? String == expectedAccessibility)
+    return memory.update(query, changes)
+  }
+
+  func delete(_ query: [String: Any]) -> Int32 {
+    check(query)
+    return memory.delete(query)
+  }
+}
+
+@Test(arguments: [false, true]) func allKeychainCallsUseTheSameGroupAndDataProtection(shared: Bool) throws {
+  let group = shared ? "group.com.example" : nil
+  let backend = CheckingKeychain(group: group ?? "T.com.example.app", accessibility: shared ? "ck" : "cku")
+  let item = KeychainItem(
+    service: "com.example.credentials", account: "deepgram", accessGroup: group,
+    accessibility: shared ? .afterFirstUnlock : .afterFirstUnlockThisDeviceOnly, backend: backend)
+  try item.write(string: "first")
+  try item.write(string: "second")
+  #expect(item.readString() == "second")
+  try item.write(string: "")
+  #expect(try item.insertIfAbsent(Data("third".utf8)))
+  try item.remove()
+  #expect(item.read() == nil)
 }
 
 @Test func writeAddsThenUpdatesAndReadReturnsIt() throws {
@@ -50,21 +100,9 @@ import Testing
   #expect(item.read() == nil)
   try item.write(string: "first")
   #expect(item.readString() == "first")
+  memory.refuse("add", with: -25308)
   try item.write(string: "second")
   #expect(item.readString() == "second")
-  #expect(memory.added.count == 1)  // the second write updated in place
-  let stored = memory.attributes(service: "s", account: "a")
-  #expect(stored?[KeychainKey.accessible] as? String == KeychainKey.accessibleValue(.afterFirstUnlockThisDeviceOnly))
-}
-
-@Test func theAccessibilityChosenReachesTheKeychain() throws {
-  let memory = MemoryKeychain()
-  let item = KeychainItem(
-    service: "s", account: "a", accessGroup: "g", accessibility: .afterFirstUnlock, backend: memory)
-  try item.write(string: "v")
-  #expect(
-    memory.attributes(service: "s", account: "a", group: "g")?[KeychainKey.accessible] as? String
-      == KeychainKey.accessibleValue(.afterFirstUnlock))
 }
 
 @Test func aRefusedUpdateKeepsTheOldValueAndNamesOnlyTheCall() throws {
@@ -95,42 +133,98 @@ import Testing
   try item.write(string: "v")
   try item.write(string: "")
   #expect(item.read() == nil)
-  try item.write(string: "v")
-  try item.write(string: nil)
-  #expect(item.read() == nil)
 }
 
-@Test func itemsInDifferentGroupsAreDifferentItems() throws {
-  let memory = MemoryKeychain()
-  try KeychainItem(service: "s", account: "a", accessGroup: "g1", backend: memory).write(string: "one")
-  try KeychainItem(service: "s", account: "a", accessGroup: "g2", backend: memory).write(string: "two")
-  #expect(KeychainItem(service: "s", account: "a", accessGroup: "g1", backend: memory).readString() == "one")
-  #expect(KeychainItem(service: "s", account: "a", accessGroup: "g2", backend: memory).readString() == "two")
+@Test func theDefaultGroupAndSharedGroupKeepSeparateValues() throws {
+  let memory = MemoryKeychain(defaultAccessGroup: "T.com.example.app")
+  let shared = KeychainItem(service: "s", account: "a", accessGroup: "group.com.example", backend: memory)
+  let own = KeychainItem(service: "s", account: "a", backend: memory)
+  let explicitDefault = KeychainItem(service: "s", account: "a", accessGroup: "T.com.example.app", backend: memory)
+  try shared.write(string: "shared")
+  #expect(own.read() == nil)
+  try own.write(string: "first")
+  #expect(explicitDefault.readString() == "first")
+  try own.write(string: "second")
+  #expect(explicitDefault.readString() == "second")
+  #expect(shared.readString() == "shared")
+  try own.remove()
+  #expect(explicitDefault.read() == nil)
+  #expect(shared.readString() == "shared")
 }
 
 #if canImport(Security)
-  @Test func bugKitsStoresKeepTheirItemsAndErrors() throws {
-    let memory = MemoryKeychain()
-    let devices = KeychainCockpitDeviceStore(accessGroup: "T.com.idvorkin.paired-device", backend: memory)
-    let device = CockpitDevice(deviceID: "d1", label: "Phone", cockpit: nil)
-    #expect(try devices.insert(device))
-    #expect(try !devices.insert(device))
-    #expect(devices.load()?.deviceID == "d1")
-    #expect(
-      memory.attributes(
-        service: "com.idvorkin.cockpit-device", account: "device", group: "T.com.idvorkin.paired-device") != nil)
+  private func legacyQuery(service: String, account: String, group: String) -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecAttrAccount as String: account,
+      kSecAttrAccessGroup as String: group,
+      kSecUseDataProtectionKeychain as String: true,
+    ]
+  }
 
+  private func seedLegacyItem(_ memory: MemoryKeychain, query: [String: Any], json: String) throws {
+    let values: [String: Any] = [
+      kSecValueData as String: Data(json.utf8),
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    ]
+    try #require(memory.add(query.merging(values) { $1 }) == errSecSuccess)
+  }
+
+  @Test func cockpitDeviceStoreReadsAndUpdatesTheLegacyDevice() throws {
+    let memory = MemoryKeychain()
+    let group = "T.com.idvorkin.paired-device"
+    let query = legacyQuery(service: "com.idvorkin.cockpit-device", account: "device", group: group)
+    try seedLegacyItem(memory, query: query, json: #"{"device_id":"d1","label":"Phone"}"#)
+    let devices = KeychainCockpitDeviceStore(accessGroup: group, backend: memory)
+    var device = try #require(devices.load())
+    #expect(device.deviceID == "d1")
+    #expect(device.label == "Phone")
+    device.label = "New name"
+    #expect(try !devices.insert(device))
+    try devices.replace(device)
+    let data = try #require(memory.copyData(query).data)
+    let stored = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(stored["device_id"] as? String == "d1")
+    #expect(stored["label"] as? String == "New name")
+  }
+
+  @Test func cockpitKeyStoreReadsAndRemovesTheLegacyKey() throws {
+    let group = "T.com.example.app"
+    let memory = MemoryKeychain(defaultAccessGroup: group)
+    let query = legacyQuery(service: "com.idvorkin.cockpit-key", account: "grabber", group: group)
+    try seedLegacyItem(
+      memory, query: query,
+      json: #"{"key_id":"k1","key":"old","expires_at":"2026-12-02T00:00:00Z"}"#)
     let keys = KeychainCockpitKeyStore(backend: memory)
+    let key = try #require(keys.load(app: "grabber"))
+    #expect(key.keyID == "k1")
+    #expect(key.key == "old")
     memory.refuse("update", with: -25308)
     #expect(throws: CockpitStoreFailed(call: "SecItemUpdate", status: -25308)) {
       try keys.save(
         CockpitKey(
-          keyID: "k1", key: "secret", scopes: [], expiresAt: Date(), hardExpiresAt: Date(), services: [:]),
+          keyID: "k2", key: "new", scopes: [], expiresAt: key.expiresAt, hardExpiresAt: key.hardExpiresAt, services: [:]
+        ),
         app: "grabber")
     }
+    #expect(keys.load(app: "grabber") == key)
+    keys.remove(app: "grabber")
+    #expect(memory.copyData(query).status == errSecItemNotFound)
+  }
 
-    let paired = KeychainPairedDeviceStore(accessGroup: nil, backend: memory)
-    #expect(paired.load() == nil)
+  @Test func pairedDeviceStoreReadsAndRemovesTheLegacyDevice() throws {
+    let memory = MemoryKeychain()
+    let group = "T.com.idvorkin.paired-device"
+    let query = legacyQuery(service: "com.idvorkin.paired-device", account: "device", group: group)
+    try seedLegacyItem(
+      memory, query: query,
+      json: #"{"device_id":"d1","device_key":"old","name":"Phone","expires_at":"2026-12-02T00:00:00Z"}"#)
+    let paired = KeychainPairedDeviceStore(accessGroup: group, backend: memory)
+    let device = try #require(paired.load())
+    #expect(device.deviceID == "d1")
+    #expect(device.name == "Phone")
     paired.remove()
+    #expect(memory.copyData(query).status == errSecItemNotFound)
   }
 #endif

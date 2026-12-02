@@ -29,8 +29,9 @@ public struct KeychainError: Error, Equatable, Sendable, CustomStringConvertible
   public var description: String { "\(call) \(status)" }
 }
 
-/// The four Keychain calls, so a host test can run against memory. `query` uses the `kSec…` attribute names.
+/// The Keychain operations and default access group. Queries use the `kSec…` attribute names.
 public protocol KeychainBackend: AnyObject, Sendable {
+  func defaultAccessGroup() throws -> String
   func copyData(_ query: [String: Any]) -> (status: Int32, data: Data?)
   func add(_ attributes: [String: Any]) -> Int32
   func update(_ query: [String: Any], _ changes: [String: Any]) -> Int32
@@ -50,38 +51,40 @@ public struct KeychainItem: Sendable {
   public let account: String
   public let accessGroup: String?
   public let accessibility: KeychainAccessibility
-  /// On a Mac, use the iOS-style data-protection Keychain, where access groups and "this device only" apply.
-  /// Ignored on iOS and watchOS.
-  public let dataProtectionKeychain: Bool
   private let backend: KeychainBackend
 
   public init(
     service: String, account: String, accessGroup: String? = nil,
     accessibility: KeychainAccessibility = .afterFirstUnlockThisDeviceOnly,
-    dataProtectionKeychain: Bool = true, backend: KeychainBackend? = nil
+    backend: KeychainBackend
   ) {
     self.service = service
     self.account = account
     self.accessGroup = accessGroup
     self.accessibility = accessibility
-    self.dataProtectionKeychain = dataProtectionKeychain
-    #if canImport(Security)
-      self.backend = backend ?? SystemKeychain.shared
-    #else
-      self.backend = backend ?? MemoryKeychain()
-    #endif
+    self.backend = backend
   }
 
-  /// The attributes that name this item.
-  public var query: [String: Any] {
-    var q: [String: Any] = [
+  #if canImport(Security)
+    public init(
+      service: String, account: String, accessGroup: String? = nil,
+      accessibility: KeychainAccessibility = .afterFirstUnlockThisDeviceOnly
+    ) {
+      self.init(
+        service: service, account: account, accessGroup: accessGroup, accessibility: accessibility,
+        backend: SystemKeychain.shared)
+    }
+  #endif
+
+  private func query() throws -> [String: Any] {
+    let group = try accessGroup ?? backend.defaultAccessGroup()
+    return [
       KeychainKey.secClass: KeychainKey.genericPassword,
       KeychainKey.service: service,
       KeychainKey.account: account,
+      KeychainKey.accessGroup: group,
+      KeychainKey.useDataProtectionKeychain: true,
     ]
-    if dataProtectionKeychain { q[KeychainKey.useDataProtectionKeychain] = true }
-    if let accessGroup { q[KeychainKey.accessGroup] = accessGroup }
-    return q
   }
 
   private func valueAttributes(_ data: Data) -> [String: Any] {
@@ -90,7 +93,7 @@ public struct KeychainItem: Sendable {
 
   /// The item's data, or nil when it is absent or unreadable (locked, no entitlement, no Full Access).
   public func read() -> Data? {
-    var lookup = query
+    guard var lookup = try? query() else { return nil }
     lookup[KeychainKey.returnData] = true
     let (status, data) = backend.copyData(lookup)
     return status == KeychainStatus.success ? data : nil
@@ -101,22 +104,24 @@ public struct KeychainItem: Sendable {
 
   /// Makes the item hold `data`: updates it in place, so a refused write leaves the old value; adds it when absent.
   public func write(_ data: Data) throws {
-    let updated = backend.update(query, valueAttributes(data))
+    let query = try query()
+    let values = valueAttributes(data)
+    let updated = backend.update(query, values)
     if updated == KeychainStatus.success { return }
     guard updated == KeychainStatus.itemNotFound else { throw KeychainError(call: "SecItemUpdate", status: updated) }
-    let added = backend.add(query.merging(valueAttributes(data)) { $1 })
+    let added = backend.add(query.merging(values) { $1 })
     if added != KeychainStatus.success { throw KeychainError(call: "SecItemAdd", status: added) }
   }
 
-  /// `write` for text; an empty or nil string removes the item.
-  public func write(string: String?) throws {
-    guard let string, !string.isEmpty else { return try remove() }
+  /// `write` for text; an empty string removes the item.
+  public func write(string: String) throws {
+    guard !string.isEmpty else { return try remove() }
     try write(Data(string.utf8))
   }
 
   /// Adds the item only if it is absent: true when added, false when one was already there.
   public func insertIfAbsent(_ data: Data) throws -> Bool {
-    let added = backend.add(query.merging(valueAttributes(data)) { $1 })
+    let added = backend.add(try query().merging(valueAttributes(data)) { $1 })
     if added == KeychainStatus.duplicateItem { return false }
     if added != KeychainStatus.success { throw KeychainError(call: "SecItemAdd", status: added) }
     return true
@@ -124,7 +129,7 @@ public struct KeychainItem: Sendable {
 
   /// Removes the item; absent is not an error.
   public func remove() throws {
-    let deleted = backend.delete(query)
+    let deleted = backend.delete(try query())
     guard deleted == KeychainStatus.success || deleted == KeychainStatus.itemNotFound else {
       throw KeychainError(call: "SecItemDelete", status: deleted)
     }
@@ -141,6 +146,7 @@ public enum KeychainKey {
   public static let accessible = "pdmn"  // kSecAttrAccessible
   public static let valueData = "v_Data"  // kSecValueData
   public static let returnData = "r_Data"  // kSecReturnData
+  public static let returnAttributes = "r_Attributes"  // kSecReturnAttributes
   public static let useDataProtectionKeychain = "nleg"  // kSecUseDataProtectionKeychain
   public static func accessibleValue(_ a: KeychainAccessibility) -> String {
     switch a {
@@ -154,6 +160,33 @@ public enum KeychainKey {
   /// The real Keychain.
   public final class SystemKeychain: KeychainBackend, @unchecked Sendable {
     public static let shared = SystemKeychain()
+
+    public func defaultAccessGroup() throws -> String {
+      var probe: [String: Any] = [
+        KeychainKey.secClass: KeychainKey.genericPassword,
+        KeychainKey.service: "BugKitKeychain.defaultAccessGroup",
+        KeychainKey.account: UUID().uuidString,
+        KeychainKey.useDataProtectionKeychain: true,
+      ]
+      let attributes = probe.merging([
+        KeychainKey.valueData: Data([0]),
+        KeychainKey.accessible: KeychainKey.accessibleValue(.afterFirstUnlockThisDeviceOnly),
+        KeychainKey.returnAttributes: true,
+      ]) { $1 }
+      var result: CFTypeRef?
+      let added = SecItemAdd(attributes as CFDictionary, &result)
+      guard added == errSecSuccess else { throw KeychainError(call: "SecItemAdd", status: added) }
+      guard let group = (result as? [String: Any])?[KeychainKey.accessGroup] as? String, !group.isEmpty else {
+        throw KeychainError(call: "SecItemAdd", status: errSecMissingEntitlement)
+      }
+      probe[KeychainKey.accessGroup] = group
+      let deleted = delete(probe)
+      guard deleted == errSecSuccess || deleted == errSecItemNotFound else {
+        throw KeychainError(call: "SecItemDelete", status: deleted)
+      }
+      return group
+    }
+
     public func copyData(_ query: [String: Any]) -> (status: Int32, data: Data?) {
       var item: CFTypeRef?
       let status = SecItemCopyMatching(query as CFDictionary, &item)
@@ -173,28 +206,26 @@ public final class MemoryKeychain: KeychainBackend, @unchecked Sendable {
   private struct Key: Hashable {
     let service: String
     let account: String
-    let group: String?
+    let group: String
   }
+  private let defaultGroup: String
   private let lock = NSLock()
-  private var items: [Key: (data: Data, attributes: [String: Any])] = [:]
+  private var items: [Key: Data] = [:]
   private var refusals: [String: Int32] = [:]
-  /// Every add's attributes, oldest first, for tests that check what reached the Keychain.
-  public private(set) var added: [[String: Any]] = []
 
-  public init() {}
+  public init(defaultAccessGroup: String = "memory.default") {
+    defaultGroup = defaultAccessGroup
+  }
+
+  public func defaultAccessGroup() -> String { defaultGroup }
 
   /// The next `call` ("add", "update", "delete", "copy") returns `status` instead.
   public func refuse(_ call: String, with status: Int32) { lock.withLock { refusals[call] = status } }
 
-  /// The stored attributes of an item, for tests.
-  public func attributes(service: String, account: String, group: String? = nil) -> [String: Any]? {
-    lock.withLock { items[Key(service: service, account: account, group: group)]?.attributes }
-  }
-
   private func key(_ q: [String: Any]) -> Key {
     Key(
       service: q[KeychainKey.service] as? String ?? "", account: q[KeychainKey.account] as? String ?? "",
-      group: q[KeychainKey.accessGroup] as? String)
+      group: q[KeychainKey.accessGroup] as? String ?? defaultGroup)
   }
 
   private func refused(_ call: String) -> Int32? { refusals.removeValue(forKey: call) }
@@ -203,7 +234,7 @@ public final class MemoryKeychain: KeychainBackend, @unchecked Sendable {
     lock.withLock {
       if let s = refused("copy") { return (s, nil) }
       guard let item = items[key(query)] else { return (KeychainStatus.itemNotFound, nil) }
-      return (KeychainStatus.success, item.data)
+      return (KeychainStatus.success, item)
     }
   }
 
@@ -213,8 +244,7 @@ public final class MemoryKeychain: KeychainBackend, @unchecked Sendable {
       let k = key(attributes)
       if items[k] != nil { return KeychainStatus.duplicateItem }
       guard let data = attributes[KeychainKey.valueData] as? Data else { return -50 }  // errSecParam
-      items[k] = (data, attributes)
-      added.append(attributes)
+      items[k] = data
       return KeychainStatus.success
     }
   }
@@ -223,10 +253,8 @@ public final class MemoryKeychain: KeychainBackend, @unchecked Sendable {
     lock.withLock {
       if let s = refused("update") { return s }
       let k = key(query)
-      guard var item = items[k] else { return KeychainStatus.itemNotFound }
-      if let data = changes[KeychainKey.valueData] as? Data { item.data = data }
-      item.attributes.merge(changes) { $1 }
-      items[k] = item
+      guard items[k] != nil else { return KeychainStatus.itemNotFound }
+      if let data = changes[KeychainKey.valueData] as? Data { items[k] = data }
       return KeychainStatus.success
     }
   }

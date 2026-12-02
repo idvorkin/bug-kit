@@ -805,7 +805,9 @@ try deepgram.write(string: key)  // updates in place; a refused write keeps the 
 let key = deepgram.readString()  // nil when absent or unreadable (no Full Access, locked)
 ```
 
-Errors are `KeychainError(call:status:)` and never carry the value. Host tests pass `backend: MemoryKeychain()`.
+Omitting `accessGroup` selects the app's default group for every operation. Pass the exact group when you know it
+to skip discovery. Errors are `KeychainError(call:status:)` and never carry the value. Host tests can pass
+`backend: MemoryKeychain()`. Platforms without Security require an explicit backend.
 
 ## Pair with the Cockpit
 

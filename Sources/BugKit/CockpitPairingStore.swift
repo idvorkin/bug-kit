@@ -76,7 +76,8 @@ public struct CockpitStoreFailed: Error, CustomStringConvertible, Equatable {
     /// entitlement, which then shares nothing).
     public init(accessGroup: String?, backend: KeychainBackend? = nil) {
       item = KeychainItem(
-        service: "com.idvorkin.cockpit-device", account: "device", accessGroup: accessGroup, backend: backend)
+        service: "com.idvorkin.cockpit-device", account: "device", accessGroup: accessGroup,
+        backend: backend ?? SystemKeychain.shared)
     }
 
     public func load() -> CockpitDevice? {
@@ -96,13 +97,13 @@ public struct CockpitStoreFailed: Error, CustomStringConvertible, Equatable {
 
   public final class KeychainCockpitKeyStore: CockpitKeyStore {
     private let accessGroup: String?
-    private let backend: KeychainBackend?
+    private let backend: KeychainBackend
 
     /// `accessGroup` is this app's own group; nil (the usual) is the first group in the app's
     /// `keychain-access-groups`, which must be the app's own, never the shared one.
     public init(accessGroup: String? = nil, backend: KeychainBackend? = nil) {
       self.accessGroup = accessGroup
-      self.backend = backend
+      self.backend = backend ?? SystemKeychain.shared
     }
 
     private func item(_ app: String) -> KeychainItem {

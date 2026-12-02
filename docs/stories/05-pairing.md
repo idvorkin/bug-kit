@@ -252,5 +252,5 @@ fallback.
 - **Then:** it gets the key without linking BugKit, using only the small `BugKitKeychain` product.
 
 - **Scenario:** Saving a key that isn't there yet, or clearing one
-- **Then:** a first save adds it, a later save updates it in place, and an empty value removes it; removing one that
+- **Then:** a first save adds it, a later save updates it in place, and writing an empty string removes it. Removing one that
   is absent is not an error.
