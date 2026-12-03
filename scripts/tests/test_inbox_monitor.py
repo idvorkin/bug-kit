@@ -5,6 +5,7 @@ import json
 import os
 import pty
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -47,7 +48,7 @@ def filed(state: Path, app: str, note: str, kind: str = "report"):
 @contextmanager
 def watch(state: Path, *args: str, stdout=subprocess.PIPE, **overrides):
     env = {**os.environ, "BUGS_STATE": str(state), "BUGS_EVERY": "", **overrides}
-    p = subprocess.Popen(["/bin/bash", str(SCRIPT), *args], stdout=stdout, text=True, env=env)
+    p = subprocess.Popen(["/bin/bash", str(SCRIPT), *args], stdout=stdout, bufsize=0, env=env)
     try:
         yield p
     finally:
@@ -60,7 +61,7 @@ def watch(state: Path, *args: str, stdout=subprocess.PIPE, **overrides):
 
 def read_line(p) -> str:
     assert select.select([p.stdout], [], [], 5)[0], "monitor did not emit a line"
-    return p.stdout.readline().rstrip("\n")
+    return p.stdout.readline().decode().rstrip("\n")
 
 
 def wait_for(path: Path):
@@ -84,7 +85,7 @@ def stop(p) -> list[str]:
     p.terminate()
     out, _ = p.communicate(timeout=5)
     assert p.returncode == 0
-    return out.splitlines()
+    return out.decode().splitlines()
 
 
 def test_quiet_watches_replay_independently_for_named_all_and_every_app(tmp_path):
@@ -472,12 +473,18 @@ def test_a_rewrite_of_more_than_500_lines_repeats_only_those_no_longer_remembere
 def test_stopping_partway_through_a_long_rewrite_still_shows_every_line_not_remembered(tmp_path):
     notes = long_inbox(tmp_path)
     (tmp_path / "inbox.jsonl").write_text(lines("new", *notes))
-    with watch(tmp_path, "demo") as p:
+    slow = tmp_path / "jq"
+    slow.write_text(f'#!/bin/bash\n/bin/sleep 0.05\nexec "{shutil.which("jq")}" "$@"\n')
+    slow.chmod(0o755)
+    with watch(tmp_path, "demo", PATH=f"{tmp_path}:{os.environ['PATH']}") as p:
         got = [read_line(p) for _ in range(20)]
         got += stop(p)
     assert len(got) < 101, "it was not stopped partway"
+    expected = {shown("new"), *(shown(note) for note in notes[:100])}
     with watch(tmp_path, "demo") as p:
+        while not expected <= set(got):
+            got.append(read_line(p))
         count_is(tmp_path, 601)
         got += stop(p)
-    assert set(got) == {shown("new"), *(shown(note) for note in notes[:100])}
+    assert set(got) == expected
     assert len(got) <= 102
