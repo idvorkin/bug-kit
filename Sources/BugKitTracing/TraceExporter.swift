@@ -7,12 +7,25 @@ import Foundation
 #endif
 
 protocol TraceTransport: Sendable {
-  func send(_ request: URLRequest, done: @escaping @Sendable (Bool) -> Void)
+  /// `done` gets how many spans the collector refused, or nil when the batch failed.
+  func send(_ request: URLRequest, done: @escaping @Sendable (Int?) -> Void)
 }
 
 /// No cookies, no cache, no stored credentials, and no redirects: a batch goes to the collector or nowhere.
-final class URLSessionTransport: NSObject, TraceTransport, URLSessionTaskDelegate, @unchecked Sendable {
-  private lazy var session: URLSession = {
+final class URLSessionTransport: NSObject, TraceTransport, URLSessionDataDelegate, @unchecked Sendable {
+  static let answerLimit = 65_536
+  private struct Answer {
+    let done: @Sendable (Int?) -> Void
+    var body = Data()
+  }
+  private let direct: Bool
+  private let lock = NSLock()
+  private var answers: [Int: Answer] = [:]
+  private lazy var session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+
+  init(endpoint: URL) { direct = endpoint.scheme?.lowercased() == "http" }
+
+  var configuration: URLSessionConfiguration {
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 5
     config.timeoutIntervalForResource = 10
@@ -20,13 +33,32 @@ final class URLSessionTransport: NSObject, TraceTransport, URLSessionTaskDelegat
     config.httpShouldSetCookies = false
     config.urlCache = nil
     config.urlCredentialStorage = nil
-    return URLSession(configuration: config, delegate: self, delegateQueue: nil)
-  }()
+    if direct { config.connectionProxyDictionary = [:] }
+    return config
+  }
 
-  func send(_ request: URLRequest, done: @escaping @Sendable (Bool) -> Void) {
-    session.dataTask(with: request) { _, response, _ in
-      done((200..<300).contains((response as? HTTPURLResponse)?.statusCode ?? 0))
-    }.resume()
+  func send(_ request: URLRequest, done: @escaping @Sendable (Int?) -> Void) {
+    let task = session.dataTask(with: request)
+    lock.lock()
+    answers[task.taskIdentifier] = Answer(done: done)
+    lock.unlock()
+    task.resume()
+  }
+
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    lock.lock()
+    let size = (answers[dataTask.taskIdentifier]?.body.count ?? 0) + data.count
+    if size <= Self.answerLimit { answers[dataTask.taskIdentifier]?.body.append(data) }
+    lock.unlock()
+    if size > Self.answerLimit { dataTask.cancel() }
+  }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    lock.lock()
+    let answer = answers.removeValue(forKey: task.taskIdentifier)
+    lock.unlock()
+    let ok = error == nil && (task.response as? HTTPURLResponse)?.statusCode == 200
+    answer?.done(ok ? OTLP.rejected(answer?.body ?? Data()) : nil)
   }
 
   func urlSession(
@@ -47,7 +79,8 @@ final class TraceExporter: @unchecked Sendable {
   private let delay: TimeInterval
   private let pause: TimeInterval
   private let lock = NSLock()
-  private var waiting: [FinishedSpan] = []
+  private var waiting: [(span: FinishedSpan, due: DispatchTime)] = []
+  private var urgent = 0
   private var dropped = 0
   private var scheduled = false
   private var sending = false
@@ -72,11 +105,16 @@ final class TraceExporter: @unchecked Sendable {
       dropped += 1
       return
     }
-    waiting.append(span)
+    waiting.append((span, .now() + delay))
     schedule()
   }
 
-  func flush() { queue.async { [weak self] in self?.send() } }
+  func flush() {
+    lock.lock()
+    urgent = waiting.count
+    lock.unlock()
+    queue.async { [weak self] in self?.send() }
+  }
 
   var counts: (waiting: Int, dropped: Int) {
     lock.lock()
@@ -86,20 +124,28 @@ final class TraceExporter: @unchecked Sendable {
 
   /// Under the lock. Nothing runs while nothing waits.
   private func schedule() {
-    guard !scheduled, !sending, !waiting.isEmpty else { return }
+    guard !scheduled, !sending, let first = waiting.first else { return }
     scheduled = true
-    queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.send() }
+    queue.asyncAfter(deadline: first.due) { [weak self] in self?.timerFired() }
+  }
+
+  private func timerFired() {
+    lock.lock()
+    scheduled = false
+    lock.unlock()
+    send()
   }
 
   private func send() {
     lock.lock()
-    scheduled = false
-    guard !sending, !waiting.isEmpty else {
+    guard !sending, let first = waiting.first, urgent > 0 || first.due <= .now() else {
+      schedule()
       lock.unlock()
       return
     }
-    let spans = Array(waiting.prefix(Self.batch))
+    let spans = waiting.prefix(Self.batch).map(\.span)
     waiting.removeFirst(spans.count)
+    urgent = max(0, urgent - spans.count)
     let lost = dropped
     sending = true
     lock.unlock()
@@ -108,20 +154,21 @@ final class TraceExporter: @unchecked Sendable {
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.httpBody = OTLP.body(spans, service: service, version: version, dropped: lost)
-    guard request.httpBody != nil else { return finished(false, spans.count, lost) }
-    transport.send(request) { [weak self] ok in self?.finished(ok, spans.count, lost) }
+    guard request.httpBody != nil else { return finished(nil, spans.count, lost) }
+    transport.send(request) { [weak self] rejected in self?.finished(rejected, spans.count, lost) }
   }
 
-  private func finished(_ ok: Bool, _ count: Int, _ reported: Int) {
+  private func finished(_ rejected: Int?, _ count: Int, _ reported: Int) {
     lock.lock()
     defer { lock.unlock() }
     sending = false
-    if ok {
-      dropped -= reported
-      schedule()
+    if let rejected {
+      dropped += min(max(0, rejected), count) - reported
+      queue.async { [weak self] in self?.send() }
     } else {
       dropped += count + waiting.count
       waiting.removeAll()
+      urgent = 0
       pausedUntil = DispatchTime.now().uptimeNanoseconds + UInt64(pause * 1_000_000_000)
     }
   }
@@ -136,6 +183,13 @@ enum OTLP {
     let one: [String: Any] = ["resource": ["attributes": resource], "scopeSpans": [scope]]
     let json: [String: Any] = ["resourceSpans": [one]]
     return try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+  }
+
+  /// What an OTLP answer says was refused; a 64-bit number comes as text or as a number.
+  static func rejected(_ body: Data) -> Int {
+    let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+    let value = (json?["partialSuccess"] as? [String: Any])?["rejectedSpans"]
+    return (value as? String).flatMap(Int.init) ?? value as? Int ?? 0
   }
 
   static func attributes(_ list: [(TraceKey, TraceValue)]) -> [[String: Any]] {

@@ -54,7 +54,7 @@ final class FrameSamplerTests: XCTestCase {
     XCTAssertEqual(result.capped, 0)
   }
 
-  func testEveryFrameOverBudgetCountsAndTheKeepIsCapped() {
+  func testABadStretchStillHasUsualFramesAndCapsTheSlowOnes() {
     var rolling = FrameWindow.Rolling()
     let span = FrameWindow.span(
       frames((0..<50).map { 17 + Double($0) }), missed: 4, rolling: &rolling, clock: TraceClock())
@@ -64,9 +64,15 @@ final class FrameSamplerTests: XCTestCase {
     XCTAssertEqual(values[.framesCapped]?["intValue"] as? String, "30")
     XCTAssertEqual(values[.framesMissed]?["intValue"] as? String, "4")
     XCTAssertEqual(values[.framesP50]?["doubleValue"] as? Double, 41)
-    XCTAssertEqual(span.events.count, 20)
-    let ms = span.events.compactMap { $0.attributes.first { $0.0 == .frameMs }?.1.json?["doubleValue"] as? Double }
-    XCTAssertEqual(ms.min(), 47)  // the slowest 20 of 17…66
+    func ms(_ why: String) -> [Double] {
+      span.events.filter { $0.attributes.first { $0.0 == .frameWhy }?.1.json?["stringValue"] as? String == why }
+        .compactMap { $0.attributes.first { $0.0 == .frameMs }?.1.json?["doubleValue"] as? Double }
+    }
+    XCTAssertEqual(ms("slow"), (47...66).map(Double.init))  // the slowest 20 of 17…66
+    XCTAssertEqual(ms("p50").count, 2)
+    XCTAssertTrue(ms("p50").contains(41))
+    XCTAssertEqual(ms("p10").count, 2)
+    XCTAssertTrue(ms("p10").contains(21))
   }
 
   func testTheP90IsTheLastMinutes() {
@@ -75,6 +81,25 @@ final class FrameSamplerTests: XCTestCase {
     rolling.add([.init(start: 60_000_000_001, nanos: 1, stage: "")])
     XCTAssertEqual(rolling.p90, 1)
     XCTAssertTrue(FrameWindow.kept(frames(Array(repeating: 8, count: 300)), p90: 8_000_000).capped == 0)
+  }
+
+  func testTheP90UsesTheWholeMinuteAt360FramesASecond() {
+    // 3,600 of 21,600 frames (the oldest ten seconds) took 2 ms: 17%, so P90 is 2 ms.
+    var rolling = FrameWindow.Rolling()
+    rolling.add(
+      (0..<21_600).map {
+        .init(start: UInt64($0) * 2_777_777, nanos: $0 < 3_600 ? 2_000_000 : 1_000_000, stage: "")
+      })
+    XCTAssertEqual(rolling.p90, 2_000_000)
+  }
+
+  func testAWindowOfOnlyMissedFramesClaimsNoPercentiles() {
+    var rolling = FrameWindow.Rolling()
+    let span = FrameWindow.span([], missed: 1, rolling: &rolling, clock: TraceClock())
+    let keys = span.attributes.map(\.0)
+    XCTAssertTrue(keys.contains(.framesMissed))
+    for key in [TraceKey.framesP50, .framesP90, .framesP99] { XCTAssertFalse(keys.contains(key)) }
+    XCTAssertEqual(Double(span.start) / 1e9, Date().timeIntervalSince1970, accuracy: 30)
   }
 
   func testAFullRingCountsWhatItMissedAndDrainingMakesRoom() throws {
@@ -109,13 +134,27 @@ final class FrameSamplerTests: XCTestCase {
     for _ in 0..<200 { take() }
     wait(for: [done], timeout: 20)
     take()
-    // A frame missed after the last drained one is reported with the next window.
-    sampler.record(start: 1, nanos: 1, stage: "draw")
     take()
-    XCTAssertEqual(seen, total + 1)
+    XCTAssertEqual(seen, total)
   }
 
   #if canImport(Darwin)
+    func testWallTimeMovesWithAClockThatCountsSleep() {
+      var base = mach_timebase_info_data_t()
+      mach_timebase_info(&base)
+      let expected = Double(mach_continuous_time()) * Double(base.numer) / Double(base.denom) / 1e9
+      XCTAssertEqual(Double(TraceClock().mono) / 1e9, expected, accuracy: 60)
+    }
+
+    func testASamplerThatIsOffAllocatesOnlyItself() {
+      var sampler: FrameSampler?
+      let count = countAllocations { sampler = FrameSampler(exporter: nil, every: 5) }
+      XCTAssertEqual(count, 1)
+      sampler?.end(sampler?.begin() ?? 0)
+      let drained = sampler?.drain()
+      XCTAssertEqual(drained?.frames, 0)
+    }
+
     func testTimingAFrameAllocatesNothing() {
       let sampler = FrameSampler(exporter: exporter(FakeTransport()), every: nil)
       sampler.end(sampler.begin(), stage: "warm")

@@ -346,13 +346,16 @@ try await Tracing.shared.trace("chat.send", kind: .client) { span in
   var request = request
   Tracing.shared.propagate(span, in: &request)  // adds traceparent for the Cockpit only
   span.set(.httpRoute, .word("/chat"))
+  let (data, _) = try await URLSession.shared.data(for: request, delegate: TraceRedirectDelegate())
   …
 }
 ```
 
 - Time steps, never frames: launch, network calls, saves, model or speech calls, shares and sends.
 - Names and words must be written in the source (`StaticString`). Text made while the app runs doesn't compile.
-- Call `propagate` again in `willPerformHTTPRedirection`, since a redirect can keep headers.
+- Send every propagated request with `TraceRedirectDelegate`, as the task's or the session's delegate. It takes
+  `traceparent` off when a redirect leaves the Cockpit.
+- A background session must not propagate: it follows redirects without asking a delegate.
 - Call `flush()` when the app goes to the background. What can't be sent is dropped.
 - For frames, make one `FrameSampler` per timing thread after `start`, and call `begin()` and `end(_:stage:)`.
 

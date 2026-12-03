@@ -5,15 +5,23 @@ import XCTest
 final class FakeTransport: TraceTransport, @unchecked Sendable {
   private let lock = NSLock()
   private var sent: [URLRequest] = []
-  var answer = true
+  private var held: [@Sendable (Int?) -> Void] = []
   var hold = false
   let arrived = XCTestExpectation(description: "a batch")
-  func send(_ request: URLRequest, done: @escaping @Sendable (Bool) -> Void) {
+  func send(_ request: URLRequest, done: @escaping @Sendable (Int?) -> Void) {
     lock.lock()
     sent.append(request)
+    if hold { held.append(done) }
     lock.unlock()
     arrived.fulfill()
-    if !hold { done(answer) }
+    if !hold { done(0) }
+  }
+  /// Answers the oldest held batch; nil is a failure.
+  func answer(_ rejected: Int?) {
+    lock.lock()
+    let done = held.removeFirst()
+    lock.unlock()
+    done(rejected)
   }
   var requests: [URLRequest] {
     lock.lock()
@@ -55,7 +63,7 @@ final class TracingTests: XCTestCase {
           TracingConfig(endpoint: address.flatMap(URL.init(string:)), cockpit: Self.cockpit, service: "probe"),
           transport: transport, delay: 0), address ?? "nil")
       await tracing.trace("step") { _ in }
-      let sampler = FrameSampler(tracing: tracing)
+      let sampler = FrameSampler(exporter: tracing.active, every: 5)
       sampler.end(sampler.begin())
       sampler.drain()
       tracing.flush()
@@ -65,11 +73,15 @@ final class TracingTests: XCTestCase {
       try? await Task.sleep(nanoseconds: 20_000_000)
       XCTAssertTrue(transport.requests.isEmpty)
     }
-    let local = Tracing()
-    XCTAssertTrue(
-      local.start(
-        TracingConfig(endpoint: URL(string: "http://127.0.0.1:4318/v1/traces"), cockpit: nil, service: "probe"),
-        transport: FakeTransport()))
+    for address in ["http://127.0.0.1:4318/v1/traces", "http://localhost:4318/v1/traces", "http://[::1]:4318/v1/traces"] {
+      let started = Tracing().start(
+        TracingConfig(endpoint: URL(string: address), cockpit: nil, service: "probe"), transport: FakeTransport())
+      #if canImport(FoundationNetworking)
+        XCTAssertFalse(started, address)
+      #else
+        XCTAssertTrue(started, address)
+      #endif
+    }
   }
 
   func testNestedStepsShareATraceInOTLPShape() async throws {
@@ -124,6 +136,16 @@ final class TracingTests: XCTestCase {
     }
   }
 
+  func testOnlyAnHTTPCockpitGetsTraceparent() {
+    let tracing = Tracing()
+    let cockpit = URL(string: "custom://cockpit.example")!
+    tracing.start(
+      TracingConfig(endpoint: Self.collector, cockpit: cockpit, service: "probe"), transport: FakeTransport())
+    var request = URLRequest(url: cockpit)
+    tracing.propagate(tracing.span("send"), in: &request)
+    XCTAssertNil(request.value(forHTTPHeaderField: "traceparent"))
+  }
+
   func testAFailedStepSendsOnlyTheAppsCode() async throws {
     struct Leaky: Error, CustomStringConvertible { let description = "key sk-SECRET at https://host/private?q=words" }
     let transport = FakeTransport()
@@ -140,28 +162,151 @@ final class TracingTests: XCTestCase {
   }
 
   func testOnlyListedNamesAndAVersionThatLooksLikeOneGoOut() throws {
-    for text in ["my private note", "1.2\nhello", "1.2 (34) extra", "file.pdf"] {
+    for text in ["my private note", "1.2\nhello", "1.2\n", "1.2 (34)\r\n", "1.2 (34) extra", "file.pdf"] {
       XCTAssertNil(TracingConfig(endpoint: nil, cockpit: nil, service: "x", version: text).safeVersion, text)
     }
     XCTAssertNil(OTLP.attributes([(.byteCount, .double(.nan))]).first)
-    let allowed = Set(TraceKey.allCases.map(\.rawValue))
-    XCTAssertTrue(allowed.allSatisfy { $0.range(of: "^[a-z0-9_.]+$", options: .regularExpression) != nil })
-    for word in ["text", "message", "transcript", "audio", "token", "key", "auth", "url", "query", "file", "name"] {
-      XCTAssertFalse(allowed.contains { $0.components(separatedBy: [".", "_"]).contains(word) }, word)
+  }
+
+  /// Story 073's names, written out by hand. A key added without this test's knowledge does not compile here.
+  func wireName(_ key: TraceKey) -> String {
+    switch key {
+    case .component: "app.component"
+    case .operation: "app.operation"
+    case .outcome: "app.outcome"
+    case .provider: "app.provider"
+    case .model: "app.model"
+    case .httpMethod: "http.request.method"
+    case .httpRoute: "http.route"
+    case .httpStatus: "http.response.status_code"
+    case .errorType: "error.type"
+    case .byteCount: "app.bytes"
+    case .itemCount: "app.items"
+    case .attempt: "app.attempt"
+    case .cached: "app.cached"
+    case .spansDropped: "app.spans_dropped"
+    case .framesCount: "frames.count"
+    case .framesDropped: "frames.dropped"
+    case .framesP50: "frames.p50_ms"
+    case .framesP90: "frames.p90_ms"
+    case .framesP99: "frames.p99_ms"
+    case .framesCapped: "frames.capped"
+    case .framesMissed: "frames.missed"
+    case .frameMs: "frame.ms"
+    case .frameStage: "frame.stage"
+    case .frameWhy: "frame.why"
     }
+  }
+
+  func testOnlyTheNamesOfStory073GoOut() throws {
+    let transport = FakeTransport()
+    transport.hold = true
+    let tracing = on(transport, delay: 600)
+    let exporter = try XCTUnwrap(tracing.active)
+    for _ in 0..<513 { tracing.span("s").end() }
+    for _ in 0..<4 {
+      exporter.flush()
+      exporter.queue.sync {}
+      transport.answer(128)
+      exporter.queue.sync {}
+    }
+    let mine: [TraceKey] = [
+      .component, .operation, .outcome, .provider, .model, .httpMethod, .httpRoute, .httpStatus, .byteCount,
+      .itemCount, .attempt, .cached,
+    ]
+    let span = tracing.span("all")
+    for key in mine { span.set(key, .int(1)) }
+    span.end(failure: "code")
+    let sampler = FrameSampler(exporter: exporter, every: nil)
+    sampler.record(start: TraceClock.elapsed, nanos: 20_000_000, stage: "draw")
+    sampler.drain()
+    exporter.flush()
+    exporter.queue.sync {}
+    func names(_ value: Any) -> Set<String> {
+      if let list = value as? [Any] { return list.reduce(into: []) { $0.formUnion(names($1)) } }
+      guard let object = value as? [String: Any] else { return [] }
+      return object.values.reduce(into: Set([object["key"] as? String].compactMap { $0 })) { $0.formUnion(names($1)) }
+    }
+    let body = try XCTUnwrap(transport.requests.last?.httpBody)
+    XCTAssertEqual(
+      names(try JSONSerialization.jsonObject(with: body)),
+      [
+        "service.name", "service.version", "app.component", "app.operation", "app.outcome", "app.provider",
+        "app.model", "http.request.method", "http.route", "http.response.status_code", "error.type", "app.bytes",
+        "app.items", "app.attempt", "app.cached", "app.spans_dropped", "frames.count", "frames.dropped",
+        "frames.p50_ms", "frames.p90_ms", "frames.p99_ms", "frames.capped", "frames.missed", "frame.ms",
+        "frame.stage", "frame.why",
+      ])
+    for key in mine { XCTAssertEqual(key.rawValue, wireName(key)) }
   }
 
   func testAFailureDropsAndPauses() async throws {
     let transport = FakeTransport()
-    transport.answer = false
+    transport.hold = true
     let tracing = on(transport)
     await tracing.trace("one") { _ in }
     await fulfillment(of: [transport.arrived], timeout: 2)
+    transport.answer(nil)
     for _ in 0..<5 { await tracing.trace("later") { _ in } }
     try await Task.sleep(nanoseconds: 60_000_000)
     XCTAssertEqual(transport.requests.count, 1)
     XCTAssertEqual(try XCTUnwrap(tracing.active).counts.waiting, 0)
     XCTAssertEqual(try XCTUnwrap(tracing.active).counts.dropped, 6)
+  }
+
+  func testOldSpansGoBackToBackOneBatchAtATime() async throws {
+    let transport = FakeTransport()
+    transport.hold = true
+    let tracing = on(transport, delay: 0.3)
+    let exporter = try XCTUnwrap(tracing.active)
+    for _ in 0..<512 { tracing.span("s").end() }
+    await fulfillment(of: [transport.arrived], timeout: 2)
+    try await Task.sleep(nanoseconds: 400_000_000)
+    XCTAssertEqual(transport.requests.count, 1)
+    for sent in 2...4 {
+      transport.answer(0)
+      exporter.queue.sync {}
+      XCTAssertEqual(transport.requests.count, sent)
+    }
+    XCTAssertEqual(exporter.counts.waiting, 0)
+  }
+
+  func testAFlushDuringASendDrainsWhatWaitedThen() throws {
+    let transport = FakeTransport()
+    transport.hold = true
+    let tracing = on(transport, delay: 600)
+    let exporter = try XCTUnwrap(tracing.active)
+    tracing.span("first").end()
+    exporter.flush()
+    exporter.queue.sync {}
+    for _ in 0..<200 { tracing.span("s").end() }
+    exporter.flush()
+    exporter.queue.sync {}
+    XCTAssertEqual(transport.requests.count, 1)
+    for sent in 2...3 {
+      transport.answer(0)
+      exporter.queue.sync {}
+      XCTAssertEqual(transport.requests.count, sent)
+    }
+    tracing.span("after").end()
+    transport.answer(0)
+    exporter.queue.sync {}
+    XCTAssertEqual(transport.requests.count, 3)
+    XCTAssertEqual(exporter.counts.waiting, 1)
+  }
+
+  func testRefusedSpansCountAsDropped() throws {
+    let transport = FakeTransport()
+    transport.hold = true
+    let tracing = on(transport, delay: 600)
+    let exporter = try XCTUnwrap(tracing.active)
+    for _ in 0..<3 { tracing.span("s").end() }
+    exporter.flush()
+    exporter.queue.sync {}
+    transport.answer(2)
+    XCTAssertEqual(exporter.counts.dropped, 2)
+    tracing.span("t").end()
+    XCTAssertEqual(exporter.counts.waiting, 1)
   }
 
   func testTheQueueIsBoundedAndDropsAreCounted() throws {

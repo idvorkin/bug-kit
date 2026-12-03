@@ -14,29 +14,35 @@ public final class FrameSampler: @unchecked Sendable {
   }
 
   static let capacity = 2_048
-  private let ring: UnsafeMutablePointer<Frame>
+  private let ring: UnsafeMutablePointer<Frame>?
   // Counters on the heap, so each keeps one address for both threads.
-  private let counters: UnsafeMutablePointer<bk_atomic_u64>
-  private var written: UnsafeMutablePointer<bk_atomic_u64> { counters }
-  private var read: UnsafeMutablePointer<bk_atomic_u64> { counters + 1 }
-  private var missed: UnsafeMutablePointer<bk_atomic_u64> { counters + 2 }
+  private let counters: UnsafeMutablePointer<bk_atomic_u64>?
+  private var written: UnsafeMutablePointer<bk_atomic_u64>? { counters }
+  private var read: UnsafeMutablePointer<bk_atomic_u64>? { counters.map { $0 + 1 } }
+  private var missed: UnsafeMutablePointer<bk_atomic_u64>? { counters.map { $0 + 2 } }
 
   private let exporter: TraceExporter?
-  private let clock = TraceClock()
   private let timer: DispatchSourceTimer?
   private var rolling = FrameWindow.Rolling()
 
   /// Make it after `Tracing.start`: it stays off if tracing was off.
-  public convenience init(tracing: Tracing = .shared) { self.init(exporter: tracing.active, every: 5) }
+  public convenience init() { self.init(exporter: Tracing.shared.active, every: 5) }
 
   init(exporter: TraceExporter?, every seconds: Double?) {
     self.exporter = exporter
-    let size = exporter == nil ? 0 : Self.capacity
-    ring = .allocate(capacity: max(size, 1))
-    ring.initialize(repeating: Frame(start: 0, nanos: 0, stage: ""), count: max(size, 1))
-    counters = .allocate(capacity: 3)
+    guard let exporter else {
+      ring = nil
+      counters = nil
+      timer = nil
+      return
+    }
+    let ring = UnsafeMutablePointer<Frame>.allocate(capacity: Self.capacity)
+    ring.initialize(repeating: Frame(start: 0, nanos: 0, stage: ""), count: Self.capacity)
+    let counters = UnsafeMutablePointer<bk_atomic_u64>.allocate(capacity: 3)
     for i in 0..<3 { bk_atomic_init(counters + i) }
-    if let exporter, let seconds {
+    self.ring = ring
+    self.counters = counters
+    if let seconds {
       let timer = DispatchSource.makeTimerSource(queue: exporter.queue)
       timer.schedule(deadline: .now() + seconds, repeating: seconds, leeway: .milliseconds(500))
       self.timer = timer
@@ -49,9 +55,9 @@ public final class FrameSampler: @unchecked Sendable {
 
   deinit {
     timer?.cancel()
-    ring.deinitialize(count: exporter == nil ? 1 : Self.capacity)
-    ring.deallocate()
-    counters.deallocate()
+    ring?.deinitialize(count: Self.capacity)
+    ring?.deallocate()
+    counters?.deallocate()
   }
 
   /// The frame's start, to hand to `end`.
@@ -61,10 +67,12 @@ public final class FrameSampler: @unchecked Sendable {
   public func end(_ start: UInt64, stage: StaticString = "frame") {
     guard exporter != nil else { return }
     let now = DispatchTime.now().uptimeNanoseconds
-    record(start: start, nanos: now >= start ? now - start : 0, stage: stage)
+    let nanos = now >= start ? now - start : 0
+    record(start: TraceClock.elapsed - nanos, nanos: nanos, stage: stage)
   }
 
   func record(start: UInt64, nanos: UInt64, stage: StaticString) {
+    guard let ring, let written, let read, let missed else { return }
     let at = bk_atomic_load(written)
     if at - bk_atomic_load(read) >= UInt64(Self.capacity) {
       bk_atomic_add(missed, 1)
@@ -77,14 +85,14 @@ public final class FrameSampler: @unchecked Sendable {
   /// On the tracing queue.
   @discardableResult
   func drain() -> (frames: Int, missed: Int) {
-    guard let exporter else { return (0, 0) }
+    guard let exporter, let ring, let written, let read, let missed else { return (0, 0) }
     let end = bk_atomic_load(written)
     let begin = bk_atomic_load(read)
-    guard end > begin else { return (0, 0) }
     let lost = Int(bk_atomic_take(missed))
+    guard end > begin || lost > 0 else { return (0, 0) }
     let frames = (begin..<end).map { ring[Int($0 % UInt64(Self.capacity))] }
     bk_atomic_store(read, end)
-    exporter.add(FrameWindow.span(frames, missed: lost, rolling: &rolling, clock: clock))
+    exporter.add(FrameWindow.span(frames, missed: lost, rolling: &rolling, clock: TraceClock()))
     return (frames.count, lost)
   }
 }
@@ -97,12 +105,10 @@ enum FrameWindow {
   /// The last minute's frames, for the P90 a slow frame is judged by.
   struct Rolling {
     var frames: [(start: UInt64, nanos: UInt64)] = []
-    static let cap = 16_384
     mutating func add(_ new: [FrameSampler.Frame]) {
+      guard let newest = new.map(\.start).max() else { return }
       frames += new.map { ($0.start, $0.nanos) }
-      let newest = new.map(\.start).max() ?? 0
       frames.removeAll { $0.start + 60_000_000_000 < newest }
-      if frames.count > Self.cap { frames.removeFirst(frames.count - Self.cap) }
     }
     var p90: UInt64 { FrameWindow.percentile(frames.map(\.nanos).sorted(), 90) }
   }
@@ -121,7 +127,7 @@ enum FrameWindow {
     let slow = frames.indices.filter { frames[$0].nanos > p90 || frames[$0].ms > budgetMs }
       .sorted { frames[$0].nanos > frames[$1].nanos }
     var kept: [(index: Int, why: StaticString)] = slow.prefix(slowCap).map { ($0, "slow") }
-    var used = Set(slow)
+    var used = Set(kept.map(\.index))
     let sorted = frames.map(\.nanos).sorted()
     for (p, why) in [(50, "p50"), (10, "p10")] as [(Int, StaticString)] {
       let target = percentile(sorted, p)
@@ -147,14 +153,13 @@ enum FrameWindow {
     let (kept, capped) = kept(frames, p90: rolling.p90)
     return FinishedSpan(
       traceID: TraceID.hex(bytes: 16), spanID: TraceID.hex(bytes: 8), parentID: nil, name: "frames.window",
-      kind: .step, start: clock.unix(frames.map(\.start).min() ?? 0),
-      end: clock.unix(frames.map { $0.start + $0.nanos }.max() ?? 0),
+      kind: .step, start: clock.unix(frames.map(\.start).min() ?? clock.mono),
+      end: clock.unix(frames.map { $0.start + $0.nanos }.max() ?? clock.mono),
       attributes: [
         (.framesCount, .int(frames.count)),
         (.framesDropped, .int(frames.filter { $0.ms > budgetMs }.count)),
-        (.framesP50, ms(50)), (.framesP90, ms(90)), (.framesP99, ms(99)),
         (.framesCapped, .int(capped)), (.framesMissed, .int(missed)),
-      ],
+      ] + (frames.isEmpty ? [] : [(.framesP50, ms(50)), (.framesP90, ms(90)), (.framesP99, ms(99))]),
       events: kept.map { index, why in
         SpanEvent(
           name: "frame", nanos: clock.unix(frames[index].start),

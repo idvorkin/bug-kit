@@ -3,7 +3,7 @@
 
 import Foundation
 
-public enum TraceKey: String, CaseIterable, Sendable {
+public enum TraceKey: String, Sendable {
   case component = "app.component"
   case operation = "app.operation"
   case outcome = "app.outcome"

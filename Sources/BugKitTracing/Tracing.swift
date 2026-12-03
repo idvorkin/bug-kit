@@ -8,7 +8,8 @@ import Foundation
 #endif
 
 public struct TracingConfig: Sendable {
-  /// The full OTLP/HTTP traces address. Nil, or one that is neither https nor http to this device: tracing stays off.
+  /// The full OTLP/HTTP traces address: https, or on Apple platforms http to this device. Anything else, or nil:
+  /// tracing stays off.
   public var endpoint: URL?
   /// The Cockpit whose requests carry `traceparent`.
   public var cockpit: URL?
@@ -29,13 +30,16 @@ public struct TracingConfig: Sendable {
     }
     switch endpoint.scheme?.lowercased() {
     case "https": return endpoint
-    case "http": return ["127.0.0.1", "localhost", "::1"].contains(host) ? endpoint : nil
+    #if !canImport(FoundationNetworking)
+      case "http": return ["127.0.0.1", "localhost", "::1"].contains(host) ? endpoint : nil
+    #endif
     default: return nil
     }
   }
 
   var safeVersion: String? {
-    guard let version, version.range(of: #"^[0-9]+(\.[0-9]+){0,3}( \([0-9]+\))?$"#, options: .regularExpression) != nil
+    guard let version,
+      version.range(of: #"\A[0-9]+(\.[0-9]+){0,3}( \([0-9]+\))?\z"#, options: .regularExpression) != nil
     else { return nil }
     return version
   }
@@ -65,16 +69,25 @@ struct FinishedSpan: Sendable {
   let failed: Bool
 }
 
-/// The wall clock, moved along by the monotonic one so a clock change never bends a duration.
+/// The wall clock, moved along by a monotonic one that counts sleep, so a clock change never bends a duration.
 struct TraceClock: Sendable {
   let wall: UInt64
   let mono: UInt64
   init() {
     wall = UInt64(Date().timeIntervalSince1970 * 1_000_000_000)
-    mono = DispatchTime.now().uptimeNanoseconds
+    mono = Self.elapsed
+  }
+  static var elapsed: UInt64 {
+    #if canImport(Darwin)
+      return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)
+    #else
+      var time = timespec()
+      clock_gettime(CLOCK_BOOTTIME, &time)
+      return UInt64(time.tv_sec) * 1_000_000_000 + UInt64(time.tv_nsec)
+    #endif
   }
   func unix(_ now: UInt64) -> UInt64 { now >= mono ? wall + (now - mono) : wall - min(wall, mono - now) }
-  var now: UInt64 { unix(DispatchTime.now().uptimeNanoseconds) }
+  var now: UInt64 { unix(Self.elapsed) }
 }
 
 /// One step. With tracing off it does nothing. Ending it twice counts once.
@@ -86,23 +99,23 @@ public final class TraceSpan: @unchecked Sendable {
   private let kind: TraceKind
   private let start: UInt64
   private let clock: TraceClock?
-  private let exporter: TraceExporter?
+  fileprivate let exporter: TraceExporter?
   private let lock = NSLock()
   private var attributes: [TraceKey: TraceValue] = [:]
   private var ended = false
 
-  static let off = TraceSpan(name: "", kind: .step, parent: nil, clock: nil, exporter: nil)
+  static let off = TraceSpan(name: "", kind: .step, parent: nil, exporter: nil)
 
-  init(name: StaticString, kind: TraceKind, parent: TraceSpan?, clock: TraceClock?, exporter: TraceExporter?) {
-    let parent = parent.flatMap { $0.isOn ? $0 : nil }
+  init(name: StaticString, kind: TraceKind, parent: TraceSpan?, exporter: TraceExporter?) {
+    let parent = parent.flatMap { $0.exporter === exporter ? $0 : nil }
     self.name = name
     self.kind = kind
-    self.clock = clock
     self.exporter = exporter
     traceID = exporter == nil ? "" : parent?.traceID ?? TraceID.hex(bytes: 16)
     spanID = exporter == nil ? "" : TraceID.hex(bytes: 8)
     parentID = parent?.spanID
-    start = clock?.now ?? 0
+    clock = exporter.map { _ in TraceClock() }
+    start = clock?.wall ?? 0
   }
 
   var isOn: Bool { exporter != nil }
@@ -149,6 +162,23 @@ enum TraceID {
   }
 }
 
+/// Takes `traceparent` off a request that a redirect sends to another origin. Use it as the task's or the session's
+/// delegate, on a foreground session, for every request prepared with `Tracing.propagate`.
+public final class TraceRedirectDelegate: NSObject, URLSessionTaskDelegate {
+  public override init() { super.init() }
+
+  public func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
+    var request = request
+    if !Tracing.sameOrigin(request.url, task.originalRequest?.url) {
+      request.setValue(nil, forHTTPHeaderField: Tracing.header)
+    }
+    completionHandler(request)
+  }
+}
+
 public final class Tracing: @unchecked Sendable {
   public static let shared = Tracing()
   @TaskLocal static var current: TraceSpan?
@@ -157,9 +187,8 @@ public final class Tracing: @unchecked Sendable {
   private let lock = NSLock()
   private var exporter: TraceExporter?
   private var cockpit: URL?
-  private let clock = TraceClock()
 
-  public init() {}
+  init() {}
 
   /// Call once at launch. Returns whether tracing is on.
   @discardableResult
@@ -174,7 +203,7 @@ public final class Tracing: @unchecked Sendable {
     let exporter = config.usableEndpoint.map {
       TraceExporter(
         endpoint: $0, service: config.service.text, version: config.safeVersion,
-        transport: transport ?? URLSessionTransport(), delay: delay, pause: pause)
+        transport: transport ?? URLSessionTransport(endpoint: $0), delay: delay, pause: pause)
     }
     lock.lock()
     self.exporter = exporter
@@ -194,7 +223,7 @@ public final class Tracing: @unchecked Sendable {
   /// A step that the caller ends. Its parent is the enclosing `trace`, if any.
   public func span(_ name: StaticString, kind: TraceKind = .step) -> TraceSpan {
     guard let exporter = active else { return .off }
-    return TraceSpan(name: name, kind: kind, parent: Self.current, clock: clock, exporter: exporter)
+    return TraceSpan(name: name, kind: kind, parent: Self.current, exporter: exporter)
   }
 
   /// Times `body`. A thrown error marks the step failed; the error's text never goes out.
@@ -213,20 +242,20 @@ public final class Tracing: @unchecked Sendable {
   }
 
   /// Puts the step's `traceparent` on a request to the app's own Cockpit, and takes any off every other request.
-  /// Call it from `willPerformHTTPRedirection` too: a redirect can keep headers.
+  /// Send with `TraceRedirectDelegate` on a foreground session. Background sessions must not propagate.
   public func propagate(_ span: TraceSpan, in request: inout URLRequest) {
     lock.lock()
-    let cockpit = cockpit
+    let ours = span.isOn && span.exporter === exporter && Self.sameOrigin(request.url, cockpit)
     lock.unlock()
-    let ours = span.isOn && Self.sameOrigin(request.url, cockpit)
     request.setValue(ours ? span.traceparent : nil, forHTTPHeaderField: Self.header)
   }
 
   static func sameOrigin(_ a: URL?, _ b: URL?) -> Bool {
-    func origin(_ url: URL?) -> [String]? {
-      guard let url, let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else { return nil }
-      let port = url.port ?? (scheme == "https" ? 443 : scheme == "http" ? 80 : -1)
-      return [scheme, host, String(port)]
+    func origin(_ url: URL?) -> (String, String, Int)? {
+      guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+        let host = url.host?.lowercased(), !host.isEmpty
+      else { return nil }
+      return (scheme, host, url.port ?? (scheme == "https" ? 443 : 80))
     }
     guard let a = origin(a), let b = origin(b) else { return false }
     return a == b

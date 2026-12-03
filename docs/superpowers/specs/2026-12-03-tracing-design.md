@@ -15,10 +15,16 @@ work "keep all of the ones above P90, keep a couple of samples at P50, keep some
 ## Behaviour
 - **Off unless the app gives a collector address.** Off means no network, no timers and no buffers.
 - The address must be `https`, or `http` to this device. Any other address leaves tracing off.
-- Spans go in batches, from a background queue, as OTLP JSON over HTTP. The wait is at most five seconds.
+- `http` to this device goes direct, never through a proxy. Where that can't be guaranteed (FoundationNetworking),
+  `http` leaves tracing off.
+- Spans go in batches, from a background queue, as OTLP JSON over HTTP. The wait is at most five seconds. Spans that
+  have waited that long go back to back, one request at a time. A flush sends everything queued at that moment.
 - The queue holds 512 spans. Past that, new spans are dropped and counted.
+- Success is a whole 200 answer of at most 64 KB. Spans it says were refused count as dropped.
 - A failed batch is dropped, never retried, and tracing pauses for a minute. The person sees nothing and no bug is filed.
-- The W3C `traceparent` header goes only on a request to the app's own Cockpit: same scheme, host and port.
+- The W3C `traceparent` header goes only on a request to the app's own Cockpit: same scheme (http or
+  https), host and port. `TraceRedirectDelegate` takes it off when a redirect goes elsewhere. Background sessions follow
+  redirects without asking, so they must not propagate.
 - **Privacy:** an attribute's name comes from a fixed list. Its value is a number, a yes/no, or words written in the
   app's source. A value made while the app runs, such as a message, a file name, an address or an error's text, can't
   be given. The app's version is the only exception, and only if it looks like a version.
@@ -28,8 +34,10 @@ work "keep all of the ones above P90, keep a couple of samples at P50, keep some
 - Every five seconds in which frames were timed, one `frames.window` span carries the number of frames, how many were
   over 16.7 ms, and P50, P90 and P99 over **all** frames in the window (nearest rank).
 - Kept as events, with the stage the app named: frames slower than the last minute's P90 or over 16.7 ms, the slowest
-  20 at most, and two frames each nearest P50 and P10. The span says how many slow frames were left out.
-- If frames arrive faster than the buffer holds (2,048 a window), the span says how many were missed.
+  20 at most (Larry, reporting Igor, 2026-12-03). `frames.capped` counts the other slow frames. Then two frames each
+  nearest P50 and P10, picked from all frames not already kept, so a bad stretch has them too.
+- If frames arrive faster than the buffer holds (2,048 a window), the span says how many were missed. A
+  window with only missed frames has no percentiles.
 - One thread times frames for one sampler.
 
 ## Why our own sender

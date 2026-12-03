@@ -45,6 +45,15 @@ Scenario: The collector is out of reach
   When steps end
   Then they are dropped, and nothing is shown or filed
 
+Scenario: The collector refuses some steps
+  Given the collector answers 200 and says it refused two steps
+  Then those two are counted as dropped, and nothing is sent again
+
+Scenario: The app goes to the background during a send
+  Given steps wait behind a batch on its way
+  When the app asks for a flush
+  Then all the steps waiting at that moment follow, one batch at a time, with no new wait
+
 Scenario: Too many steps
   Given 512 steps wait to go
   When another ends
@@ -71,6 +80,11 @@ Scenario: A request to the Cockpit
 Scenario: Any other request
   When the app sends a step's request to another host, port or scheme
   Then the request carries no traceparent
+
+Scenario: The Cockpit redirects elsewhere
+  Given the app sends the request with TraceRedirectDelegate
+  When the Cockpit redirects it to another host, port or scheme
+  Then the redirected request carries no traceparent
 ```
 
 ## 073: A trace holds nothing the person wrote
@@ -101,7 +115,7 @@ Scenario: A failed step
 
 **Summary**: every window of frames goes out as one span, with the slow frames and a few usual ones.
 
-**From**: Igor, 2026-12-03, igor2-88g.2026.
+**From**: Igor, 2026-12-03, igor2-88g.2026. The cap on slow frames: Larry, reporting Igor, 2026-12-03.
 
 **Status**:
 - `FrameSampler`. Host: `FrameSamplerTests`. Not used by an app yet.
@@ -114,7 +128,12 @@ Scenario: A window of frames
   Given frames were timed for five seconds
   Then one frames.window span carries P50, P90 and P99 of all of them
   And the frames slower than the last minute's P90 or over 16.7 ms, up to the slowest 20
-  And two frames nearest P50 and two nearest P10
+  And frames.capped says how many slow frames came after those 20
+  And two frames nearest P50 and two nearest P10, from the frames not already kept
+
+Scenario: A bad stretch
+  Given every frame in the window was over 16.7 ms
+  Then the span still has two frames nearest P50 and two nearest P10
 
 Scenario: The cost of one frame
   When a frame is timed
