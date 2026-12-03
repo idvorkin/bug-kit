@@ -36,6 +36,29 @@ private final class Saved {
   var store: MicrophoneStore { MicrophoneStore(load: { self.id }, save: { self.id = $0 }) }
 }
 
+/// Holds each sleep until the test releases it, even when cancelled, so a stale check gets its chance to misbehave.
+@MainActor
+private final class FakeClock {
+  var slept = Duration.zero
+  var sleepers: [CheckedContinuation<Void, Never>] = []
+
+  func sleep(_ duration: Duration) async {
+    await withCheckedContinuation { sleepers.append($0) }
+    slept += duration
+  }
+  func settle() async {
+    for _ in 0..<50 { await Task.yield() }
+  }
+  /// Releases every sleep under way and lets what it wakes run.
+  func tick() async {
+    await settle()
+    let due = sleepers
+    sleepers = []
+    for sleeper in due { sleeper.resume() }
+    await settle()
+  }
+}
+
 @Suite("Microphone picker") @MainActor
 struct MicrophonePickerTests {
   @Test("a pick is remembered, and Automatic forgets it")
@@ -196,6 +219,145 @@ struct MicrophonePickerTests {
       picker.routeChanged()
     }
     #expect(session.asked == ["usb", "usb"])
+  }
+
+  @Test("an unreadable list uses no try, and the pick is asked for later", arguments: [nil, []] as [[Microphone]?])
+  func unreadableUsesNoTry(list: [Microphone]?) async {
+    let clock = FakeClock()
+    let session = FakeSession(["phone", "usb"])
+    session.follows = false
+    let picker = MicrophonePicker(session: session, store: Saved("usb").store, sleep: clock.sleep)
+    #expect(picker.start() == .picked)
+    session.microphones = list
+    for _ in 0..<5 { #expect(picker.routeChanged() == .unreadable) }
+    #expect(session.asked == ["usb"])
+    session.offer(["phone", "usb"])
+    #expect(picker.routeChanged() == .picked)
+    #expect(session.asked == ["usb", "usb"])
+    await clock.tick()
+    #expect(clock.sleepers.isEmpty)
+    #expect(session.asked == ["usb", "usb"])
+  }
+
+  @Test("a list unreadable at start is checked again, and the pick asked for within 3 seconds")
+  func unreadableReturns() async {
+    var events: [String] = []
+    let clock = FakeClock()
+    let session = FakeSession(["phone"])
+    session.microphones = nil
+    let picker = MicrophonePicker(
+      session: session, store: Saved("usb").store, log: { name, _ in events.append(name) }, sleep: clock.sleep)
+    #expect(picker.start() == .unreadable)
+    #expect(session.asked.isEmpty)
+    await clock.tick()
+    #expect(session.asked.isEmpty)
+    session.offer(["phone", "usb"])
+    await clock.tick()
+    #expect(session.asked == ["usb"])
+    #expect(session.currentID == "usb")
+    #expect(clock.slept < .seconds(3))
+    #expect(clock.sleepers.isEmpty)
+    #expect(events == ["microphone"])
+  }
+
+  @Test("a list still unreadable at 3 seconds is logged once, and a later route change asks, within two")
+  func unreadableStays() async {
+    var lines: [String] = []
+    let clock = FakeClock()
+    let session = FakeSession(["phone"])
+    session.microphones = nil
+    session.follows = false
+    let picker = MicrophonePicker(
+      session: session, store: Saved("usb").store, log: { lines.append("\($0) \($1)") }, sleep: clock.sleep)
+    picker.start()
+    for _ in 0..<20 {
+      await clock.tick()
+      #expect(picker.routeChanged() == .unreadable)
+    }
+    #expect(clock.slept == .seconds(3))
+    #expect(clock.sleepers.isEmpty)
+    #expect(lines == ["microphone_unreadable [\"checks\": \"12\"]"])
+    #expect(session.asked.isEmpty)
+    session.offer(["phone", "usb"])
+    #expect(picker.routeChanged() == .picked)
+    for _ in 0..<5 { picker.routeChanged() }
+    #expect(session.asked == ["usb", "usb"])
+  }
+
+  @Test("stopping ends the check")
+  func stopWhileUnreadable() async {
+    let clock = FakeClock()
+    let session = FakeSession(["phone"])
+    session.microphones = nil
+    let picker = MicrophonePicker(session: session, store: Saved("usb").store, sleep: clock.sleep)
+    picker.start()
+    await clock.settle()
+    #expect(clock.sleepers.count == 1)
+    picker.stop()
+    session.offer(["phone", "usb"])
+    await clock.tick()
+    #expect(session.asked.isEmpty)
+    #expect(clock.sleepers.isEmpty)
+  }
+
+  @Test("a check from an earlier recording does nothing in a new one")
+  func newRecordingWhileUnreadable() async {
+    var events: [String] = []
+    let clock = FakeClock()
+    let session = FakeSession(["phone"])
+    session.microphones = nil
+    let picker = MicrophonePicker(
+      session: session, store: Saved("usb").store, log: { name, _ in events.append(name) }, sleep: clock.sleep)
+    picker.start()
+    await clock.settle()
+    let stale = clock.sleepers
+    clock.sleepers = []
+    picker.stop()
+    picker.start()
+    await clock.settle()
+    let current = clock.sleepers.count
+    session.offer(["phone", "usb"])
+    for sleeper in stale { sleeper.resume() }
+    await clock.settle()
+    #expect(session.asked.isEmpty)
+    #expect(clock.sleepers.count == current)
+    session.microphones = nil
+    for _ in 0..<11 { await clock.tick() }
+    #expect(events.isEmpty)
+    session.offer(["phone", "usb"])
+    await clock.tick()
+    #expect(session.asked == ["usb"])
+    #expect(clock.sleepers.isEmpty)
+  }
+
+  @Test("a new pick ends the check", arguments: [nil, "phone"])
+  func pickWhileUnreadable(id: String?) async {
+    let clock = FakeClock()
+    let session = FakeSession(["phone"])
+    session.microphones = nil
+    let picker = MicrophonePicker(session: session, store: Saved("usb").store, sleep: clock.sleep)
+    picker.start()
+    await clock.settle()
+    #expect(picker.pick(id) == (id == nil ? .automatic : .picked))
+    session.offer(["phone", "usb"])
+    await clock.tick()
+    #expect(session.asked.isEmpty)
+    #expect(clock.sleepers.isEmpty)
+  }
+
+  @Test("checking does not keep the picker alive")
+  func releasedWhileUnreadable() async {
+    let clock = FakeClock()
+    let session = FakeSession(["phone"])
+    session.microphones = nil
+    var picker: MicrophonePicker? = MicrophonePicker(session: session, store: Saved("usb").store, sleep: clock.sleep)
+    weak var released = picker
+    picker?.start()
+    await clock.settle()
+    picker = nil
+    #expect(released == nil)
+    await clock.tick()
+    #expect(clock.sleepers.isEmpty)
   }
 
   @Test("a refused return to Automatic is reported and logged, from a pick, an unplugging and a start")

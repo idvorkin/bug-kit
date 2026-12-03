@@ -413,6 +413,10 @@ try await reader.value
   or activation, so a call keeps `.voiceChat`. It makes at most two requests (for the pick or Automatic) until the mics
   on offer change, you pick again or a new recording starts; a failed request, or one past the limit, returns `.refused`.
   The exception is a `start()` that forgets a missing pick: it returns `.forgotten` and only logs the failure.
+  If the list of mics can't be read or is empty and the pick isn't in use, it returns `.unreadable` at once: recording
+  uses whatever mic the system is using, and no try is used. It reads the list again for about 3 seconds and asks for
+  the pick when it can; after that it logs `microphone_unreadable` once, and a later `routeChanged()` asks (Larry's
+  engineering decision, 2026-12-03).
   Re-arm your own tap when the input's format changes. Each app still
   feeds the engine audio itself; `SpeechInput` is the seam for sharing that.
 

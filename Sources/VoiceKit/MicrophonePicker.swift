@@ -59,6 +59,8 @@ public final class MicrophonePicker {
     case forgotten
     /// The picked mic went away while recording: Automatic until it comes back.
     case waiting
+    /// The list can't be read or is empty: recording uses the system's mic, and the pick is asked for once it can be.
+    case unreadable
     /// The system refused the pick or Automatic, or the tries ran out; recording carries on with whatever it uses.
     case refused
   }
@@ -66,6 +68,10 @@ public final class MicrophonePicker {
   /// Strict two, reset only by a change in the mics on offer, a new pick or a new recording (Larry, 2026-12-03).
   /// Counts every request, for the pick or for Automatic, even when the route follows it.
   public static let maxAttempts = 2
+
+  /// An unreadable list is read again every `checkInterval`, for about 3 seconds (Larry, 2026-12-03).
+  static let checkInterval = Duration.milliseconds(250)
+  static let maxChecks = 12
 
   /// The picked microphone, or nil for Automatic.
   public private(set) var pickedID: String?
@@ -77,15 +83,20 @@ public final class MicrophonePicker {
   private var attempts = 0
   private var gaveUp = false
   private var offered: Set<String> = []
+  private let sleep: @MainActor @Sendable (Duration) async throws -> Void
+  private var checking: Task<Void, Never>?
+  private var checks = 0
 
-  /// `log` gets an event name and fields that never hold a mic's name or identifier.
+  /// `log` gets an event name and fields that never hold a mic's name or identifier. `sleep` is replaced in tests.
   public init(
     session: any MicrophoneSession, store: MicrophoneStore,
-    log: @escaping (String, [String: String]) -> Void = { _, _ in }
+    log: @escaping (String, [String: String]) -> Void = { _, _ in },
+    sleep: @escaping @MainActor @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   ) {
     self.session = session
     self.store = store
     self.log = log
+    self.sleep = sleep
     pickedID = store.load()
   }
 
@@ -97,6 +108,7 @@ public final class MicrophonePicker {
   public func pick(_ id: String?) -> Outcome {
     pickedID = id
     store.save(id)
+    resetChecks()
     resetTries()
     return recording ? hold("pick") : (id == nil ? .automatic : .picked)
   }
@@ -105,6 +117,7 @@ public final class MicrophonePicker {
   @discardableResult
   public func start() -> Outcome {
     recording = true
+    resetChecks()
     resetTries()
     offered = Set(microphones.map(\.id))
     if let pickedID, !offered.isEmpty, !offered.contains(pickedID) {
@@ -117,18 +130,25 @@ public final class MicrophonePicker {
   }
 
   /// Recording ended: the route is no longer ours to put back.
-  public func stop() { recording = false }
+  public func stop() {
+    recording = false
+    resetChecks()
+  }
 
   /// The route or the mics on offer changed. Does nothing unless recording.
   @discardableResult
   public func routeChanged() -> Outcome? {
     guard recording else { return nil }
+    return readAgain("route_change")
+  }
+
+  private func readAgain(_ why: String) -> Outcome {
     let now = Set(microphones.map(\.id))
     if !now.isEmpty, now != offered {
       offered = now
       resetTries()
     }
-    return hold("route_change")
+    return hold(why)
   }
 
   private func resetTries() {
@@ -140,12 +160,50 @@ public final class MicrophonePicker {
     guard let pickedID else {
       return session.preferredID == nil ? .automatic : ask(nil, .automatic, why)
     }
+    let all = microphones
+    if !all.isEmpty { resetChecks() }
     // An unreadable or empty list says nothing about the pick.
-    if let all = session.microphones, !all.isEmpty, !all.contains(where: { $0.id == pickedID }) {
+    if !all.isEmpty, !all.contains(where: { $0.id == pickedID }) {
       return session.preferredID == nil ? report(.waiting, why) : ask(nil, .waiting, why)
     }
     // Asking for the mic already in use moves playback on an iPhone (Voice KB #33).
-    return session.currentID == pickedID ? .picked : ask(pickedID, .picked, why)
+    if session.currentID == pickedID {
+      stopChecking()
+      return .picked
+    }
+    guard !all.isEmpty else {
+      startChecking()
+      return .unreadable
+    }
+    return ask(pickedID, .picked, why)
+  }
+
+  private func startChecking() {
+    guard checking == nil, checks < Self.maxChecks else { return }
+    checking = Task { @MainActor [weak self, sleep] in
+      while !Task.isCancelled {
+        do { try await sleep(Self.checkInterval) } catch { return }
+        guard !Task.isCancelled, let self else { return }
+        self.check()
+      }
+    }
+  }
+
+  private func check() {
+    checks += 1
+    guard readAgain("list_check") == .unreadable, checks == Self.maxChecks else { return }
+    stopChecking()
+    log("microphone_unreadable", ["checks": String(checks)])
+  }
+
+  private func stopChecking() {
+    checking?.cancel()
+    checking = nil
+  }
+
+  private func resetChecks() {
+    stopChecking()
+    checks = 0
   }
 
   private func ask(_ id: String?, _ outcome: Outcome, _ why: String) -> Outcome {

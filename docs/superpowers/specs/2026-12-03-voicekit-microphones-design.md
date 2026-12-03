@@ -31,5 +31,11 @@ with a mic that was unplugged or a route that moved.
   for the pick and for Automatic share the limit, and a route that follows does not reset it. Giving up is logged once,
   with the kind of mic only.
 - A list that can't be read, or is empty, does not count as a change in the mics on offer.
+- While the list can't be read and the pick isn't in use, nothing is asked and no try is used: only a request for a
+  pick in a readable list, or for Automatic, counts. Recording is not delayed; it uses whatever mic the system is using,
+  and the outcome is `unreadable`. The list is read again every 250 ms for about 3 seconds, and the pick is asked for
+  as soon as it can be. Stop, a new pick, a new recording or the list returning ends that wait (a new pick or recording
+  gets its own). At about 3 seconds it stops and logs one line, with the count of checks only. A later route change
+  that finds the list readable still asks, within the strict two (Larry's engineering decision, 2026-12-03).
 - A refused request, for the pick or for Automatic, is reported or logged, never hidden.
 - Log lines carry what happened, the kind of mic and counts; never a mic's name or identifier.

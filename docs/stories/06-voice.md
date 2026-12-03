@@ -178,6 +178,9 @@ Scenario: The list can't be read
   Given a list of microphones that is missing or empty
   When recording starts
   Then the pick is kept
+  And recording starts at once, on whatever mic the system is using
+  And my mic is asked for when the list can be read: checked for about 3 seconds, then on a later route change
+    (Larry's engineering decision, 2026-12-03)
 
 Scenario: Unplugged and plugged back in while recording
   Given I am recording with my picked mic
@@ -213,6 +216,14 @@ Scenario: It does not loop
   Then requests stop at a strict two, reset only by a change in the mics on offer, a new pick or a new recording
     (Larry's engineering decision, 2026-12-03)
   And giving up is logged once, with the kind of mic only
+
+Scenario: The list can't be read for a moment
+  Given I am recording, and my picked mic is not the one in use
+  When the list of microphones is missing or empty
+  Then nothing is asked and no try is used, and recording uses whatever mic the system is using
+  And my mic is asked for as soon as the list can be read, within about 3 seconds
+  But if it still can't be read, one line is logged and a later route change asks, within the limit of two
+    (Larry's engineering decision, 2026-12-03)
 
 Scenario: A refused return to Automatic is not hidden
   Given I am recording with my picked mic
