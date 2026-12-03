@@ -24,7 +24,7 @@ xcrun devicectl device copy from --device <id> --domain-type systemCrashLogs --s
 - **Directories:** a directory source lands as a directory with the destination's name.
 - **Find devices with `xcrun devicectl list devices --json-output <file>`.** Take physical iPhones and iPads, and name them by `hardwareProperties.marketingName`. Never commit a device id. CG keeps its ids in gitignored `*.local` files read by `devices.sh` (CG PR #241). BugKit's scripts need no ids at all.
 - **Locked devices:** the copy works over the local network while the device is locked, if it has been unlocked once since boot. Verified 2026-10-10 against a phone with `passcodeRequired: true`. `xcrun devicectl device info lockState --device <id>` tells you which state the device is in.
-- **Reachability:** the first copy is the reachability probe. Later copies of `bugs/` and `crashes/` may fail only because nothing exists yet, which is not an error (CG `pull-logs.sh`).
+- **Reachability:** the first copy, `bugs.jsonl`, shows whether the device can be reached. "Failed to retrieve the file node" (CoreDeviceError 7000) only means the app has no such file yet, so `pull-reports.sh` still copies the rest. Reports saved on the Mac by an earlier pull are kept, but not counted, shown or listed as new. Later copies of `bugs/` and `crashes/` may fail only because nothing exists yet, which is not an error (CG `pull-logs.sh`).
 - **Noise:** "No provider was found" lines are noise.
 - **"socket was closed unexpectedly"** means the device was busy or locked. Run again.
 - **The current session's log** is copied as it stands, partly written.

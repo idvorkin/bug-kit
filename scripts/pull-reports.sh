@@ -136,16 +136,19 @@ while IFS=$'\t' read -r app bundle tracker repo group extra; do
     out="$ROOT/$app/$dir"
     [ -z "$dest" ] || out="${dest%/}/$dir"
     mkdir -p "$out"
-    if ! copy "$udid" "$bundle" Documents/bugs.jsonl "$out/bugs.jsonl"; then
-      if grep -q -i -E 'not.*(found|exist)|No such file' "$tmp/copy-err"; then
+    index="$out/bugs.jsonl"
+    if ! copy "$udid" "$bundle" Documents/bugs.jsonl "$index"; then
+      # "Failed to retrieve the file node" (CoreDeviceError 7000) is a file the app never made, as in the listener.
+      if grep -q -i -E 'not.*(found|exist)|No such file|Failed to retrieve the file node' "$tmp/copy-err"; then
         echo "== $app / $dir: no bugs.jsonl (no report yet, or the app is not installed)"
+        index=/dev/null
       else
         echo "== $app / $dir: not reachable ($(grep -m1 -i error "$tmp/copy-err" | cut -c1-120))"
         continue
       fi
     fi
     if [ "$check" = 1 ]; then
-      [ -f "$out/bugs.jsonl" ] || continue
+      [ -f "$index" ] || continue
       [ "$tracker" = github ] || { echo "== $app / $dir: tracker $tracker, --check compares GitHub only"; continue; }
       n=0
       while IFS= read -r line; do
@@ -164,7 +167,7 @@ while IFS=$'\t' read -r app bundle tracker repo group extra; do
         if [ -n "$id" ]; then echo "$app id:$id"; else echo "$app at:$at"; fi >>"$tmp/listed"
         note=$(jq -r '.note // ""' <<<"$line" | awk 'NF { print; exit }' | cut -c1-90)
         echo "new $app $dir $at $note"
-      done <"$out/bugs.jsonl"
+      done <"$index"
       continue
     fi
     copy "$udid" "$bundle" Documents/logs "$out/logs" || echo "   $dir: logs not copied ($(grep -m1 -i error "$tmp/copy-err" | cut -c1-100))"
@@ -175,8 +178,8 @@ while IFS=$'\t' read -r app bundle tracker repo group extra; do
       copy "$udid" "$bundle" "$path" "$out/$(basename "$path")" \
         || echo "   $dir: $path not copied ($(grep -m1 -i error "$tmp/copy-err" | cut -c1-100))"
     done
-    echo "== $app / $dir: $(\ls "$out/logs" 2>/dev/null | wc -l | tr -d ' ') logs, $(wc -l <"$out/bugs.jsonl" 2>/dev/null | tr -d ' ' || echo 0) reports, $(\ls "$out/crashes" 2>/dev/null | wc -l | tr -d ' ') crash files in ${out/#$HOME/\~}"
-    tail -3 "$out/bugs.jsonl" 2>/dev/null | jq -c '{reported_at, note: (.note[0:70]), log, screen}' 2>/dev/null || true
+    echo "== $app / $dir: $(\ls "$out/logs" 2>/dev/null | wc -l | tr -d ' ') logs, $(wc -l 2>/dev/null <"$index" | tr -d ' ') reports, $(\ls "$out/crashes" 2>/dev/null | wc -l | tr -d ' ') crash files in ${out/#$HOME/\~}"
+    tail -3 "$index" 2>/dev/null | jq -c '{reported_at, note: (.note[0:70]), log, screen}' 2>/dev/null || true
   done <"$tmp/devices"
 done <<<"$apps"
 
