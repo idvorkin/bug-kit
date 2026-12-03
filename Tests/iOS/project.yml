@@ -18,11 +18,18 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.bugkit.diagnostics-host
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+  BugKitKeychain:
+    type: framework.static
+    platform: iOS
+    sources:
+      - ../../Sources/BugKitKeychain
   BugKit:
     type: framework
     platform: iOS
     sources:
       - ../../Sources/BugKit
+    dependencies:
+      - target: BugKitKeychain
   DiagnosticsTests:
     type: bundle.unit-test
     platform: iOS

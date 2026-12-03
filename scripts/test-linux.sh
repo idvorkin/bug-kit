@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Linux rung: what a Linux box can say about BugKit without a Mac.
 #   1. The host tests, built and run on Linux. What needs an Apple framework (UIKit, SwiftUI, Combine, CloudKit, the
-#      Keychain, Mach, the crash handlers) is left out by `#if canImport` / `#if os`, and so are its tests.
+#      real Keychain, Mach, the crash handlers) is left out by `#if canImport` / `#if os`, and so are its tests.
 #   2. BugKit and its tests cross-built with a Darwin Swift SDK (xtool's) for macOS, iOS and the iOS simulator:
 #      Mach-O compiled, never executed. Skipped, and said so, when no `darwin` SDK is installed.
 # Neither replaces the Mac: `swift test` there runs the macOS-only tests (NoteDictation, the Mac dismiss), and the

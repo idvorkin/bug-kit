@@ -170,6 +170,7 @@ These commands need no feature flag. Run the listener at least once to populate 
 | What's new | Add the `scripts/whats-new.sh` build phase, load `WhatsNewSeen.bundledFeed()`, then display `WhatsNewRow` / `WhatsNewView`; see the [complete setup](docs/integration.md). |
 | Updates (iOS) | Set `BugKitCockpitURL` in the Info.plist and add `BugKitUpdatesLink(logger:)` next to `BugKitAboutLink()` in Settings (or `BugKitUpdatesLink(cockpit:logger:)` when the address is a runtime setting); it needs the About commit key, the What's new feed and a Cockpit serving `/builds/index.json`. See [Updates](docs/integration.md#updates). |
 | Pair with the Cockpit | Create `CockpitPairing(request: .current(app:appLabel:scopes:), devices: KeychainCockpitDeviceStore(accessGroup:), keys: KeychainCockpitKeyStore())` and call `pair(cockpit:onWaiting:)`. Igor approves a card in his Inbox, and the app keeps its own key. The device identity and the Cockpit's address are shared through the `com.idvorkin.paired-device` Keychain group, which needs an entitlement. See [Cockpit pairing](docs/integration.md#pair-with-the-cockpit). |
+| Your own Keychain item, readable from an extension | Link the `BugKitKeychain` product (no BugKit needed) and use `KeychainItem`. See [a Keychain item of your own](docs/integration.md#a-keychain-item-of-your-own-bugkitkeychain). |
 | Log retention | Call `BugStore().pruneLogs(logger: log.logger)` at launch. Add `keepNewest: 20` for a count cap; logs named by reports remain protected. |
 
 For CloudKit troubleshooting, add `--diagnostics` to the signed Mac reader for local full-error inspection.
@@ -319,8 +320,11 @@ With XcodeGen and a selected iOS simulator, run `scripts/test-ios-diagnostics.sh
 Host tests do not exercise the iOS UI. Typecheck it with an installed iOS SDK:
 
 ```sh
+modules="$(mktemp -d)"
+xcrun --sdk iphoneos swiftc -emit-module -module-name BugKitKeychain -swift-version 6 -target arm64-apple-ios17.0 \
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -emit-module-path "$modules/BugKitKeychain.swiftmodule" Sources/BugKitKeychain/*.swift
 xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -target arm64-apple-ios17.0 \
-  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Sources/BugKit/*.swift
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -I "$modules" Sources/BugKit/*.swift
 ```
 
 For device verification, shake, save with “Log it and another,” then save a second note. Confirm the listener receives two reports with their evidence. Record whether a fix was verified on the host, in a simulator or on a device; see the [test ladder](docs/ops/test-ladder.md).
