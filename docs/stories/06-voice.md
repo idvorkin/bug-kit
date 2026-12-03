@@ -205,12 +205,19 @@ Scenario: Unplugged and plugged back in while recording
 Scenario: The route is put back
   Given I am recording with my picked mic
   When the route moves to another mic while mine is still on offer
-  Then my mic is asked for again
+  Then my mic is asked for again, within the limit of two requests
 
 Scenario: It does not loop
-  Given a route that will not follow my pick
-  When route changes keep coming
-  Then it is asked for twice, and then left alone until the mics on offer change or I pick again
+  Given a route that will not stay on my pick, or on Automatic
+  When route changes keep coming, even if the route follows for a moment each time
+  Then requests stop at a strict two, reset only by a change in the mics on offer, a new pick or a new recording
+    (Larry's engineering decision, 2026-12-03)
+  And giving up is logged once, with the kind of mic only
+
+Scenario: A refused return to Automatic is not hidden
+  Given I am recording with my picked mic
+  When I pick Automatic and the system refuses
+  Then the refusal is reported and logged
 
 Scenario: A call keeps its echo cancellation
   Given an app in a call

@@ -127,6 +127,101 @@ struct MicrophonePickerTests {
     #expect(session.asked.count == 3)
   }
 
+  /// Something else moves the route away, and the picker hears about the move and about its own request.
+  private func fight(_ session: FakeSession, _ picker: MicrophonePicker, preferring id: String? = nil) {
+    for _ in 0..<10 {
+      session.currentID = "phone"
+      if let id { session.preferredID = id }
+      picker.routeChanged()
+      picker.routeChanged()
+    }
+  }
+
+  @Test("a route that follows briefly is asked for twice, until the mics change, a new pick or a new recording")
+  func briefFollow() {
+    var gaveUp: [[String: String]] = []
+    let session = FakeSession(["phone", "usb"])
+    let picker = MicrophonePicker(session: session, store: Saved("usb").store) {
+      if $0 == "microphone_gave_up" { gaveUp.append($1) }
+    }
+    picker.start()
+    let line = ["kind": "Kind-usb"]
+    fight(session, picker)
+    #expect(session.asked == ["usb", "usb"])
+    #expect(gaveUp == [line])
+    session.offer(["phone", "usb", "airpods"])
+    fight(session, picker)
+    #expect(session.asked.count == 4)
+    #expect(gaveUp == [line, line])
+    picker.pick("usb")
+    fight(session, picker)
+    #expect(session.asked.count == 6)
+    #expect(gaveUp == [line, line, line])
+    picker.stop()
+    picker.start()
+    fight(session, picker)
+    #expect(session.asked.count == 8)
+    #expect(gaveUp == [line, line, line, line])
+  }
+
+  @Test("Automatic is asked for twice, whether nothing is picked or the pick is unplugged", arguments: [nil, "usb"])
+  func automaticLoop(pick: String?) {
+    var gaveUp: [[String: String]] = []
+    let session = FakeSession(["phone", "usb", "airpods"])
+    let picker = MicrophonePicker(session: session, store: Saved(pick).store) {
+      if $0 == "microphone_gave_up" { gaveUp.append($1) }
+    }
+    picker.start()
+    session.asked = []
+    session.offer(["phone", "airpods"])
+    fight(session, picker, preferring: "airpods")
+    #expect(session.asked == [nil, nil])
+    #expect(gaveUp == [["kind": "none"]])
+    session.offer(["phone"])
+    fight(session, picker, preferring: "airpods")
+    #expect(session.asked == [nil, nil, nil, nil])
+    #expect(gaveUp == [["kind": "none"], ["kind": "none"]])
+  }
+
+  @Test("a list that can't be read for a moment does not reset the tries", arguments: [nil, []] as [[Microphone]?])
+  func unreadableListKeepsTries(list: [Microphone]?) {
+    let session = FakeSession(["phone", "usb"])
+    session.follows = false
+    let picker = MicrophonePicker(session: session, store: Saved("usb").store)
+    picker.start()
+    for _ in 0..<5 {
+      session.microphones = list
+      picker.routeChanged()
+      session.offer(["phone", "usb"])
+      picker.routeChanged()
+    }
+    #expect(session.asked == ["usb", "usb"])
+  }
+
+  @Test("a refused return to Automatic is reported and logged, from a pick, an unplugging and a start")
+  func refusedAutomatic() {
+    var outcomes: [String?] = []
+    let session = FakeSession(["phone", "usb"])
+    let picker = MicrophonePicker(session: session, store: Saved("usb").store) { outcomes.append($1["outcome"]) }
+    picker.start()
+    session.refuses = true
+    #expect(picker.pick(nil) == .refused)
+    #expect(outcomes == ["picked", "refused"])
+
+    session.refuses = false
+    picker.pick("usb")
+    session.refuses = true
+    session.offer(["phone"])
+    outcomes = []
+    #expect(picker.routeChanged() == .refused)
+    #expect(outcomes == ["refused"])
+
+    picker.stop()
+    outcomes = []
+    #expect(picker.start() == .forgotten)
+    #expect(outcomes == ["refused", "forgotten"])
+  }
+
   @Test("nothing is touched when not recording")
   func notRecording() {
     let session = FakeSession(["phone", "usb"])

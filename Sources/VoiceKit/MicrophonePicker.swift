@@ -59,12 +59,12 @@ public final class MicrophonePicker {
     case forgotten
     /// The picked mic went away while recording: Automatic until it comes back.
     case waiting
-    /// The system refused the pick; recording carries on with whatever it uses.
+    /// The system refused the pick or Automatic, or the tries ran out; recording carries on with whatever it uses.
     case refused
   }
 
-  /// A pick the route doesn't follow is put back this many times in a row, then left alone until the mics on offer
-  /// change or the person picks again.
+  /// Strict two, reset only by a change in the mics on offer, a new pick or a new recording (Larry, 2026-12-03).
+  /// Counts every request, for the pick or for Automatic, even when the route follows it.
   public static let maxAttempts = 2
 
   /// The picked microphone, or nil for Automatic.
@@ -75,6 +75,7 @@ public final class MicrophonePicker {
   private let log: (String, [String: String]) -> Void
   private var recording = false
   private var attempts = 0
+  private var gaveUp = false
   private var offered: Set<String> = []
 
   /// `log` gets an event name and fields that never hold a mic's name or identifier.
@@ -96,7 +97,7 @@ public final class MicrophonePicker {
   public func pick(_ id: String?) -> Outcome {
     pickedID = id
     store.save(id)
-    attempts = 0
+    resetTries()
     return recording ? hold("pick") : (id == nil ? .automatic : .picked)
   }
 
@@ -104,7 +105,7 @@ public final class MicrophonePicker {
   @discardableResult
   public func start() -> Outcome {
     recording = true
-    attempts = 0
+    resetTries()
     offered = Set(microphones.map(\.id))
     if let pickedID, !offered.isEmpty, !offered.contains(pickedID) {
       self.pickedID = nil
@@ -123,44 +124,50 @@ public final class MicrophonePicker {
   public func routeChanged() -> Outcome? {
     guard recording else { return nil }
     let now = Set(microphones.map(\.id))
-    if now != offered {
+    if !now.isEmpty, now != offered {
       offered = now
-      attempts = 0
+      resetTries()
     }
     return hold("route_change")
   }
 
+  private func resetTries() {
+    attempts = 0
+    gaveUp = false
+  }
+
   private func hold(_ why: String) -> Outcome {
     guard let pickedID else {
-      if session.preferredID != nil { _ = ask(nil) }
-      return .automatic
+      return session.preferredID == nil ? .automatic : ask(nil, .automatic, why)
     }
     // An unreadable or empty list says nothing about the pick.
     if let all = session.microphones, !all.isEmpty, !all.contains(where: { $0.id == pickedID }) {
-      if session.preferredID != nil { _ = ask(nil) }
-      return report(.waiting, why)
+      return session.preferredID == nil ? report(.waiting, why) : ask(nil, .waiting, why)
     }
     // Asking for the mic already in use moves playback on an iPhone (Voice KB #33).
-    if session.currentID == pickedID {
-      attempts = 0
-      return .picked
-    }
-    guard attempts < Self.maxAttempts else { return .refused }
-    attempts += 1
-    return report(ask(pickedID) ? .picked : .refused, why)
+    return session.currentID == pickedID ? .picked : ask(pickedID, .picked, why)
   }
 
-  private func ask(_ id: String?) -> Bool {
+  private func ask(_ id: String?, _ outcome: Outcome, _ why: String) -> Outcome {
+    guard attempts < Self.maxAttempts else {
+      if !gaveUp {
+        gaveUp = true
+        log("microphone_gave_up", ["kind": kind])
+      }
+      return .refused
+    }
+    attempts += 1
     do {
       try session.prefer(id)
-      return true
     } catch {
-      return false
+      return report(.refused, why)
     }
+    return outcome == .automatic ? outcome : report(outcome, why)
   }
 
+  private var kind: String { microphones.first { $0.id == pickedID }?.kind ?? "none" }
+
   private func report(_ outcome: Outcome, _ why: String) -> Outcome {
-    let kind = microphones.first { $0.id == pickedID }?.kind ?? "none"
     log(
       "microphone",
       [
