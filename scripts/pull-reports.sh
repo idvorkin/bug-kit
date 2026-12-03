@@ -6,6 +6,12 @@
 #   scripts/pull-reports.sh                 # every app in ~/.config/bug-kit/apps.json, every device
 #   scripts/pull-reports.sh context-grabber # one app
 #   scripts/pull-reports.sh --check [app]   # bugs.jsonl only; print unfiled reports, exit 1 when there are any
+#   scripts/pull-reports.sh --roles --dest ~/tmp/agent/grabber-logs context-grabber
+#                                           # one app into the folder its own tools read: <dest>/<device>/…
+#
+# --roles names each device by its role, phone or ipad (phone-b for a second iPhone), instead of its model, so an
+# app's `just pull-logs` can delegate here and keep the paths its tools already read (CG's grabber-logs/phone/logs).
+# --dest puts one named app's pull in <dest>/<device> instead of <root>/<app>/<device>; it is for pulling, not --check.
 #
 # --check is bugs-check: one stable line per unfiled report, `new <app> <device> <reported_at> <note>`, so a
 # Monitor or a loop can parse it (CG's bugs-monitor stopped matching when the line format changed). It compares
@@ -22,14 +28,36 @@
 # An app's "pull_extra" list names more container paths to copy, each into <device>/<its last component>: EA's
 # watch files wait in Documents/Inbox/com.apple.watchconnectivity until the app takes them.
 #
-# Devices: `xcrun devicectl list devices`, physical iPhones and iPads, named by model (iphone-17-pro). No ids are
+# Devices: `xcrun devicectl list devices`, physical iPhones and iPads, named by model (iphone-17-pro) unless --roles. No ids are
 # kept anywhere. Config: BUG_KIT_CONFIG (default ~/.config/bug-kit/apps.json), the listener's file.
 set -uo pipefail
 CONFIG=${BUG_KIT_CONFIG:-$HOME/.config/bug-kit/apps.json}
 ROOT=${BUG_KIT_ROOT:-$HOME/tmp/agent/bugs}
-check=0
-[ "${1:-}" = "--check" ] && { check=1; shift; }
-only=${1:-}
+usage_error() {
+  echo "pull-reports: $*" >&2
+  exit 64
+}
+
+check=0 dest="" roles=0 only=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --check) check=1; shift ;;
+    --dest)
+      [ -z "$dest" ] || usage_error "supply --dest once"
+      case "${2:-}" in ""|-*) usage_error "--dest needs a folder" ;; esac
+      dest=$2
+      shift 2 ;;
+    --roles) roles=1; shift ;;
+    -*) usage_error "unknown option $1" ;;
+    *)
+      [ -z "$only" ] && [ -n "$1" ] || usage_error "name one app"
+      only=$1
+      shift ;;
+  esac
+done
+[ "$roles" = 0 ] || [ -n "$dest" ] || usage_error "--roles requires --dest"
+[ -z "$dest" ] || [ -n "$only" ] || usage_error "--dest pulls one app; name it"
+[ -z "$dest" ] || [ "$check" = 0 ] || usage_error "--dest is for pulling, not --check"
 [ -f "$CONFIG" ] || { echo "no config at $CONFIG (copy listener/apps.example.json)" >&2; exit 2; }
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
 cloud=""
@@ -59,14 +87,17 @@ if ! xcrun devicectl list devices --json-output "$tmp/devices.json" >/dev/null 2
   echo "devicectl list devices failed: $(tail -2 "$tmp/err")" >&2
   exit 2
 fi
-# "<dir> <id> <type>" per physical iPhone/iPad; the dir is the model's slug, -b for a second of the same model.
-jq -r '[.result.devices[] | select(.hardwareProperties.reality == "physical"
+# "<dir> <id>" per physical iPhone/iPad; the dir is a model slug or the phone/ipad role.
+jq -r --arg roles "$roles" '
+  def unused($dirs): if IN($dirs[]) then (. + "-b" | unused($dirs)) else . end;
+  [.result.devices[] | select(.hardwareProperties.reality == "physical"
          and (.hardwareProperties.deviceType == "iPhone" or .hardwareProperties.deviceType == "iPad"))]
-       | map({id: .identifier, type: .hardwareProperties.deviceType,
-              dir: ((.hardwareProperties.marketingName // .hardwareProperties.productType)
-                    | ascii_downcase | gsub("[^a-z0-9]+"; "-") | ltrimstr("-") | rtrimstr("-"))})
-       | reduce .[] as $d ([]; . + [$d + {dir: (if any(.[]; .dir == $d.dir) then $d.dir + "-b" else $d.dir end)}])
-       | .[] | "\(.dir) \(.id) \(.type)"' "$tmp/devices.json" >"$tmp/devices"
+       | map({id: .identifier,
+              dir: (if $roles == "1" then (if .hardwareProperties.deviceType == "iPhone" then "phone" else "ipad" end)
+                    else ((.hardwareProperties.marketingName // .hardwareProperties.productType)
+                          | ascii_downcase | gsub("[^a-z0-9]+"; "-") | ltrimstr("-") | rtrimstr("-")) end)})
+       | reduce .[] as $d ([]; map(.dir) as $dirs | . + [$d + {dir: ($d.dir | unused($dirs))}])
+       | .[] | "\(.dir) \(.id)"' "$tmp/devices.json" >"$tmp/devices" || exit 2
 [ -s "$tmp/devices" ] || { echo "no paired iPhone or iPad"; [ "$check" = 1 ] || exit 0; }
 
 apps=$(jq -r --arg only "$only" '.apps[] | select($only == "" or .name == $only)
@@ -101,8 +132,9 @@ while IFS=$'\t' read -r app bundle tracker repo group extra; do
     markers=$(jq -r '.[].body' <<<"$issues" | grep -o -E 'bug(-id)?:[0-9A-Za-z:.-]*' || true)
     printf '%s\n' "$markers" >"$tmp/markers-$app"
   fi
-  while read -r dir udid type; do
+  while read -r dir udid; do
     out="$ROOT/$app/$dir"
+    [ -z "$dest" ] || out="${dest%/}/$dir"
     mkdir -p "$out"
     if ! copy "$udid" "$bundle" Documents/bugs.jsonl "$out/bugs.jsonl"; then
       if grep -q -i -E 'not.*(found|exist)|No such file' "$tmp/copy-err"; then

@@ -32,6 +32,11 @@ xcrun devicectl device copy from --device <id> --domain-type systemCrashLogs --s
 
 `scripts/pull-reports.sh` does all of this for every app and device into `~/tmp/agent/bugs/<app>/<device>/`, the same tree the listener uses.
 
+An app's own `just pull-logs` can delegate here instead of keeping its own copy (story 049):
+`pull-reports.sh --roles --dest ~/tmp/agent/<app>-logs <app>` puts that one app in `<dest>/phone/` and `<dest>/ipad/`
+(`phone-b` for a second iPhone), the paths the app's tools already read. Devices take these names in the
+order devicectl lists them; no device is picked as primary. `--roles` needs `--dest`. A device the app can't reach (a watch, a Mac app) stays in the app's own recipe.
+
 ## Checking for unfiled reports
 
 `scripts/pull-reports.sh --check` copies only `bugs.jsonl`, and, when CloudKit is configured as the listener has it
@@ -51,6 +56,14 @@ xcrun devicectl device copy from --device <id> --domain-type systemCrashLogs --s
   check cannot hide a stopped listener. `scripts/bugs-monitor.sh` prints `listener_stale` once for that.
 
 Give a check like this a stable, machine-readable line. CG's monitor matched `new:` and went silent forever when the check's output changed to `new (<device>):` (after CG PR #241).
+
+## Watching what the listener filed
+
+`scripts/inbox-monitor.sh [app]` is the agent's Monitor once the listener files everything: it prints
+`filed <kind> <device> <issue url> <note>` for each delivery record the listener appends to `inbox.jsonl` for that
+app (with no app, every app's, each line naming its app), replays deliveries that landed while no monitor ran, and says
+`listener_stale`/`listener_missing`/`listener_error`/`listener_ok` when the listener's health changes. A phone that is away
+is not an error. An app's `bugs-monitor` recipe can be one line: `"$KIT/scripts/inbox-monitor.sh" <app>`.
 
 ## Filing once
 
