@@ -76,6 +76,10 @@ public enum SpeechEngineError: Error, Equatable, LocalizedError, Sendable {
   case notStarted, invalidAudio, missingCredential, serviceError, unreadableReply, connectionLost, finishTimedOut
   case segmentOverflow
   case unavailable
+  /// The service refused the key or token (HTTP 401 or 403 to the handshake).
+  case credentialRejected
+  /// The device has no network it may use, so the service was never reached.
+  case noNetwork
 
   public var errorDescription: String? {
     switch self {
@@ -88,6 +92,8 @@ public enum SpeechEngineError: Error, Equatable, LocalizedError, Sendable {
     case .finishTimedOut: "The speech service did not finish in time"
     case .segmentOverflow: "The speech transcript consumer could not keep up"
     case .unavailable: "Speech recognition is not available on this device"
+    case .credentialRejected: "The speech service refused the key"
+    case .noNetwork: "There is no network connection"
     }
   }
 }

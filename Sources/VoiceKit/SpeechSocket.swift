@@ -40,18 +40,27 @@ final class URLSessionSpeechSocket: SpeechSocket, @unchecked Sendable {
   func open() { task.resume() }
 
   func send(_ message: SpeechSocketMessage) async throws {
-    switch message {
-    case .string(let text): try await task.send(.string(text))
-    case .data(let data): try await task.send(.data(data))
-    }
+    do {
+      switch message {
+      case .string(let text): try await task.send(.string(text))
+      case .data(let data): try await task.send(.data(data))
+      }
+    } catch { throw failure(error) }
   }
 
   func receive() async throws -> SpeechSocketMessage {
-    switch try await task.receive() {
+    let message: URLSessionWebSocketTask.Message
+    do { message = try await task.receive() } catch { throw failure(error) }
+    switch message {
     case .string(let text): return .string(text)
     case .data(let data): return .data(data)
     @unknown default: return .data(Data())
     }
+  }
+
+  /// URLSession's error can quote the address, so only its kind leaves the socket.
+  private func failure(_ error: Error) -> SpeechEngineError {
+    SpeechEngineError(socketFailure: error, httpStatus: (task.response as? HTTPURLResponse)?.statusCode)
   }
 
   func close() async {
@@ -66,5 +75,19 @@ private final class ListenSessionDelegate: NSObject, URLSessionTaskDelegate {
     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
   ) {
     completionHandler(nil)
+  }
+}
+
+extension SpeechEngineError {
+  /// Why a socket failed: the handshake's HTTP answer, else URLSession's code. Nothing else of the error is kept.
+  init(socketFailure error: Error, httpStatus: Int?) {
+    switch httpStatus {
+    case 401, 403: self = .credentialRejected
+    default:
+      switch (error as? URLError)?.code {
+      case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive: self = .noNetwork
+      default: self = .connectionLost
+      }
+    }
   }
 }

@@ -372,7 +372,8 @@ try await reader.value
 - Keep reading segments while audio flows. If 64 are waiting unread, the next one ends the session with
   `segmentOverflow`; the ones already waiting can still be read.
 - Call `SpeechTranscript.update(segment)` for each segment to get the whole note.
-- Session failures use `SpeechEngineError` and carry no words, reply body or key. Cancellation uses `CancellationError`.
+- Session failures use `SpeechEngineError` and carry no words, reply body, address or key. A refused key is
+  `credentialRejected`, a device with no network is `noNetwork`, and any other lost connection is `connectionLost`. Cancellation uses `CancellationError`.
 - `SpeechInput` is the seam for step 2 (S5): a shared microphone input with the picker and route changes. Until then
   each app feeds audio itself.
 

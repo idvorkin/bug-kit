@@ -45,5 +45,8 @@ Nothing new by itself. Once an app adopts it:
   cap, reporting which.
 - A service error, an unreadable reply and a dropped socket each end the session with an error that names no
   words, no reply body and no key.
+- A key the service refuses, and a device with no network, each end the session with an error of their own, apart
+  from a connection that was made and lost (Igor, 2026-12-02, Cockpit ask igor2-88g.2017). Only which one it was is
+  reported: no key, address, reply body or words.
 - The session's log lines carry only counts, durations and modes.
 - The library builds for an iOS app extension, with the app-extension restriction on, and for macOS host tests.
