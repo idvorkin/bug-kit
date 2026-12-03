@@ -216,3 +216,28 @@ private let index = CockpitBuildIndex(builds: [
   }
   #expect(builds.map(\.build.name) == ["app-cccc3333", "app-bbbb2222", "app-aaaa1111"])
 }
+
+// Story 035, "The app names its Cockpit by a setting": the Info.plist key BugKitCockpitURL is the whole adoption. The
+// expected values come from the scenario's rules (http or https with a host; absent, blank, an unexpanded build
+// setting or anything else means no Cockpit), not from the code.
+@Test func theCockpitComesFromTheInfoPlistKey() {
+  let url = BugKitUpdates.cockpitURL(infoDictionary: ["BugKitCockpitURL": "https://cockpit.example"])
+  #expect(url?.absoluteString == "https://cockpit.example")
+  #expect(
+    BugKitUpdates.cockpitURL(infoDictionary: ["BugKitCockpitURL": "  http://box.local:8778 \n"])?.absoluteString
+      == "http://box.local:8778")
+}
+
+@Test func noUsableKeyMeansNoCockpit() {
+  for value: Any in ["", "   ", "$(BUGKIT_COCKPIT_URL)", "cockpit.example", "ftp://cockpit.example", "https://", 42] {
+    #expect(BugKitUpdates.cockpitURL(infoDictionary: ["BugKitCockpitURL": value]) == nil, "\(value)")
+  }
+  #expect(BugKitUpdates.cockpitURL(infoDictionary: [:]) == nil)
+}
+
+@Test func theSettingsCockpitBuildsTheSameIndexURL() {
+  let cockpit = BugKitUpdates.cockpitURL(infoDictionary: ["BugKitCockpitURL": "https://cockpit.example"])!
+  #expect(
+    BugKitUpdates.indexURL(cockpit: cockpit, bundleID: bundle)?.absoluteString
+      == "https://cockpit.example/builds/index.json?bundle=com.example.app")
+}

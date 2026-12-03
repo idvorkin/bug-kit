@@ -223,6 +223,22 @@ public enum BugKitUpdates {
     Set((feed?.days ?? []).flatMap(\.items).map { $0.sha.lowercased() })
   }
 
+  /// The Info.plist key an app sets to name its Cockpit, so Updates needs no code beyond the one link (story 035).
+  public static let cockpitInfoKey = "BugKitCockpitURL"
+
+  /// The app's Cockpit from its Info.plist (`BugKitCockpitURL`): an http or https URL with a host, surrounding
+  /// whitespace ignored. Nil when the key is absent, empty, an unexpanded build setting (`$(…)`) or not such a URL,
+  /// and then the settings-only link shows nothing.
+  public static func cockpitURL(infoDictionary: [String: Any]) -> URL? {
+    guard let raw = infoDictionary[cockpitInfoKey] as? String else { return nil }
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, !text.contains("$("), let url = URL(string: text),
+      let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+      let host = url.host, !host.isEmpty
+    else { return nil }
+    return url
+  }
+
   /// `<cockpit>/builds/index.json?bundle=<id>`.
   public static func indexURL(cockpit: URL, bundleID: String) -> URL? {
     var components = URLComponents(
