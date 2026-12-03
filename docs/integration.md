@@ -405,8 +405,12 @@ try await reader.value
   `credentialRejected` and a device with no network is `noNetwork`, each only when the session never connected. Any
   other failure to connect is `connectionLost`, and so is every connection lost after it was made, whatever the cause
   (Larry, 2026-12-02, igor2-88g.2014). Cancellation uses `CancellationError`.
-- `SpeechInput` is the seam for step 2 (S5): a shared microphone input with the picker and route changes. Until then
-  each app feeds audio itself.
+- `MicrophonePicker` (stories 054–056) lists microphones, remembers a pick and keeps it while recording. Make one
+  with `SystemMicrophoneSession()` and `MicrophoneStore.defaults()` (pass your own `UserDefaults` in an extension).
+  Set your category and activate first, then call `start()`; call `routeChanged()` on
+  `AVAudioSession.routeChangeNotification`, and `stop()` when recording ends. It never changes the category, mode
+  or activation, so a call keeps `.voiceChat`. Re-arm your own tap when the input's format changes. Each app still
+  feeds the engine audio itself; `SpeechInput` is the seam for sharing that.
 
 ## macOS storage and Command Line Tools
 
