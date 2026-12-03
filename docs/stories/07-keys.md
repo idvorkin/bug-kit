@@ -4,8 +4,10 @@
 
 - **Summary:** One table of keys drives the "?" sheet and the iPad's keyboard commands, so an app lists every key it answers in one place.
 - **From:** Magic Monitor story 026 (the help card) and 062 (the iPad's bare keys); Audio Debugger story 016 (the key sheet, its iPad keyboard commands and the "Keys at a glance" check). Igor's shared-code list, item S8 (2026-12-02).
+- **Issues:** bug-7so, bug-dzk
 - **Status:**
   - Built: `KeyHelpTable`, `KeyHelpSection`, `KeyHelpEntry`, `KeyHelpCommand`, `KeyHelpSheet` and `KeyHelpCommandMenu` in BugKit. Host: `KeyHelpTests` (the table's rows, commands, markdown, problems; the commands' key equivalents). Typecheck: the iOS UI compiles. Device: still to do, when an app adopts it.
+  - The sheet's height, width and last row (fix/keyhelp-sheet-7so): host `KeyHelpSheetLayoutTests`, drawn off screen on the Mac with Audio Debugger's rows. Simulator and app checks: in the PR.
 
 #### Use Case:
 
@@ -25,6 +27,20 @@ Scenario: A wide window shows the sections side by side
   When the sheet opens
   Then the sections fill the columns in their order, the first columns taking any extra section
   And on an iPhone or iPad too narrow for them, the sections stay in one column
+
+Scenario: A sheet too short for its rows
+  Given the sheet's rows are taller than the space it has
+  When I scroll to the end
+  Then the last row shows whole, and Done stays on screen
+
+Scenario: A sheet with room to spare
+  Given the app offers more height than the rows need
+  When the sheet opens
+  Then the sheet is as tall as its rows and Done
+
+Scenario: Rows use the sheet's width
+  Given a row whose action does not fit beside its key on one line
+  Then the action wraps at the sheet's right edge, not before it
 
 Scenario: The sheet closes from the keyboard
   Given the sheet is open
