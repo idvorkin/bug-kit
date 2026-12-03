@@ -12,7 +12,7 @@ it (bug-kit#26). Design: [../superpowers/specs/2026-12-02-voicekit-design.md](..
 - **Summary:** Stream speech to words through one engine API, in an app or a keyboard
 - **From:** Voice KB's `DeepgramEngine` (host) and `KeyboardDeepgram` (keyboard, its story 035), and BugKit's
   `DeepgramDictationProvider` (story 004)
-- **Status:** VoiceKit's `SpeechEngine`, `DeepgramSpeechEngine` and `AppleSpeechEngine`, in 1ac7dcd and 754e3d2.
+- **Status:** VoiceKit's `SpeechEngine`, `DeepgramSpeechEngine` and `AppleSpeechEngine`, in 8441b53 and 815a1e0.
   - Verified on the host by `DeepgramSpeechEngineTests` against a fake socket replaying Deepgram frames: the
     socket factory receives the key separately from the Listen URL. The tests also cover interim and final
     results with word timing, CloseStream followed by Metadata, and the deadline for the stop request and drain.
@@ -46,7 +46,7 @@ Scenario: A keyboard can use it
 
 - **Summary:** Choose how fast words become final: the service's final, live, or forced every second
 - **From:** Voice KB's three Deepgram modes (research.md, the Mac race on Igor's voice clone; its issue #14)
-- **Status:** `DeepgramSpeechEngine.Finalization` (`.service`, `.live`, `.forced(every:)`), in 1ac7dcd and 754e3d2.
+- **Status:** `DeepgramSpeechEngine.Finalization` (`.service`, `.live`, `.forced(every:)`), in 8441b53 and 815a1e0.
   - Verified on the host by `LiveCommitterTests` (holdback of one word; a committed word re-timed by the service
     is not written again; nothing committed is taken back; everything commits at the final) and by
     `DeepgramSpeechEngineTests` (forced mode interleaves Finalize with PCM and stops at CloseStream).
@@ -82,7 +82,7 @@ Scenario: Forced mode finalizes every second
 
 - **Summary:** Stop keeps every word, and failures never leak words, replies or keys
 - **From:** BugKit story 004 (dictation), Voice KB issues #11 (stop drain) and #12 (lost connection)
-- **Status:** in 1ac7dcd and 754e3d2.
+- **Status:** in 8441b53 and 815a1e0.
   - Verified on the host by `DeepgramSpeechEngineTests`:
     - stop waits for Metadata, or ends after its cap and says so;
     - a service `Error` message, an unreadable reply and a dropped socket each end the session once with
