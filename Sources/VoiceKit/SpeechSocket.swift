@@ -25,11 +25,14 @@ protocol SpeechSocket: Sendable {
 final class URLSessionSpeechSocket: SpeechSocket, @unchecked Sendable {
   private let session: URLSession
   private let task: URLSessionWebSocketTask
+  private let delegate = ListenSessionDelegate()
+
+  var hasConnected: Bool { delegate.hasConnected }
 
   init(url: URL, credential: SpeechCredential) {
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 15
-    session = URLSession(configuration: config, delegate: ListenSessionDelegate(), delegateQueue: nil)
+    session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
     switch credential {
     case .apiKey(let key): task = session.webSocketTask(with: url, protocols: ["token", key])
     case .accessToken(let token): task = session.webSocketTask(with: url, protocols: ["bearer", token])
@@ -51,6 +54,7 @@ final class URLSessionSpeechSocket: SpeechSocket, @unchecked Sendable {
   func receive() async throws -> SpeechSocketMessage {
     let message: URLSessionWebSocketTask.Message
     do { message = try await task.receive() } catch { throw failure(error) }
+    delegate.markConnected()
     switch message {
     case .string(let text): return .string(text)
     case .data(let data): return .data(data)
@@ -60,7 +64,8 @@ final class URLSessionSpeechSocket: SpeechSocket, @unchecked Sendable {
 
   /// URLSession's error can quote the address, so only its kind leaves the socket.
   private func failure(_ error: Error) -> SpeechEngineError {
-    SpeechEngineError(socketFailure: error, httpStatus: (task.response as? HTTPURLResponse)?.statusCode)
+    SpeechEngineError(
+      socketFailure: error, connected: hasConnected, httpStatus: (task.response as? HTTPURLResponse)?.statusCode)
   }
 
   func close() async {
@@ -69,7 +74,20 @@ final class URLSessionSpeechSocket: SpeechSocket, @unchecked Sendable {
   }
 }
 
-private final class ListenSessionDelegate: NSObject, URLSessionTaskDelegate {
+private final class ListenSessionDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+  private let lock = NSLock()
+  private var connected = false
+
+  var hasConnected: Bool { lock.withLock { connected } }
+
+  func markConnected() { lock.withLock { connected = true } }
+
+  func urlSession(
+    _ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?
+  ) {
+    markConnected()
+  }
+
   func urlSession(
     _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
@@ -79,8 +97,13 @@ private final class ListenSessionDelegate: NSObject, URLSessionTaskDelegate {
 }
 
 extension SpeechEngineError {
-  /// Why a socket failed: the handshake's HTTP answer, else URLSession's code. Nothing else of the error is kept.
-  init(socketFailure error: Error, httpStatus: Int?) {
+  /// Why a socket failed. Once it has connected, always `connectionLost` (Larry, 2026-12-02, igor2-88g.2014); before
+  /// that, the handshake's HTTP answer, else URLSession's code. Nothing else of the error is kept.
+  init(socketFailure error: Error, connected: Bool, httpStatus: Int?) {
+    guard !connected else {
+      self = .connectionLost
+      return
+    }
     switch httpStatus {
     case 401, 403: self = .credentialRejected
     default:

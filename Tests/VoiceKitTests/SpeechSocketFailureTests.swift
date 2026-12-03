@@ -36,17 +36,63 @@
 
     func testNoNetworkIsItsOwnError() {
       for code in [URLError.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive] {
-        XCTAssertEqual(SpeechEngineError(socketFailure: URLError(code), httpStatus: nil), .noNetwork)
+        XCTAssertEqual(SpeechEngineError(socketFailure: URLError(code), connected: false, httpStatus: nil), .noNetwork)
       }
     }
 
     func testADropOrATimeoutIsStillALostConnection() {
       for code in [URLError.networkConnectionLost, .timedOut, .cannotConnectToHost, .badServerResponse] {
-        XCTAssertEqual(SpeechEngineError(socketFailure: URLError(code), httpStatus: nil), .connectionLost)
+        XCTAssertEqual(SpeechEngineError(socketFailure: URLError(code), connected: false, httpStatus: nil), .connectionLost)
       }
-      // A session that was accepted (101) and dropped later was not refused.
-      XCTAssertEqual(
-        SpeechEngineError(socketFailure: URLError(.networkConnectionLost), httpStatus: 101), .connectionLost)
+    }
+
+    // Larry's rule, 2026-12-02 (igor2-88g.2014): once connected, every later failure is a lost connection.
+    func testAnyFailureAfterConnectingIsALostConnection() {
+      let codes: [URLError.Code] = [
+        .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive, .networkConnectionLost,
+        .timedOut, .cancelled,
+      ]
+      let errors: [Error] = codes.map { URLError($0) } + [NSError(domain: "x", code: 1)]
+      for error in errors {
+        for status in [nil, 101, 401, 403] as [Int?] {
+          XCTAssertEqual(
+            SpeechEngineError(socketFailure: error, connected: true, httpStatus: status), .connectionLost, "\(error)")
+        }
+      }
+    }
+
+    func testADropRightAfterTheHandshakeIsALostConnection() async throws {
+      let server = try await DroppingServer.start(sending: nil)
+      defer { server.stop() }
+      let socket = URLSessionSpeechSocket(url: server.url, credential: .apiKey(socketKey))
+      socket.open()
+      await assertReceiveLosesTheConnection(socket)
+      await socket.close()
+    }
+
+    func testADropAfterAMessageIsALostConnection() async throws {
+      let server = try await DroppingServer.start(sending: "hello")
+      defer { server.stop() }
+      let socket = URLSessionSpeechSocket(url: server.url, credential: .apiKey(socketKey))
+      XCTAssertFalse(socket.hasConnected)
+      socket.open()
+      let message = try await socket.receive()
+      XCTAssertEqual(message, .string("hello"))
+      await assertReceiveLosesTheConnection(socket)
+      await socket.close()
+    }
+
+    private func assertReceiveLosesTheConnection(
+      _ socket: URLSessionSpeechSocket, file: StaticString = #filePath, line: UInt = #line
+    ) async {
+      do {
+        _ = try await socket.receive()
+        XCTFail("no error", file: file, line: line)
+      } catch {
+        XCTAssertEqual(error as? SpeechEngineError, .connectionLost, file: file, line: line)
+        assertNothingPrivate(error, file: file, line: line)
+      }
+      XCTAssertTrue(socket.hasConnected, file: file, line: line)
     }
 
     func testAnErrorThatQuotesTheKeyLosesIt() {
@@ -54,7 +100,7 @@
         domain: "x", code: 1,
         userInfo: [NSLocalizedDescriptionKey: "token \(socketKey) at wss://api.deepgram.com/v1/listen"])
       for status in [nil, 401, 500] as [Int?] {
-        assertNothingPrivate(SpeechEngineError(socketFailure: leaky, httpStatus: status))
+        assertNothingPrivate(SpeechEngineError(socketFailure: leaky, connected: false, httpStatus: status))
       }
     }
 
@@ -106,23 +152,68 @@
           connection.send(content: reply, completion: .contentProcessed { _ in connection.cancel() })
         }
       }
-      let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
-        listener.stateUpdateHandler = { state in
-          switch state {
-          case .ready:
-            listener.stateUpdateHandler = nil
-            continuation.resume(returning: listener.port?.rawValue ?? 0)
-          case .failed(let error):
-            listener.stateUpdateHandler = nil
-            continuation.resume(throwing: error)
-          default: break
-          }
-        }
-        listener.start(queue: queue)
-      }
+      let port = try await readyPort(of: listener, on: queue)
       return RefusingServer(listener: listener, url: URL(string: "ws://127.0.0.1:\(port)/v1/listen")!)
     }
 
     func stop() { listener.cancel() }
+  }
+
+  /// Completes a WebSocket handshake with the offered `token` subprotocol, may send one message, then drops it.
+  private final class DroppingServer: @unchecked Sendable {
+    private let listener: NWListener
+    let url: URL
+
+    private init(listener: NWListener, url: URL) { self.listener = listener; self.url = url }
+
+    static func start(sending message: String?) async throws -> DroppingServer {
+      let queue = DispatchQueue(label: "dropping-server")
+      let webSocket = NWProtocolWebSocket.Options()
+      webSocket.setClientRequestHandler(queue) { offered, _ in
+        let accepted = offered.map { $0.trimmingCharacters(in: .whitespaces) } == ["token", socketKey]
+        return NWProtocolWebSocket.Response(
+          status: accepted ? .accept : .reject, subprotocol: accepted ? "token" : nil)
+      }
+      let parameters = NWParameters.tcp
+      parameters.defaultProtocolStack.applicationProtocols.insert(webSocket, at: 0)
+      parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+      let listener = try NWListener(using: parameters)
+      listener.newConnectionHandler = { connection in
+        connection.stateUpdateHandler = { state in
+          guard case .ready = state else { return }
+          guard let message else {
+            connection.cancel()
+            return
+          }
+          let context = NWConnection.ContentContext(
+            identifier: "message", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
+          connection.send(
+            content: Data(message.utf8), contentContext: context, isComplete: true,
+            completion: .contentProcessed { _ in connection.cancel() })
+        }
+        connection.start(queue: queue)
+      }
+      let port = try await readyPort(of: listener, on: queue)
+      return DroppingServer(listener: listener, url: URL(string: "ws://127.0.0.1:\(port)/v1/listen")!)
+    }
+
+    func stop() { listener.cancel() }
+  }
+
+  private func readyPort(of listener: NWListener, on queue: DispatchQueue) async throws -> UInt16 {
+    try await withCheckedThrowingContinuation { continuation in
+      listener.stateUpdateHandler = { state in
+        switch state {
+        case .ready:
+          listener.stateUpdateHandler = nil
+          continuation.resume(returning: listener.port?.rawValue ?? 0)
+        case .failed(let error):
+          listener.stateUpdateHandler = nil
+          continuation.resume(throwing: error)
+        default: break
+        }
+      }
+      listener.start(queue: queue)
+    }
   }
 #endif

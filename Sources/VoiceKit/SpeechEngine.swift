@@ -76,9 +76,11 @@ public enum SpeechEngineError: Error, Equatable, LocalizedError, Sendable {
   case notStarted, invalidAudio, missingCredential, serviceError, unreadableReply, connectionLost, finishTimedOut
   case segmentOverflow
   case unavailable
-  /// The service refused the key or token (HTTP 401 or 403 to the handshake).
+  /// The service refused the key or token (HTTP 401 or 403 to the handshake), so the session never connected. Once it
+  /// has connected, a lost connection is `connectionLost`, whatever the cause (Larry, 2026-12-02, igor2-88g.2014).
   case credentialRejected
-  /// The device has no network it may use, so the service was never reached.
+  /// The device has no network it may use, and the session never connected. A network lost after that is
+  /// `connectionLost`.
   case noNetwork
 
   public var errorDescription: String? {
