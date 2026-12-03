@@ -86,7 +86,7 @@ See [integration](docs/integration.md) for context, extra files, dictation, simu
 
 BugKitTracing, another library in the package, times steps and slow frames and sends them to a trace viewer. It is off until an app gives it an address ([docs/integration.md](docs/integration.md#bugkittracing-where-the-time-went)).
 
-VoiceKit, the package's second library, turns speech into words for apps and keyboard extensions (no UI, nothing
+VoiceKit, the package's second library, turns speech into words and keeps a picked microphone for apps and keyboard extensions (no UI, nothing
 from BugKit): see [docs/integration.md](docs/integration.md#voicekit-speech-to-words-in-an-app-or-a-keyboard).
 
 ## Enable each feature
