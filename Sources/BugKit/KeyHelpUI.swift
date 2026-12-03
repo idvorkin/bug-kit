@@ -71,7 +71,10 @@
             GridRow {
               Text(entry.keys)
                 .font(.system(.body, design: section.monospacedKeys ? .monospaced : .default)).bold()
+              // Filling the column: otherwise the text wraps short of it, and the list draws taller than the scroll view
+              // measured, so the last rows can't be reached (bug-7so).
               Text(entry.action).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
           }
         }
@@ -93,9 +96,17 @@
       self.onDone = onDone
     }
 
+    private var list: some View {
+      KeyHelpList(title: title, table: table, columns: columns).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     public var body: some View {
       VStack(alignment: .leading, spacing: 12) {
-        ScrollView { KeyHelpList(title: title, table: table, columns: columns) }
+        // As tall as its rows; it scrolls only when they don't fit (bug-dzk).
+        ViewThatFits(in: .vertical) {
+          list
+          ScrollView { list }
+        }
         HStack {
           Spacer()
           Button("Done", action: onDone).keyboardShortcut(.cancelAction)
