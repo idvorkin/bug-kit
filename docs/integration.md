@@ -336,6 +336,8 @@ A private app's audio capture and Deepgram engine were the design reference for 
 
 BugKitTracing (`.product(name: "BugKitTracing", package: "bug-kit")`) sends traces to an OTLP/HTTP collector as JSON.
 It links nothing else from BugKit. It is off until the app gives an address; keep that address in the app's own settings.
+Give the full traces address, since BugKit adds no path. An address it can't use leaves tracing off, and `start` returns
+`false` ([which addresses work](superpowers/specs/2026-12-03-tracing-design.md#behaviour)).
 
 ```swift
 import BugKitTracing

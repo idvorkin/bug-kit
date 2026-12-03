@@ -10,7 +10,7 @@ Stories 070–079: see where the time went, without slowing the app or sending w
 **From**: Igor, 2026-12-03, Cockpit thread igor2-88g.2026.
 
 **Status**:
-- `BugKitTracing`. Host: `TracingTests`. A device check is still to do, with the first app that adopts it.
+- `BugKitTracing`. Host: `TracingTests` and `FrameSamplerTests`. A device check is still to do, with the first app that adopts it.
 
 **Use Case**: as the person, I want an app I didn't set up for tracing to behave as before.
 
@@ -29,7 +29,7 @@ Scenario: No collector
 **From**: Igor, 2026-12-03, igor2-88g.2026.
 
 **Status**:
-- `BugKitTracing`. Host: `TracingTests`, and Jaeger 2.23.0 on the Mac (nested steps, a failed step and a frames window read back, 2026-12-03). A device check is still to do.
+- `BugKitTracing`. Host: `TracingTests` and `LoopbackTests`, and Jaeger 2.23.0 on the Mac (nested steps, a failed step and a frames window read back, 2026-12-03). A device check is still to do.
 
 **Use Case**: as the agent that fixes a slow app, I want each step's time, so I can see which one was slow.
 
@@ -67,7 +67,7 @@ Scenario: Too many steps
 **From**: Igor, 2026-12-03, igor2-88g.2026.
 
 **Status**:
-- `BugKitTracing`. Host: `TracingTests`. Cockpit joining the trace is not checked yet.
+- `BugKitTracing`. Host: `TracingTests` and `LoopbackTests`. Cockpit joining the trace is not checked yet.
 
 **Use Case**: as the agent that fixes a lost answer, I want one timeline from the phone into the Cockpit.
 
@@ -108,7 +108,7 @@ Scenario: Text made while the app runs
 
 Scenario: A failed step
   When a step fails with an error that holds a key and an address
-  Then only the code the app wrote for that failure goes out
+  Then only a fixed code for that failure goes out, from the app's source or BugKit's
 ```
 
 ## 074: Slow frames can be seen without slowing frames

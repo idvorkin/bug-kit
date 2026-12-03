@@ -21,7 +21,8 @@ work "keep all of the ones above P90, keep a couple of samples at P50, keep some
   have waited that long go back to back, one request at a time. A flush sends everything queued at that moment.
 - The queue holds 512 spans. Past that, new spans are dropped and counted.
 - Success is a whole 200 answer of at most 64 KB. Spans it says were refused count as dropped.
-- A failed batch is dropped, never retried, and tracing pauses for a minute. The person sees nothing and no bug is filed.
+- A failed batch and everything waiting behind it are dropped, never retried, and tracing pauses for a minute. The
+  person sees nothing and no bug is filed.
 - The W3C `traceparent` header goes only on a request to the app's own Cockpit: same scheme (http or
   https), host and port. `TraceRedirectDelegate` takes it off when a redirect goes elsewhere. Background sessions follow
   redirects without asking, so they must not propagate.

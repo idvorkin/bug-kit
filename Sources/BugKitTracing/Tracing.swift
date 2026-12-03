@@ -226,7 +226,8 @@ public final class Tracing: @unchecked Sendable {
     return TraceSpan(name: name, kind: kind, parent: Self.current, exporter: exporter)
   }
 
-  /// Times `body`. A thrown error marks the step failed; the error's text never goes out.
+  /// Times `body`. A thrown error marks the step failed, as "thrown" or, for a cancelled task or network call,
+  /// "cancelled". The error's text never goes out.
   public func trace<T>(
     _ name: StaticString, kind: TraceKind = .step, isolation: isolated (any Actor)? = #isolation,
     _ body: (TraceSpan) async throws -> T
