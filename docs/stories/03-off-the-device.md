@@ -325,8 +325,17 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 
 - **Given:** the inbox file is shortened, replaced or rewritten, while the monitor runs or between two runs (bug-5mh)
 - **When:** the monitor next looks at it
-- **Then:** every line it has not shown is shown once, and lines it remembers showing (the last 500) are not shown
-  again. A checkpoint from before this change that is past the file's end starts at the top, which can repeat lines
+- **Then:** every report whose id it does not remember is shown once, wherever its line is in the file, and remembered
+  ids are not shown again (Larry, 2026-12-03). The id is the bundle (or the app, when there is no bundle) and the key,
+  as in the listener's delivery index; a line with no key is known by its content. Two reports with the same text
+  and different ids are both shown. It remembers the last 500 lines read, of any app, so a report older than that can
+  be shown again after the file is rewritten; missing one is worse than repeating one
+
+- **Given:** an inbox of any length that was not changed, or only appended to
+- **When:** the monitor is armed again
+- **Then:** only the appended lines are shown, checked by a hash of everything read so far. If an appended line carries
+  an id that is still remembered, it is not shown a second time, while watching or on arming again. A checkpoint from
+  before this change is only a count: past the file's end it starts at the top, which can repeat lines
 
 - **Given:** a running `inbox-monitor.sh`
 - **When:** it is told to stop (TERM or INT), even just after it started

@@ -73,7 +73,7 @@ def wait_for(path: Path):
 def wait_for_contents(path: Path, expected: str):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        # A checkpoint's second line holds hashes; its first is the count.
+        # A checkpoint's first line is the count.
         if path.is_file() and path.read_text().split("\n")[0].strip() == expected:
             return
         time.sleep(0.025)
@@ -280,13 +280,7 @@ def shown(note: str) -> str:
 
 
 def count_is(state: Path, expected: int):
-    mark = state / "monitor-demo.lines"
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        if mark.is_file() and mark.read_text().split("\n")[0] == str(expected):
-            return
-        time.sleep(0.025)
-    pytest.fail(f"checkpoint is {mark.read_text().split()[:1]}, not {expected}")
+    wait_for_contents(state / "monitor-demo.lines", str(expected))
 
 
 def read_up_to(state: Path, *notes: str):
@@ -365,3 +359,125 @@ def test_a_line_still_being_written_is_shown_once_when_it_is_whole(tmp_path):
             f.write(line("half")[20:])
         assert read_line(p) == shown("half")
         assert stop(p) == []
+
+
+CHANGES = {
+    "rebuilt with the new line on top": [("new", "a", "b", "c")],
+    "reordered": [("c", "new", "a", "b", "b2")],
+    "a middle line changed": [("a", "new", "c")],
+    "emptied, then restored": [(), ("a", "b", "c", "new")],
+    "shortened, then restored": [("b",), ("new", "a", "b", "c")],
+}
+
+
+@pytest.mark.parametrize("watching", [True, False])
+@pytest.mark.parametrize("change", CHANGES)
+def test_a_line_is_new_by_its_id_and_not_by_its_place(tmp_path, change, watching):
+    inbox = tmp_path / "inbox.jsonl"
+    steps = CHANGES[change]
+    fresh = [shown(note) for note in steps[-1] if note not in ("a", "b", "c")]
+    read_up_to(tmp_path, "a", "b", "c")
+    if watching:
+        with watch(tmp_path, "demo") as p:
+            for kept in steps[:-1]:
+                inbox.write_text(lines(*kept))
+                count_is(tmp_path, len(kept))
+            inbox.write_text(lines(*steps[-1]))
+            assert [read_line(p) for _ in fresh] == fresh
+            count_is(tmp_path, len(steps[-1]))
+            assert stop(p) == []
+    else:
+        for kept in steps:
+            inbox.write_text(lines(*kept))
+            with watch(tmp_path, "demo") as p:
+                got = [read_line(p) for _ in fresh] if kept == steps[-1] else []
+                count_is(tmp_path, len(kept))
+                assert got + stop(p) == (fresh if kept == steps[-1] else [])
+    filed(tmp_path, "demo", "later")
+    with watch(tmp_path, "demo") as p:
+        assert read_line(p) == shown("later")
+        count_is(tmp_path, len(steps[-1]) + 1)
+        assert stop(p) == []
+
+
+def test_the_id_is_the_bundle_or_the_app_and_the_key(tmp_path):
+    read_up_to(tmp_path, "a")
+    record = {"app": "demo", "key": "k1", "kind": "report", "device": "phone", "ref": "https://x/1", "note": "same"}
+    records = [
+        {**record},
+        {**record, "key": "k2"},
+        {**record, "bundle": "one"},
+        {**record, "bundle": "two"},
+        {**record, "bundle": "two", "note": "same id, other text"},
+    ]
+    with watch(tmp_path, "demo") as p:
+        (tmp_path / "inbox.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records) + lines("a"))
+        count_is(tmp_path, 6)
+        assert stop(p) == [shown("same")] * 4
+    append(tmp_path, {**record, "note": "appended again"})
+    with watch(tmp_path, "demo") as p:
+        count_is(tmp_path, 7)
+        append(tmp_path, {**record, "note": "and while watching"})
+        filed(tmp_path, "demo", "last")
+        assert read_line(p) == shown("last")
+        count_is(tmp_path, 9)
+        assert stop(p) == []
+
+
+def long_inbox(state: Path) -> list[str]:
+    """A count-only checkpoint over 600 lines, taken over by a monitor that has stopped."""
+    status(state)
+    notes = [f"n{number}" for number in range(600)]
+    (state / "inbox.jsonl").write_text(lines(*notes))
+    mark = state / "monitor-demo.lines"
+    mark.write_text("600\n")
+    with watch(state, "demo") as p:
+        deadline = time.monotonic() + 5
+        while mark.read_text() == "600\n":
+            assert time.monotonic() < deadline, "the old checkpoint was not taken over"
+            time.sleep(0.025)
+        assert stop(p) == []
+    return notes
+
+
+def test_a_restart_on_more_than_500_lines_replays_nothing(tmp_path):
+    long_inbox(tmp_path)
+    for number in (601, 602):
+        filed(tmp_path, "demo", f"new{number}")
+        with watch(tmp_path, "demo") as p:
+            assert read_line(p) == shown(f"new{number}")
+            count_is(tmp_path, number)
+            time.sleep(1)
+            assert stop(p) == []
+    with watch(tmp_path, "demo") as p:
+        time.sleep(1.5)
+        count_is(tmp_path, 602)
+        assert stop(p) == []
+
+
+def test_a_rewrite_of_more_than_500_lines_repeats_only_those_no_longer_remembered(tmp_path):
+    notes = long_inbox(tmp_path)
+    (tmp_path / "next").write_text(lines("new", *notes))
+    (tmp_path / "next").replace(tmp_path / "inbox.jsonl")
+    with watch(tmp_path, "demo") as p:
+        got = [read_line(p) for _ in range(101)]
+        assert got == [shown("new"), *(shown(note) for note in notes[:100])]
+        count_is(tmp_path, 601)
+        assert stop(p) == []
+    with watch(tmp_path, "demo") as p:
+        time.sleep(1.5)
+        assert stop(p) == []
+
+
+def test_stopping_partway_through_a_long_rewrite_still_shows_every_line_not_remembered(tmp_path):
+    notes = long_inbox(tmp_path)
+    (tmp_path / "inbox.jsonl").write_text(lines("new", *notes))
+    with watch(tmp_path, "demo") as p:
+        got = [read_line(p) for _ in range(20)]
+        got += stop(p)
+    assert len(got) < 101, "it was not stopped partway"
+    with watch(tmp_path, "demo") as p:
+        count_is(tmp_path, 601)
+        got += stop(p)
+    assert set(got) == {shown("new"), *(shown(note) for note in notes[:100])}
+    assert len(got) <= 102

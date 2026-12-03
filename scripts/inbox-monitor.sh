@@ -15,10 +15,11 @@
 #   listener_error <text>   its last completed poll failed or recorded errors (reaching no device is not an error)
 #   listener_ok             back after any of those
 # A dead or failing listener must not look like a quiet phone. The lines this monitor has read are kept in
-# <state>/monitor-<app>.lines or <state>/monitor.lines (the count, then the last lines' hashes), so a re-arm replays
-# what was filed while no monitor ran. An inbox that was shortened, replaced or rewritten is picked up after the last
-# line already read, or from the top (inbox-follow.py). With no marker it starts at the end. BUGS_STATE points at another
-# state folder and BUGS_EVERY sets the listener check's seconds (tests).
+# <state>/monitor-<app>.lines or <state>/monitor.lines (the count, the last lines' ids, a hash of what was read), so a
+# re-arm replays what was filed while no monitor ran. In an inbox that was shortened, replaced or rewritten, every line
+# whose id is not among the last 500 remembered is shown once, wherever it is, so a report older than those can be shown
+# again (inbox-follow.py). With no marker it starts at the end. BUGS_STATE points at another state folder and BUGS_EVERY
+# sets the listener check's seconds (tests).
 set -uo pipefail
 STATE="${BUGS_STATE:-$HOME/tmp/agent/bugs}"
 APP=${1:-}
@@ -69,20 +70,22 @@ watch_listener() {
 }
 
 save_mark() {
-  printf '%s\n%s\n' "$1" "${2:-}" >"$scratch/lines" && mv -f "$scratch/lines" "$MARK"
+  printf '%s\n%s\n%s\n' "$1" "${2:-}" "${3:-}" >"$scratch/lines" && mv -f "$scratch/lines" "$MARK"
 }
 
 read_inbox() {
   set +m
-  local line text count hash hashes=
+  local line text count read_hash id ids=
   while IFS= read -r line; do
     count=${line%%$'\t'*}
     line=${line#*$'\t'}
-    hash=${line%%$'\t'*}
+    read_hash=${line%%$'\t'*}
     line=${line#*$'\t'}
-    if [ "$hash" = - ]; then
-      hashes=$line
-      save_mark "$count" "$hashes" || return 2
+    id=${line%%$'\t'*}
+    line=${line#*$'\t'}
+    if [ "$id" = - ]; then
+      ids=$line
+      save_mark "$count" "$ids" "$read_hash" || return 2
       continue
     fi
     text=$(jq -r --arg app "$APP" \
@@ -94,9 +97,8 @@ read_inbox() {
       2|5) echo "skip inbox line $count: unreadable (${line:0:60})" >&2 ;;
       *) return 2 ;;
     esac
-    hashes="${hashes:+$hashes }$hash"
-    [ "${#hashes}" -le 8499 ] || hashes=${hashes#* }  # the last 500 (inbox-follow.py's KEPT)
-    save_mark "$count" "$hashes" || return 2
+    ids="${ids:+$ids }$id"
+    save_mark "$count" "$ids" "$read_hash" || return 2
   done
   return 2
 }
