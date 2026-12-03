@@ -13,12 +13,18 @@ let package = Package(
     .library(name: "BugKitKeychain", targets: ["BugKitKeychain"]),
     // Speech to words for apps and app extensions: no UI, nothing from BugKit, extension-safe (bug-kit#26).
     .library(name: "VoiceKit", targets: ["VoiceKit"]),
+    // Traces to an OTLP collector, off until given one; links nothing else, so only apps that import it pay.
+    .library(name: "BugKitTracing", targets: ["BugKitTracing"]),
   ],
   targets: [
     .target(name: "BugKitKeychain"),
     .target(name: "BugKit", dependencies: ["BugKitKeychain"]),
     .target(name: "VoiceKit"),
+    // Header only: atomics for the frame path (Swift's own need iOS 18).
+    .target(name: "CBugKitTracing"),
+    .target(name: "BugKitTracing", dependencies: ["CBugKitTracing"]),
     .testTarget(name: "BugKitTests", dependencies: ["BugKit", "BugKitKeychain"]),
     .testTarget(name: "VoiceKitTests", dependencies: ["VoiceKit"]),
+    .testTarget(name: "BugKitTracingTests", dependencies: ["BugKitTracing"]),
   ]
 )
