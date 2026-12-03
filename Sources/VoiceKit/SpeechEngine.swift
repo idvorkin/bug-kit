@@ -1,7 +1,7 @@
 import Foundation
 
 /// The audio every engine takes: mono, signed little-endian 16-bit PCM at 16 kHz. Apps and keyboards convert
-/// what their microphone gives them to this before feeding it (step 2, S5, brings a shared microphone input).
+/// what their microphone gives them to this before feeding it (`SpeechInput` is the seam for sharing capture).
 public enum SpeechAudio {
   public static let sampleRate = 16_000.0
   public static let bytesPerSample = 2

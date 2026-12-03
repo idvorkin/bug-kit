@@ -364,8 +364,9 @@ try await Tracing.shared.trace("chat.send", kind: .client) { span in
 ## VoiceKit: speech to words in an app or a keyboard
 
 VoiceKit is the package's second library (`.product(name: "VoiceKit", package: "bug-kit")`), with no UI and nothing
-from BugKit, so a keyboard extension can link it (bug-kit#26). It is not in 0.3.18 or earlier. Stories 050–052; design in
-`docs/superpowers/specs/2026-12-02-voicekit-design.md`.
+from BugKit, so a keyboard extension can link it (bug-kit#26). It is not in 0.3.18 or earlier. Stories 050–052 and 054–056; designs in
+`docs/superpowers/specs/2026-12-02-voicekit-design.md` and
+`docs/superpowers/specs/2026-12-03-voicekit-microphones-design.md`.
 
 ```swift
 import VoiceKit
@@ -405,8 +406,19 @@ try await reader.value
   `credentialRejected` and a device with no network is `noNetwork`, each only when the session never connected. Any
   other failure to connect is `connectionLost`, and so is every connection lost after it was made, whatever the cause
   (Larry, 2026-12-02, igor2-88g.2014). Cancellation uses `CancellationError`.
-- `SpeechInput` is the seam for step 2 (S5): a shared microphone input with the picker and route changes. Until then
-  each app feeds audio itself.
+- `MicrophonePicker` (stories 054–056) lists microphones, remembers a pick and keeps it while recording. Make one
+  with `SystemMicrophoneSession()` and `MicrophoneStore.defaults()` (pass your own `UserDefaults` in an extension).
+  Set your category and activate first, then call `start()`; call `routeChanged()` on
+  `AVAudioSession.routeChangeNotification`, and `stop()` when recording ends. It never changes the category, mode
+  or activation, so a call keeps `.voiceChat`. It makes at most two requests (for the pick or Automatic) until the mics
+  on offer change, you pick again or a new recording starts; a failed request, or one past the limit, returns `.refused`.
+  The exception is a `start()` that forgets a missing pick: it returns `.forgotten` and only logs the failure.
+  If the list of mics can't be read or is empty and the pick isn't in use, it returns `.unreadable` at once: recording
+  uses whatever mic the system is using, and no try is used. It reads the list again for about 3 seconds and asks for
+  the pick when it can; after that it logs `microphone_unreadable` once, and a later `routeChanged()` asks (Larry's
+  engineering decision, 2026-12-03).
+  Re-arm your own tap when the input's format changes. Each app still
+  feeds the engine audio itself; `SpeechInput` is the seam for sharing that.
 
 ## macOS storage and Command Line Tools
 

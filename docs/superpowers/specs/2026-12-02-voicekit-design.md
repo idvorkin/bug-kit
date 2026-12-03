@@ -20,8 +20,8 @@ the one copy.
 
 ## Non-goals
 
-- Choosing or switching the microphone, and following route changes. That is step 2 (S5); step 1 leaves a place
-  for it, and apps keep feeding audio as they do today.
+- Choosing or switching the microphone, and following route changes. That is step 2 (S5), in its own spec
+  (2026-12-03-voicekit-microphones-design.md); apps keep feeding audio as they do today.
 - Storing keys. An app or keyboard hands VoiceKit a key or a short-lived token for each session; VoiceKit never
   keeps it, writes it or logs it.
 - Any screen. The report dialog, Voice KB's host and its keyboard keep their own.

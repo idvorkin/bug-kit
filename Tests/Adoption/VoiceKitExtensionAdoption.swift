@@ -39,6 +39,7 @@ final class KeyboardDictation {
   }
 
   #if canImport(Speech) && os(iOS)
+    let microphones = MicrophonePicker(session: SystemMicrophoneSession(), store: .defaults())
     func onDevice() -> any SpeechEngine { AppleSpeechEngine() }
   #endif
 }

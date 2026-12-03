@@ -128,3 +128,110 @@ Scenario: A connection that was made and then lost is a lost connection
   When the connection is lost, whatever the cause, even the device losing its network
   Then the session ends with the lost-connection error, not the refused-key or no-network one
 ```
+
+---
+
+### User Story 054:
+
+- **Summary:** Pick a microphone once and have it remembered
+- **From:** S5 of the shared-code list; #139, #163 and Voice KB #33. Design: [the microphones spec](../superpowers/specs/2026-12-03-voicekit-microphones-design.md)
+- **Status:** VoiceKit's `MicrophonePicker`, in this story's commit. Verified on the host by `MicrophonePickerTests`
+  with a fake session. Compiled for an app extension in CI. Not yet run on a phone: no app uses it yet.
+
+#### Use Case:
+- **As someone** who records with a phone mic, AirPods and a USB receiver
+- **I want to** pick a mic from the ones on offer, or Automatic
+- **so that** I choose once
+
+#### Acceptance Criteria:
+
+```gherkin
+Scenario: A pick is remembered
+  Given two microphones on offer
+  When I pick one and the app starts again
+  Then that one is still picked, until I pick Automatic
+```
+
+---
+
+### User Story 055:
+
+- **Summary:** A missing microphone never stops a recording
+- **From:** S5 of the shared-code list; #139, #163 and Voice KB #33. Design: [the microphones spec](../superpowers/specs/2026-12-03-voicekit-microphones-design.md)
+- **Status:** VoiceKit's `MicrophonePicker`, in this story's commit. Verified on the host by `MicrophonePickerTests`
+  with a fake session. Compiled for an app extension in CI. Not yet run on a phone: no app uses it yet.
+
+#### Use Case:
+- **As someone** who records with a phone mic, AirPods and a USB receiver
+- **I want to** record even when my picked mic is gone
+- **so that** a forgotten receiver does not cost me the note
+
+#### Acceptance Criteria:
+
+```gherkin
+Scenario: The saved mic is gone at the start
+  Given a saved pick that is not on offer
+  When recording starts
+  Then it goes ahead on Automatic and the pick is forgotten
+
+Scenario: The list can't be read
+  Given a list of microphones that is missing or empty
+  When recording starts
+  Then the pick is kept
+  And recording starts at once, on whatever mic the system is using
+  And my mic is asked for when the list can be read: checked for about 3 seconds, then on a later route change
+    (Larry's engineering decision, 2026-12-03)
+
+Scenario: Unplugged and plugged back in while recording
+  Given I am recording with my picked mic
+  When it is unplugged, and later plugged in again
+  Then recording asks for Automatic, and then for my mic again
+```
+
+---
+
+### User Story 056:
+
+- **Summary:** The picked microphone stays picked when the route moves
+- **From:** S5 of the shared-code list; #139, #163 and Voice KB #33. Design: [the microphones spec](../superpowers/specs/2026-12-03-voicekit-microphones-design.md)
+- **Status:** VoiceKit's `MicrophonePicker`, in this story's commit. Verified on the host by `MicrophonePickerTests`
+  with a fake session. Compiled for an app extension in CI. Not yet run on a phone: no app uses it yet.
+
+#### Use Case:
+- **As someone** who records with a phone mic, AirPods and a USB receiver
+- **I want to** keep my mic when something else moves the sound
+- **so that** the wrong mic does not take over halfway through
+
+#### Acceptance Criteria:
+
+```gherkin
+Scenario: The route is put back
+  Given I am recording with my picked mic
+  When the route moves to another mic while mine is still on offer
+  Then my mic is asked for again, within the limit of two requests
+
+Scenario: It does not loop
+  Given a route that will not stay on my pick, or on Automatic
+  When route changes keep coming, even if the route follows for a moment each time
+  Then requests stop at a strict two, reset only by a change in the mics on offer, a new pick or a new recording
+    (Larry's engineering decision, 2026-12-03)
+  And giving up is logged once, with the kind of mic only
+
+Scenario: The list can't be read for a moment
+  Given I am recording, and my picked mic is not the one in use
+  When the list of microphones is missing or empty
+  Then nothing is asked and no try is used, and recording uses whatever mic the system is using
+  And my mic is asked for as soon as the list can be read, within about 3 seconds
+  But if it still can't be read, one line is logged and a later route change asks, within the limit of two
+    (Larry's engineering decision, 2026-12-03)
+
+Scenario: A refused return to Automatic is not hidden
+  Given I am recording with my picked mic
+  When I pick Automatic and the system refuses
+  Then the refusal is reported and logged
+
+Scenario: A call keeps its echo cancellation
+  Given an app in a call
+  When it uses the picker
+  Then the picker changes only which input is asked for
+```
