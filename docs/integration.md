@@ -930,3 +930,34 @@ scheme fails with `CockpitPairingError.notHTTPS` before anything is sent, and is
 The key comes back once, and it is saved before `pair` returns. Neither the handle nor the key is printed or logged.
 
 BugKit has no pairing screen yet: each app shows the status words and the error with its own button.
+
+## Send to the Cockpit
+
+`CockpitClient` (stories 060–064) is the one sender: it adds the Origin, the key as `Authorization: Bearer` when the
+app has one, and an `Idempotency-Key` per send, and keeps what can't go yet in an outbox. Make one per app, with a file
+outbox in the app's Application Support, and flush it at launch, on foregrounding and after each send. One client in
+one process per outbox file: an extension that sends has its own file. The address must be https, or a flush stops with
+`.notHTTPS` and keeps what waits:
+
+```swift
+let cockpit = CockpitClient(
+  base: cockpitURL,
+  key: { KeychainCockpitKeyStore().load(app: "exercise-analyzer")?.key },  // nil: Origin only, as before pairing
+  store: FileCockpitOutboxStore(url: supportDir.appendingPathComponent("cockpit-outbox.json")),
+  log: { sessionLog.event("cockpit_send", ["line": .string($0)]) })
+try await cockpit.enqueue(path: "workout", json: body)
+let report = await cockpit.flush()
+if case .needsPairing = report.stopped { /* show CockpitPairing's re-pair prompt */ }
+```
+
+`enqueue` throws when the send could not be kept, and then it is not queued; a flush that can't read or save the outbox
+stops with `.outboxUnavailable`. An outbox file that is not valid is moved aside as `<name>.corrupt-<id>` and reported
+once this way; the next call starts a new one. A `transport` of your own must not follow redirects.
+
+A report's `dropped` sends (400/413/415/422) are worth a session-log event or a `BugProblem`; `stopped.message` is the line to
+show. The log closure gets method, path, status (with "replay" when the Cockpit replayed an earlier answer),
+milliseconds and the send's id, never the key or a body. To change a waiting send, use `replace(id, json:)`: it keeps
+the send's place and gives it a new key, since the Cockpit answers a reused key with the first body's answer (the same body
+keeps its key). It waits for a running flush. It returns nil when the send is no longer waiting, because it was delivered or
+dropped; queuing the new body then makes a second send. If an earlier attempt's answer was lost, the Cockpit may already
+have the old body, and the new one lands beside it.
