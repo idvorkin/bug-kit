@@ -10,8 +10,40 @@ protocol DictationCapture: AnyObject {
   var currentInputID: String? { get }
   func availableMicrophones() throws -> [BugMicrophone]
   func start(preferredInputID: String?) throws -> AsyncStream<Data>
+  /// The audio as it was when `start` last threw (#163): the session's category and route, the inputs on offer, the
+  /// input's format. Empty until a start fails, and cleared by the next start.
+  var startFailureState: [String: JSONValue] { get }
   func stop()
   func restore()
+}
+
+/// Why the microphone could not start (#163). A bare `CaptureError error 0` said nothing; each case now has a name,
+/// words and a stable domain and code, and the capture's `startFailureState` carries the audio state around it.
+enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
+  /// The saved microphone isn't among the session's inputs (unplugged, out of range, switched off).
+  case microphoneUnavailable
+  /// The input reported a zero sample rate or no channels.
+  case noAudioFormat
+
+  static var errorDomain: String { "BugKit.DictationCapture" }
+  var errorCode: Int {
+    switch self {
+    case .microphoneUnavailable: 1
+    case .noAudioFormat: 2
+    }
+  }
+  var name: String {
+    switch self {
+    case .microphoneUnavailable: "microphone_unavailable"
+    case .noAudioFormat: "no_audio_format"
+    }
+  }
+  var errorDescription: String? {
+    switch self {
+    case .microphoneUnavailable: "The chosen microphone isn't connected"
+    case .noAudioFormat: "The microphone reported no audio format"
+    }
+  }
 }
 
 #if canImport(UIKit) && os(iOS)
@@ -22,6 +54,7 @@ protocol DictationCapture: AnyObject {
     var onFailure: (@MainActor (String, [String: JSONValue]) -> Void)?
     var onInterruption: (@MainActor (DictationInterruptionEvent) -> Void)?
     var currentInputID: String? { AVAudioSession.sharedInstance().currentRoute.inputs.first?.uid }
+    private(set) var startFailureState: [String: JSONValue] = [:]
     private let logger: BugLogger
     private var engine = AVAudioEngine()
     private var tapInstalled = false
@@ -191,13 +224,15 @@ protocol DictationCapture: AnyObject {
 
     func start(preferredInputID: String?) throws -> AsyncStream<Data> {
       stop(); restore()
+      engine = AVAudioEngine()
+      startFailureState = [:]
       let session = AVAudioSession.sharedInstance()
       saved = SessionState(session)
       do {
         try configure(session)
         try session.setActive(true)
         let preferred = session.availableInputs?.first { $0.uid == preferredInputID }
-        if preferredInputID != nil, preferred == nil { throw CaptureError.microphoneUnavailable }
+        if preferredInputID != nil, preferred == nil { throw DictationCaptureError.microphoneUnavailable }
         try session.setPreferredInput(preferred)
         let (stream, continuation) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingOldest(32))
         audio = continuation
@@ -206,7 +241,26 @@ protocol DictationCapture: AnyObject {
         startedAt = ProcessInfo.processInfo.systemUptime
         try startEngine(continuation)
         return stream
-      } catch { stop(); restore(); throw error }
+      } catch {
+        startFailureState = failureState(session, error: error)
+        stop(); restore(); throw error
+      }
+    }
+
+    /// #163: what a failed start copies with its error, read before the session is restored.
+    private func failureState(_ session: AVAudioSession, error: Error) -> [String: JSONValue] {
+      let route = session.currentRoute
+      let format = engine.inputNode.outputFormat(forBus: 0)
+      return [
+        "capture_error": .string((error as? DictationCaptureError)?.name ?? "system"),
+        "category": .string(session.category.rawValue),
+        "mode": .string(session.mode.rawValue),
+        "route_in": .string(route.inputs.map(\.portType.rawValue).joined(separator: ",")),
+        "route_out": .string(route.outputs.map(\.portType.rawValue).joined(separator: ",")),
+        "inputs": .string((session.availableInputs ?? []).map(\.portType.rawValue).joined(separator: ",")),
+        "format_sample_rate": .double(format.sampleRate),
+        "format_channels": .int(Int(format.channelCount)),
+      ]
     }
 
     /// A fresh engine whose tap reads the input's current format into the dictation's one audio stream. Starting
@@ -215,7 +269,7 @@ protocol DictationCapture: AnyObject {
       engine = AVAudioEngine()
       let input = engine.inputNode
       let format = input.outputFormat(forBus: 0)
-      guard format.sampleRate > 0, format.channelCount > 0 else { throw CaptureError.noAudioFormat }
+      guard format.sampleRate > 0, format.channelCount > 0 else { throw DictationCaptureError.noAudioFormat }
       let encoder = try DictationPCMEncoder(input: format)
       shapeAtStart = Self.shape(AVAudioSession.sharedInstance())
       let owner = UUID(); generation = owner
@@ -302,10 +356,6 @@ protocol DictationCapture: AnyObject {
       do { try saved.restore(AVAudioSession.sharedInstance(), deactivate: true) } catch {
         logger("error", ["where": "dictation_restore", "message": "Audio session settings could not be restored"])
       }
-    }
-
-    private enum CaptureError: Error {
-      case microphoneUnavailable, noAudioFormat
     }
   }
 
