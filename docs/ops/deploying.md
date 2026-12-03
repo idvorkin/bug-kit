@@ -146,6 +146,42 @@ skipped when the script is absent.
   installs only on the devices it lists. The page writes the install manifest itself from the ipa's Info.plist, so
   the ipa goes alone.
 
+- **Bounded:** `python3` enforces one `OTA_REMOTE_TIMEOUT` deadline (default 120 seconds) for the upload attempt,
+  including the existing-file check, touch, and staged copy. A pending Tailscale SSH check can hang (2026-12-01).
+  At the deadline the script exits 75 and reports that publication is unconfirmed.
+
+## Over the air without an install: `ota-build.sh` and the shared release scripts
+
+An app's `just ota` publishes its committed HEAD with no device attached, on a locked Mac. The body is one shared
+script (story 048), so the apps' own `ota.sh` copies become a one-line recipe:
+
+```sh
+"$KIT/scripts/ota-build.sh" --project ios/App.xcodeproj --scheme App --name vkb --before "cd ios && ./gen-secrets.sh"
+```
+
+It requires an App Store Connect key, resolves the packages, then uses the resolved BugKit checkout's
+`signing-guard.sh` for both signing steps. It archives in Release with the build number set to the commit count,
+exports **for development only** (a Developer-role App Store
+Connect key may not use cloud distribution signing, so there is no App Store export), checks every bundle with
+`check-build-numbers.sh`, checks the package names this commit, then copies `<name>-<sha8>.ipa` staged and renamed,
+within `OTA_REMOTE_TIMEOUT` (exit 75 leaves the exported package on disk). The checkout must stay clean, including
+untracked files. Ignore generated files such as the derived-data directory in Git. Repeat `--inputs PATHSPEC` to scope
+the untracked check explicitly. A caller already holding the standard build lock passes `--build-lock-held`.
+
+- `scripts/asc-key.sh`, sourced: `asc_key_load <app's local file>; asc_key_flags` fills `ASC_AUTH` with the three
+  `-authenticationKey*` flags. Values come from the environment, the app's gitignored `KEY=value` file, the main
+  checkout's copy of it when run from a worktree, then
+  `~/.config/bug-kit/asc-key.local` for every app. Read line by line, never sourced (macOS's `/bin/bash` 3.2 can't
+  source a process substitution). The resolved key file must be readable and outside Git checkouts. The values are
+  never printed.
+- `scripts/stamp-build-number.sh "$TARGET_BUILD_DIR/$INFOPLIST_PATH"`, a run-script build phase on **every** target
+  (app, watch app, extensions): stamps the commit count as `CFBundleVersion` when `CURRENT_PROJECT_VERSION` is unset,
+  empty or `1`, the Xcode template's placeholder. Any other value is left alone. The script fills `GitSha` where
+  the plist has the key and no SHA was provided. It **fails the build** when it can't count (a shallow clone, no git):
+  a build that quietly stays "1" can't be told from another, and an over-the-air install of an equal number can do
+  nothing. `STAMP_BUILD_NUMBER_OPTIONAL=1` warns and keeps the built version when history is unavailable.
+- `scripts/check-build-numbers.sh <.app|.ipa> [expected]`: every bundle has a build number, they agree, it isn't "1".
+
 ## Destination errors
 
 - **"destination not found"** means the device is not on the network or not paired. Unlock it and retry; it is not a signing problem.

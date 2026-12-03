@@ -6,6 +6,8 @@ import subprocess
 import zipfile
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1] / "ota-upload.sh"
 SHA = "89c1cabbf2217ce2abf1c3ff875a985fe502aa0c"
 
@@ -40,7 +42,8 @@ def setup(tmp_path: Path, info: dict, signed: bool = True):
 
 
 def run(app, env, *args):
-    return subprocess.run([str(SCRIPT), str(app), "--name", "demo", *args], capture_output=True, text=True, env=env)
+    return subprocess.run(["/bin/bash", str(SCRIPT), str(app), "--name", "demo", *args], capture_output=True, text=True,
+                          env=env, timeout=20)
 
 
 def test_publishes_the_bundle_named_by_its_commit(tmp_path):
@@ -141,7 +144,7 @@ def test_a_home_relative_dir_is_the_login_home(tmp_path):
 def test_an_option_missing_its_value_is_a_usage_error(tmp_path):
     app, _, env = setup(tmp_path, {"BugKitCommit": SHA})
     for opt in ("--name", "--repo"):
-        out = subprocess.run([str(SCRIPT), str(app), opt], capture_output=True, text=True, env=env, timeout=10)
+        out = subprocess.run(["/bin/bash", str(SCRIPT), str(app), opt], capture_output=True, text=True, env=env, timeout=10)
         assert out.returncode == 64
 
 
@@ -191,3 +194,42 @@ def test_an_unknown_bugkit_commit_falls_through_to_gitsha(tmp_path):
     out = run(app, env)
     assert out.returncode == 0, out.stdout + out.stderr
     assert [p.name for p in builds.iterdir()] == ["demo-89c1cabb.ipa"]
+
+
+def test_a_hanging_copy_stops_at_the_limit_and_says_why(tmp_path):
+    app, builds, env = setup(tmp_path, {"BugKitCommit": SHA})
+    scp = Path(env["PATH"].split(":")[0]) / "scp"
+    scp.write_text("#!/bin/bash\nsleep 30\n")
+    env["OTA_REMOTE_TIMEOUT"] = "2"
+    out = run(app, env)
+    assert out.returncode == 75, out.stdout + out.stderr
+    assert "within 2s" in out.stdout and "Tailscale" in out.stdout
+    assert not [p for p in builds.iterdir() if p.suffix == ".ipa"]
+
+
+@pytest.mark.parametrize("operation", ["test", "touch", "mv"])
+def test_a_hanging_remote_command_is_unconfirmed(tmp_path, operation):
+    app, builds, env = setup(tmp_path, {"BugKitCommit": SHA})
+    ipa = builds / "demo-89c1cabb.ipa"
+    if operation == "touch":
+        ipa.write_text("earlier")
+        os.utime(ipa, (1, 1))
+    ssh = Path(env["PATH"].split(":")[0]) / "ssh"
+    ssh.write_text(ssh.read_text().replace("cd ", f'case "$last" in {operation}\\ *) sleep 30;; esac\ncd ', 1))
+    out = run(app, {**env, "OTA_REMOTE_TIMEOUT": "2"})
+    assert out.returncode == 75, out.stdout + out.stderr
+    assert "unconfirmed" in out.stdout and "already on" not in out.stdout
+    if operation == "touch":
+        assert ipa.stat().st_mtime == 1
+    else:
+        assert not ipa.exists()
+
+
+def test_a_failed_touch_is_not_reported_as_published(tmp_path):
+    app, builds, env = setup(tmp_path, {"BugKitCommit": SHA})
+    (builds / "demo-89c1cabb.ipa").write_text("earlier")
+    ssh = Path(env["PATH"].split(":")[0]) / "ssh"
+    ssh.write_text(ssh.read_text().replace("cd ", 'case "$last" in touch\\ *) exit 255;; esac\ncd ', 1))
+    out = run(app, env)
+    assert out.returncode == 1
+    assert "already on" not in out.stdout
