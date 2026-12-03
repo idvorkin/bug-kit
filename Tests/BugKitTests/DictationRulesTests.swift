@@ -149,7 +149,7 @@ import Testing
       from: SessionLog.line(
         type: "dictation_interruption", t: 0,
         fields: DictationRules.interruptionFields(
-          sinceStart: 50.6129, type: 1, reason: reason, options: nil, wasSuspended: wasSuspended)))
+          sinceStart: 50.6129, type: 1, reason: reason, options: nil, wasSuspended: wasSuspended, action: .fail)))
     #expect(began["type"] == .string("dictation_interruption"))
     #expect(began["interruption_type"] == .string("began"))
     #expect(began["ms_since_start"] == .int(50612))
@@ -157,27 +157,54 @@ import Testing
     #expect(began["options"] == JSONValue.null)
     #expect(began["was_suspended"] == expectedSuspension)
     #expect(began["capturing"] == .bool(true))
+    #expect(began["action"] == .string("fail"))
   }
   let ended = try decoder.decode(
     [String: JSONValue].self,
     from: SessionLog.line(
       type: "dictation_interruption", t: 0,
       fields: DictationRules.interruptionFields(
-        sinceStart: 2, type: 0, reason: nil, options: 1, wasSuspended: nil)))
+        sinceStart: 2, type: 0, reason: nil, options: 1, wasSuspended: nil, action: .ignore)))
   #expect(ended["type"] == .string("dictation_interruption"))
   #expect(ended["interruption_type"] == .string("ended"))
   #expect(ended["reason"] == JSONValue.null)
   #expect(ended["options"] == .int(1))
   #expect(ended["was_suspended"] == JSONValue.null)
   #expect(ended["capturing"] == .bool(true))
+  #expect(ended["action"] == .string("ignore"))
   for type in [nil, 2] as [UInt?] {
     let unusable = try decoder.decode(
       [String: JSONValue].self,
       from: SessionLog.line(
         type: "dictation_interruption", t: 0,
         fields: DictationRules.interruptionFields(
-          sinceStart: 0, type: type, reason: nil, options: nil, wasSuspended: nil)))
+          sinceStart: 0, type: type, reason: nil, options: nil, wasSuspended: nil, action: .ignore)))
     #expect(unusable["type"] == .string("dictation_interruption"))
     #expect(unusable["interruption_type"] == JSONValue.null)
+  }
+}
+
+// bk-983: another app taking the mic (Wispr Flow: began, the default reason 0, not a stale one from a suspension)
+// stops dictation without filing; every other began interruption still fails and files. Raw values are Apple's:
+// began = 1, ended = 0; reasons default = 0, appWasSuspended = 1, builtInMicMuted = 2, routeDisconnected = 4.
+@Test func onlyAnotherAppTakingTheMicIsNotAFailure() {
+  let cases: [(type: UInt?, reason: UInt?, wasSuspended: Bool?, expected: DictationInterruption)] = [
+    (1, 0, nil, .micTaken),
+    (1, 0, false, .micTaken),
+    (1, 0, true, .fail),
+    (1, 1, true, .fail),
+    (1, 2, nil, .fail),
+    (1, 4, nil, .fail),
+    (1, nil, nil, .fail),
+    (1, 99, nil, .fail),
+    (0, 0, nil, .ignore),
+    (0, nil, nil, .ignore),
+    (nil, 0, nil, .ignore),
+    (2, 0, nil, .ignore),
+  ]
+  for row in cases {
+    #expect(
+      DictationRules.interruption(type: row.type, reason: row.reason, wasSuspended: row.wasSuspended) == row.expected,
+      "type \(String(describing: row.type)) reason \(String(describing: row.reason))")
   }
 }

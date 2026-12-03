@@ -69,7 +69,8 @@ enum DictationRules {
   /// On iOS, reason 0 is default, 2 is built-in mic muted, and 4 is route disconnected. The legacy suspension
   /// reason (1) stopped appearing in iOS 16.
   static func interruptionFields(
-    sinceStart: Double, type: UInt?, reason: UInt?, options: UInt?, wasSuspended: Bool?
+    sinceStart: Double, type: UInt?, reason: UInt?, options: UInt?, wasSuspended: Bool?,
+    action: DictationInterruption
   ) -> [String: JSONValue] {
     func raw(_ value: UInt?) -> JSONValue { value.map { .int(Int($0)) } ?? .null }
     let phase: JSONValue
@@ -82,7 +83,18 @@ enum DictationRules {
       "ms_since_start": .int(Int((sinceStart * 1000).rounded(.down))),
       "interruption_type": phase, "reason": raw(reason), "options": raw(options),
       "was_suspended": wasSuspended.map(JSONValue.bool) ?? .null, "capturing": true,
+      "action": .string(action.rawValue),
     ]
+  }
+
+  /// What an interruption while capturing does (bk-983). An ended one, or one with no phase, leaves dictation running.
+  /// A began one with the default reason (0: the system activated another app's audio session, as Wispr Flow taking
+  /// the mic does) and not the stale one an app gets on coming back from suspension is another app taking the mic:
+  /// dictation stops and offers to resume, and files no report. Every other began one (the mic muted, the route
+  /// disconnected, a suspension, no reason given) stops dictation as a failure, which files one.
+  static func interruption(type: UInt?, reason: UInt?, wasSuspended: Bool?) -> DictationInterruption {
+    guard type == 1 else { return .ignore }
+    return reason == 0 && wasSuspended != true ? .micTaken : .fail
   }
 
   /// The `dictation_engine_config` log line, and the state a failure copies: what the microphone was when the tap was
@@ -99,6 +111,29 @@ enum DictationRules {
     if let before { fields.merge(before.fields("before")) { first, _ in first } }
     return fields
   }
+}
+
+/// One audio-session interruption notification delivered while capturing, as the system sent it.
+struct DictationInterruptionEvent: Sendable {
+  var sinceStart: Double
+  var type: UInt?
+  var reason: UInt?
+  var options: UInt?
+  var wasSuspended: Bool?
+
+  var action: DictationInterruption {
+    DictationRules.interruption(type: type, reason: reason, wasSuspended: wasSuspended)
+  }
+  var fields: [String: JSONValue] {
+    DictationRules.interruptionFields(
+      sinceStart: sinceStart, type: type, reason: reason, options: options, wasSuspended: wasSuspended,
+      action: action)
+  }
+}
+
+enum DictationInterruption: String, Sendable {
+  case ignore, fail
+  case micTaken = "mic_taken"
 }
 
 enum DictationEngineChange: String, Sendable {

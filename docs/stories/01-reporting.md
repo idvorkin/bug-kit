@@ -225,6 +225,12 @@ Part of the [BugKit stories](README.md).
     the built-in microphone picked is a device check, still to do.
   - The host test `anInterruptionCarriesWhatTheSystemSaid` checks the JSONL fields for CG #1592.
     The log line on a real interruption is a device check, still to do.
+  - Another app taking the mic (bk-983): the decision is `DictationRules.interruption`, verified on the host by
+    `onlyAnotherAppTakingTheMicIsNotAFailure`; the notice, no problem and resume by
+    `dictationMicTakenByAnotherAppShowsResumeAndFilesNothing`, and other causes still failing by
+    `dictationOtherInterruptionStillFails`; later failures and a failed resume filing nothing, and the notice clearing,
+    by the `dictationMicTaken…`, `dictationFailedResume…` and `dictationStopOrFreshReport…` tests (Mac host).
+    That Wispr Flow sends reason 0 without the suspension flag is a device check, still to do.
   - The error is a `BugProblemView` with Copy error, behind `options.copyableErrors` (on), from CG's ProblemView
     (bug-kit#7). The copied text is verified on the host by `BugProblemTests`; the view by typecheck. Pasting from a
     real refusal is a device check, still to do.
@@ -299,6 +305,18 @@ Part of the [BugKit stories](README.md).
   - the session log has a [dictation interruption record](../report-format.md#dictation-interruption-records)
     for that notification.
   - a began interruption stops dictation and keeps what I said and typed.
+
+- **Scenario:** Another app takes the microphone (bk-983, CG #1592, #1593)
+- **Given:** I am dictating a note
+- **When:** another app takes the microphone (a dictation keyboard such as Wispr Flow, a phone call): a began
+  interruption with the default reason, not one delivered after a suspension
+- **Then:**
+  - dictation stops and keeps what I said and typed;
+  - instead of an error, one line says "Mic taken by another app, tap to resume", and tapping it dictates again;
+  - no automatic report is filed (no `problem` is set, so no `BugProblemView` shows), even if the final words fail or
+    resuming cannot start, which shows the line again;
+  - closing the sheet or starting a fresh report clears the line;
+  - every other began interruption still stops with "The microphone was interrupted", which files a report.
 
 - **Scenario:** Copying the error
 - **Given:** the dialog says why dictation failed

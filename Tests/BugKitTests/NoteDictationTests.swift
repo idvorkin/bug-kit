@@ -96,6 +96,142 @@
   }
 
   @MainActor
+  @Test func dictationMicTakenByAnotherAppShowsResumeAndFilesNothing() async throws {
+    // bk-983 (CG #1592, #1593): Wispr Flow taking the mic auto-filed "The microphone was interrupted". Another app
+    // taking the mic is no bug: no problem (the only thing an app turns into a filed BugProblem), a notice to resume.
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    await fixture.provider.emit("spoken")
+    try await fixture.until { fixture.note.value == "typed spoken" }
+    fixture.capture.interrupt(type: 1, reason: 0, wasSuspended: false)
+    #expect(!fixture.dictation.listening)
+    #expect(fixture.capture.stops == 1)
+    try await fixture.until { !fixture.dictation.busy }
+    #expect(fixture.dictation.problem == nil)
+    #expect(fixture.dictation.notice == NoteDictation.micTakenNotice)
+    #expect(fixture.events.last("dictation_error") == nil)
+    #expect(fixture.events.last("dictation_mic_taken")?["reason"] == .int(0))
+    #expect(fixture.events.last("dictation_stop")?["why"] == .string("mic_taken"))
+    #expect(fixture.note.value.hasPrefix("typed spoken"))
+    #expect(fixture.capture.restores > 0)
+    // Tapping resumes: a fresh dictation clears the notice.
+    fixture.dictation.toggle(note: fixture.note.value) { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    #expect(fixture.dictation.notice == nil)
+    #expect(fixture.capture.starts == 2)
+  }
+
+  @MainActor
+  @Test func dictationOtherInterruptionStillFails() async throws {
+    // bk-983: every interruption that is not another app taking the mic still stops as a problem, which files.
+    let causes: [(reason: UInt?, wasSuspended: Bool?)] = [(4, nil), (2, nil), (nil, nil), (0, true)]
+    for cause in causes {
+      let fixture = try DictationFixture()
+      defer { fixture.cleanup() }
+      fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+      try await fixture.until { fixture.dictation.listening }
+      fixture.capture.interrupt(type: 1, reason: cause.reason, wasSuspended: cause.wasSuspended)
+      try await fixture.until { !fixture.dictation.busy }
+      #expect(fixture.dictation.problem == "The microphone was interrupted. Your note is still here.")
+      #expect(fixture.dictation.notice == nil)
+      #expect(fixture.events.last("dictation_error")?["where"] == .string("interruption"))
+    }
+  }
+
+  @MainActor
+  @Test func dictationEndedInterruptionKeepsListening() async throws {
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.capture.interrupt(type: 0, reason: 0, wasSuspended: nil)
+    #expect(fixture.dictation.listening)
+    #expect(fixture.dictation.problem == nil && fixture.dictation.notice == nil)
+  }
+
+  @MainActor
+  @Test func dictationMicTakenIgnoresLaterCaptureFailure() async throws {
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.capture.interrupt(type: 1, reason: 0, wasSuspended: nil)
+    fixture.capture.onFailure?("The microphone stopped. Your note is still here.", ["where": "engine_config"])
+    try await fixture.until { !fixture.dictation.busy }
+    #expect(fixture.dictation.problem == nil)
+    #expect(fixture.dictation.notice == NoteDictation.micTakenNotice)
+    #expect(fixture.note.value == "typed spoken final")
+  }
+
+  @MainActor
+  @Test func dictationMicTakenThenFailedDrainFilesNothing() async throws {
+    for recognizerFails in [false, true] {
+      let fixture = try DictationFixture()
+      defer { fixture.cleanup() }
+      fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+      try await fixture.until { fixture.dictation.listening }
+      await fixture.provider.emit("spoken")
+      try await fixture.until { fixture.note.value == "typed spoken" }
+      if recognizerFails { await fixture.provider.failOnFinish() } else { await fixture.provider.failFinish() }
+      fixture.capture.interrupt(type: 1, reason: 0, wasSuspended: nil)
+      try await fixture.until { !fixture.dictation.busy }
+      #expect(fixture.dictation.problem == nil)
+      #expect(fixture.dictation.notice == NoteDictation.micTakenNotice)
+      #expect(fixture.events.last("dictation_error")?["where"] == .string(recognizerFails ? "recognizer" : "finish"))
+      #expect(fixture.note.value == "typed spoken")
+    }
+  }
+
+  @MainActor
+  @Test func dictationFailedResumeKeepsNoticeAndLaterFailureStillFiles() async throws {
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.capture.interrupt(type: 1, reason: 0, wasSuspended: nil)
+    try await fixture.until { !fixture.dictation.busy }
+    fixture.capture.startError = TestNoteError.failed
+    for attempt in 2...3 {
+      fixture.dictation.toggle(note: fixture.note.value) { fixture.note.value = $0 }
+      try await fixture.until { !fixture.dictation.busy }
+      #expect(fixture.capture.starts == attempt)
+      #expect(fixture.dictation.problem == nil)
+      #expect(fixture.dictation.notice == NoteDictation.micTakenNotice)
+      #expect(fixture.events.last("dictation_error")?["where"] == .string("start"))
+    }
+    fixture.capture.startError = nil
+    fixture.dictation.toggle(note: fixture.note.value) { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.capture.interrupt(type: 1, reason: 4, wasSuspended: nil)
+    try await fixture.until { !fixture.dictation.busy }
+    #expect(fixture.dictation.problem != nil)
+    #expect(fixture.dictation.notice == nil)
+  }
+
+  @MainActor
+  @Test func dictationStopOrFreshReportClearsNotice() async throws {
+    for stopsWhileDraining in [false, true] {
+      let fixture = try DictationFixture()
+      defer { fixture.cleanup() }
+      fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+      try await fixture.until { fixture.dictation.listening }
+      fixture.capture.interrupt(type: 1, reason: 0, wasSuspended: nil)
+      if !stopsWhileDraining { try await fixture.until { !fixture.dictation.busy } }
+      #expect(fixture.dictation.notice != nil)
+      if stopsWhileDraining { fixture.dictation.stop(why: "closed") } else { fixture.dictation.clearNotice() }
+      #expect(fixture.dictation.notice == nil)
+      // The next start is an ordinary one: its failure is a problem again.
+      fixture.capture.startError = TestNoteError.failed
+      fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+      try await fixture.until { !fixture.dictation.busy }
+      #expect(fixture.dictation.problem == "Voice input could not start")
+      #expect(fixture.dictation.notice == nil)
+    }
+  }
+
+  @MainActor
   @Test func dictationRemovedMicrophoneReturnsPickerToAutomatic() async throws {
     let fixture = try DictationFixture()
     defer { fixture.cleanup() }
@@ -371,6 +507,7 @@
 
   @MainActor private final class TestDictationCapture: DictationCapture {
     var onFailure: (@MainActor (String, [String: JSONValue]) -> Void)?
+    var onInterruption: (@MainActor (DictationInterruptionEvent) -> Void)?
     var currentInputID: String? { preferred ?? "built-in" }
     var inputs = [
       BugMicrophone(id: "built-in", name: "iPhone Microphone", kind: "builtInMic"),
@@ -388,7 +525,13 @@
       audio = continuation; continuation.yield(Data([0, 0]))
       return stream
     }
-    func stop() { audio?.finish(); audio = nil }
+    var stops = 0
+    func stop() { stops += 1; audio?.finish(); audio = nil }
+    func interrupt(type: UInt?, reason: UInt?, wasSuspended: Bool?) {
+      onInterruption?(
+        DictationInterruptionEvent(
+          sinceStart: 1, type: type, reason: reason, options: nil, wasSuspended: wasSuspended))
+    }
     func restore() { restores += 1 }
     func send(_ data: Data) { audio?.yield(data) }
   }
@@ -420,7 +563,13 @@
       finalRecognition = (text, firstStart, lastEnd)
     }
     func fail() { results?.finish(throwing: TestNoteError.failed); results = nil }
+    var finishError: Error?
+    private var failsRecognitionOnFinish = false
+    func failOnFinish() { failsRecognitionOnFinish = true }
+    func failFinish() { finishError = TestNoteError.failed }
     func finish() async throws {
+      if let finishError { throw finishError }
+      if failsRecognitionOnFinish { fail(); return }
       if let (text, start, end) = finalRecognition {
         join.update(text: text, firstStart: start, lastEnd: end, isFinal: true)
         results?.yield(join.note)

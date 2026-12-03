@@ -5,6 +5,8 @@ import Foundation
 protocol DictationCapture: AnyObject {
   /// The microphone stopped while capturing: the message to show, and the state to copy with it, `where` included.
   var onFailure: (@MainActor (String, [String: JSONValue]) -> Void)? { get set }
+  /// Every audio-session interruption while capturing, as the system sent it; `NoteDictation` decides what it does.
+  var onInterruption: (@MainActor (DictationInterruptionEvent) -> Void)? { get set }
   var currentInputID: String? { get }
   func availableMicrophones() throws -> [BugMicrophone]
   func start(preferredInputID: String?) throws -> AsyncStream<Data>
@@ -18,6 +20,7 @@ protocol DictationCapture: AnyObject {
   @MainActor
   final class AVDictationCapture: DictationCapture {
     var onFailure: (@MainActor (String, [String: JSONValue]) -> Void)?
+    var onInterruption: (@MainActor (DictationInterruptionEvent) -> Void)?
     var currentInputID: String? { AVAudioSession.sharedInstance().currentRoute.inputs.first?.uid }
     private let logger: BugLogger
     private var engine = AVAudioEngine()
@@ -124,16 +127,10 @@ protocol DictationCapture: AnyObject {
           MainActor.assumeIsolated {
             guard let self, self.tapInstalled else { return }
             let sinceStart = ProcessInfo.processInfo.systemUptime - self.startedAt
-            self.logger(
-              "dictation_interruption",
-              DictationRules.interruptionFields(
-                sinceStart: sinceStart, type: type, reason: reason, options: options,
-                wasSuspended: wasSuspended))
-            guard type == AVAudioSession.InterruptionType.began.rawValue else { return }
-            Task { @MainActor [weak self] in
-              guard let self, self.tapInstalled else { return }
-              self.onFailure?("The microphone was interrupted. Your note is still here.", ["where": "interruption"])
-            }
+            let event = DictationInterruptionEvent(
+              sinceStart: sinceStart, type: type, reason: reason, options: options, wasSuspended: wasSuspended)
+            self.logger("dictation_interruption", event.fields)
+            self.onInterruption?(event)
           }
         })
     }

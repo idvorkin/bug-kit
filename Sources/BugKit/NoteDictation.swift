@@ -147,6 +147,13 @@ public struct DictationJoin: Equatable, Sendable {
     @Published public private(set) var processing = false
     @Published public private(set) var problem: String?
     @Published public private(set) var problemState: [String: JSONValue] = [:]
+    /// A dictation stopped for something that is not a bug (bk-983: another app, such as a dictation keyboard, took
+    /// the microphone): one line to show, which the person taps to dictate again. It is never a `problem`, so it
+    /// files no automatic report. Cleared when dictation starts again, when `stop` is called (cancel or close) and
+    /// when a fresh report begins; a restart from it that fails shows it again.
+    @Published public private(set) var notice: String?
+    /// The notice when another app takes the microphone.
+    public static let micTakenNotice = "Mic taken by another app, tap to resume"
     @Published public private(set) var microphones: [BugMicrophone] = []
     @Published public private(set) var selectedMicrophoneID: String?
 
@@ -169,6 +176,9 @@ public struct DictationJoin: Equatable, Sendable {
     private var resultTask: Task<Void, Never>?
     private var finishTask: Task<Bool, Never>?
     private var owner = UUID()
+    /// This dictation lost the microphone to another app, or is restarting after that and is not listening yet: its
+    /// failures are logged and keep the notice, and never become a `problem`.
+    private var micTaken = false
     private var typed = ""
     private var onText: (@MainActor @Sendable (String) -> Void)?
 
@@ -182,11 +192,39 @@ public struct DictationJoin: Equatable, Sendable {
       self.hostMicrophoneBusy = hostMicrophoneBusy
       selectedMicrophoneID = defaults.string(forKey: Self.microphoneKey)
       capture.onFailure = { [weak self] message, state in
+        self?.inputLost(message, state)
+      }
+      capture.onInterruption = { [weak self] event in
         guard let self, self.listening else { return }
-        // #128: the capture says where it failed (an engine reconfiguration, an interruption, an audio overflow;
-        // a route change no longer fails, #142).
-        self.fail(message, state.merging(["where": "audio_route"]) { first, _ in first })
-        Task { _ = await self.finish(why: "input_lost") }
+        switch event.action {
+        case .ignore: return
+        case .fail:
+          self.inputLost("The microphone was interrupted. Your note is still here.", ["where": "interruption"])
+        case .micTaken:
+          self.micTaken = true
+          self.notice = Self.micTakenNotice
+          self.logger("dictation_mic_taken", event.fields.merging(["where": "interruption"]) { _, fixed in fixed })
+          self.endCapture(why: "mic_taken")
+        }
+      }
+    }
+
+    private func inputLost(_ message: String, _ state: [String: JSONValue]) {
+      guard listening else { return }
+      // #128: the capture says where it failed (an engine reconfiguration, an interruption, an audio overflow;
+      // a route change no longer fails, #142).
+      fail(message, state.merging(["where": "audio_route"]) { first, _ in first })
+      endCapture(why: "input_lost")
+    }
+
+    /// Ends capture before returning, so no later capture event is heard, then drains the final words.
+    private func endCapture(why: String) {
+      listening = false; processing = true
+      capture.stop()
+      let generation = owner
+      Task {
+        guard owner == generation else { return }
+        _ = await finish(why: why)
       }
     }
 
@@ -236,6 +274,7 @@ public struct DictationJoin: Equatable, Sendable {
 
     private func start(note: String, onText: @escaping @MainActor @Sendable (String) -> Void) {
       problem = nil; problemState = [:]
+      micTaken = notice != nil; notice = nil
       owner = UUID()
       let generation = owner
       typed = note; self.onText = onText
@@ -261,7 +300,7 @@ public struct DictationJoin: Equatable, Sendable {
           guard self.owner == generation else { await backend.cancel(); return }
           guard !self.hostMicrophoneBusy() else { throw DictationPermissionError.microphoneBusy }
           let audio = try self.capture.start(preferredInputID: self.selectedMicrophoneID)
-          self.starting = false; self.listening = true
+          self.starting = false; self.listening = true; self.micTaken = false
           self.logger(
             "dictation_start",
             [
@@ -279,7 +318,7 @@ public struct DictationJoin: Equatable, Sendable {
             } catch {
               guard let self, self.owner == generation, !Task.isCancelled else { return }
               self.fail("Speech recognition stopped receiving audio", Self.fields(of: error, ["where": "audio_send"]))
-              self.stop(why: "error")
+              self.halt(why: "error")
             }
           }
           self.resultTask = Task { [weak self] in
@@ -288,18 +327,18 @@ public struct DictationJoin: Equatable, Sendable {
                 guard let self, self.owner == generation, !Task.isCancelled else { return }
                 self.onText?(DictationText.merge(before: self.typed, spoken: spoken))
               }
-              if let self, self.owner == generation, self.listening { self.stop(why: "final") }
+              if let self, self.owner == generation, self.listening { self.halt(why: "final") }
             } catch {
               guard let self, self.owner == generation, !Task.isCancelled else { return }
               self.fail("The speech service stopped unexpectedly", Self.fields(of: error, ["where": "recognizer"]))
-              self.stop(why: "error")
+              self.halt(why: "error")
             }
           }
         } catch {
           guard self.owner == generation, !Task.isCancelled else { await backend.cancel(); return }
           let message = (error as? DictationPermissionError)?.localizedDescription ?? "Voice input could not start"
           self.fail(message, Self.fields(of: error, ["where": "start", "provider": .string(backend.name)]))
-          self.stop(why: "error")
+          self.halt(why: "error")
         }
       }
     }
@@ -327,7 +366,7 @@ public struct DictationJoin: Equatable, Sendable {
         } catch {
           guard let self, self.owner == generation, !Task.isCancelled else { return false }
           self.fail("Speech recognition could not finish. Your note is still here.", ["where": "finish"])
-          self.stop(why: "error")
+          self.halt(why: "error")
           return false
         }
       }
@@ -336,7 +375,7 @@ public struct DictationJoin: Equatable, Sendable {
         try? await Task.sleep(for: .seconds(10))
         guard let self, !Task.isCancelled, self.owner == generation, self.processing else { return }
         self.fail("Speech recognition took too long. Your note is still here.", ["where": "finish_timeout"])
-        self.stop(why: "timeout")
+        self.halt(why: "timeout")
       }
       let success = await work.value
       timeout.cancel()
@@ -346,6 +385,14 @@ public struct DictationJoin: Equatable, Sendable {
 
     /// Cancel/close stops immediately, invalidates permission/network callbacks, and preserves the current note.
     public func stop(why: String) {
+      clearNotice()
+      halt(why: why)
+    }
+
+    /// A fresh report starts without the last one's notice.
+    func clearNotice() { notice = nil }
+
+    private func halt(why: String) {
       let wasBusy = busy
       owner = UUID()
       startTask?.cancel(); startTask = nil
@@ -356,6 +403,7 @@ public struct DictationJoin: Equatable, Sendable {
       let backend = provider; provider = nil
       Task { await backend?.cancel() }
       listening = false; starting = false; processing = false; refreshingMicrophones = false; onText = nil
+      micTaken = false
       if wasBusy { logger("dictation_stop", ["why": .string(why)]) }
     }
 
@@ -367,7 +415,7 @@ public struct DictationJoin: Equatable, Sendable {
     }
 
     private func complete(why: String) {
-      provider = nil; audioTask = nil; resultTask = nil; onText = nil
+      provider = nil; audioTask = nil; resultTask = nil; onText = nil; micTaken = false
       listening = false; starting = false; processing = false
       logger("dictation_stop", ["why": .string(why)])
     }
@@ -382,7 +430,7 @@ public struct DictationJoin: Equatable, Sendable {
     }
 
     private func fail(_ message: String, _ fields: [String: JSONValue]) {
-      problem = message; problemState = fields
+      if micTaken { notice = Self.micTakenNotice } else { problem = message; problemState = fields }
       logger("dictation_error", fields.merging(["message": .string(message)]) { first, _ in first })
     }
   }
