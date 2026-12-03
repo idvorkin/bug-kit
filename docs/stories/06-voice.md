@@ -88,6 +88,11 @@ Scenario: Forced mode finalizes every second
     - a service `Error` message, an unreadable reply and a dropped socket each end the session once with
       `SpeechEngineError`, whose description names no words, no reply body and no key;
     - every log line carries only counts, durations and modes.
+    - a refused key and no network have errors of their own (bead bug-uhm, Igor's answer on igor2-88g.2017), in the
+      "refused key and no network" commit: `SpeechSocketFailureTests` refuse a real URLSession WebSocket with HTTP 401
+      and 403 from a local server. Once connected, every later drop is a lost connection, whatever the cause (Larry,
+      2026-12-02, igor2-88g.2014; Igor decided only that the two errors are separate): the same tests drop a real
+      WebSocket that a local server accepted, before and after a message. Not yet run: Deepgram itself refusing a key, and a phone with no network.
 
 #### Use Case:
 - **As someone** who stops talking and expects my last sentence to land
@@ -111,4 +116,15 @@ Scenario: Failures carry nothing private
   Given a service error, an unreadable reply or a dropped connection
   When the session ends
   Then its error and its log lines name no words, no reply body and no key
+
+Scenario: A refused key and no network are told apart
+  Given the service refuses the key, or the device has no network, before the session has connected
+  When the session ends
+  Then a refused key and no network each have an error of their own, apart from a connection that was lost
+  And the error and the log lines name only which one it was: no key, address, reply body or words
+
+Scenario: A connection that was made and then lost is a lost connection
+  Given a session that has connected
+  When the connection is lost, whatever the cause, even the device losing its network
+  Then the session ends with the lost-connection error, not the refused-key or no-network one
 ```

@@ -216,9 +216,10 @@ public actor DeepgramSpeechEngine: SpeechEngine {
     do {
       try await socket.send(message)
     } catch {
-      end(.failure(SpeechEngineError.connectionLost), session: session)
+      let failure = error as? SpeechEngineError ?? .connectionLost
+      end(.failure(failure), session: session)
       try session.outcome?.get()
-      throw SpeechEngineError.connectionLost
+      throw failure
     }
   }
 
@@ -236,7 +237,7 @@ public actor DeepgramSpeechEngine: SpeechEngine {
     while session.outcome == nil {
       let message: SpeechSocketMessage
       do { message = try await socket.receive() } catch {
-        end(.failure(SpeechEngineError.connectionLost), session: session)
+        end(.failure(error as? SpeechEngineError ?? .connectionLost), session: session)
         return
       }
       guard session.outcome == nil else { return }

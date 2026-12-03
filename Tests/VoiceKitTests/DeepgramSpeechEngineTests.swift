@@ -209,6 +209,19 @@ final class DeepgramSpeechEngineTests: XCTestCase {
     }
   }
 
+  func testARefusedKeyAndNoNetworkReachTheStreamAndTheLogByName() async throws {
+    for expected in [SpeechEngineError.credentialRejected, .noNetwork] {
+      let log = LogBox()
+      let socket = FakeSpeechSocket(failAtEnd: expected)
+      let stream = try await engine(socket, log: log).start { .apiKey(secretKey) }
+      do { for try await _ in stream {}; XCTFail() } catch { XCTAssertEqual(error as? SpeechEngineError, expected) }
+      let logged = log.all.filter { $0.0 == "speech.error" }
+      XCTAssertEqual(logged.count, 1)
+      XCTAssertEqual(logged.first?.1["kind"], .mode("\(expected)"))
+      assertNothingPrivate(in: log, words: [])
+    }
+  }
+
   func testForcedModeInterleavesFinalizeWithAudioAndStopsAtCloseStream() async throws {
     let finalize = SpeechSocketMessage.string(#"{"type":"Finalize"}"#)
     let socket = FakeSpeechSocket(afterClose: [metadata])
