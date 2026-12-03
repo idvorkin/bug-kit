@@ -1,0 +1,32 @@
+// Must compile in Swift 6 mode: a step's body uses its caller's own state.
+import BugKitTracing
+
+final class Result { var value = 0 }
+
+@MainActor
+final class Screen {
+  var count = 0
+  func load() async {}
+  func launch() async {
+    await Tracing.shared.trace("launch") { _ in
+      count += 1
+      await load()
+    }
+  }
+  func result() async -> Result {
+    await Tracing.shared.trace("result") { _ in
+      count += 1
+      return Result()
+    }
+  }
+}
+
+actor Store {
+  var count = 0
+  func save() async {
+    await Tracing.shared.trace("save") { span in
+      count += 1
+      span.set(.itemCount, .int(count))
+    }
+  }
+}

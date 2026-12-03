@@ -82,6 +82,8 @@ jobs:
           fi
           cat "$out/ui-error.txt"
           grep -q "unavailable in application extensions for iOS" "$out/ui-error.txt"
+      - name: BugKitTracing builds for an app extension, and text made at run time can't go into a trace
+        run: bash scripts/check-tracing.sh
       - name: VoiceKit builds for an app extension (keyboard) and an app
         run: |
           set -eu

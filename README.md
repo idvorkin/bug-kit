@@ -84,6 +84,8 @@ Rich diagnostics are on by default: each report gets recent interaction breadcru
 
 See [integration](docs/integration.md) for context, extra files, dictation, simulator hooks and What's new. Dictation is off by default; Apple Speech requires speech and microphone usage descriptions in Info.plist; a cloud provider needs the microphone description. Set `BugKitCommit` in Info.plist to include the app’s commit in reports.
 
+BugKitTracing, another library in the package, times steps and slow frames and sends them to a trace viewer. It is off until an app gives it an address ([docs/integration.md](docs/integration.md#bugkittracing-where-the-time-went)).
+
 VoiceKit, the package's second library, turns speech into words for apps and keyboard extensions (no UI, nothing
 from BugKit): see [docs/integration.md](docs/integration.md#voicekit-speech-to-words-in-an-app-or-a-keyboard).
 
@@ -318,7 +320,7 @@ for script in scripts/*.sh; do bash -n "$script"; done
 
 On Linux, `just test-linux` (`scripts/test-linux.sh` says what it needs) runs the host tests that need no Apple framework, then cross-builds the package and its tests for macOS, iOS and the simulator with a Darwin Swift SDK. It does not replace `swift test` on the Mac.
 
-Swift tests cover storage, concurrent writes, report flow, dictation merging and the dictation controller, logs, crashes, What's new and VoiceKit's speech engine. Python tests cover listener parsing, deduplication, independent crash discovery, evidence retries, doctor/status JSON and deployment commands with fake tools.
+Swift tests cover storage, concurrent writes, report flow, dictation merging and the dictation controller, logs, crashes, What's new, VoiceKit's speech engine and tracing. Python tests cover listener parsing, deduplication, independent crash discovery, evidence retries, doctor/status JSON and deployment commands with fake tools.
 
 With XcodeGen and a selected iOS simulator, run `scripts/test-ios-diagnostics.sh <simulator-udid>` to check accessibility redaction, traversal limits and control capture. With `xcbeautify` installed (`brew install xcbeautify`) the console shows its summary; without it, the raw output. The whole xcodebuild output is kept in `DerivedData/BugKitDiagnostics/test.log` (or `$BUG_KIT_TEST_LOG`), and the exit status is xcodebuild's.
 
@@ -332,6 +334,7 @@ xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -target arm64-apple-ios1
   -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -I "$modules" Sources/BugKit/*.swift
 xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -application-extension -target arm64-apple-ios17.0 \
   -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Sources/VoiceKit/*.swift
+bash scripts/check-tracing.sh  # BugKitTracing: builds for an extension, and refuses text made at run time
 ```
 
 For device verification, shake, save with “Log it and another,” then save a second note. Confirm the listener receives two reports with their evidence. Record whether a fix was verified on the host, in a simulator or on a device; see the [test ladder](docs/ops/test-ladder.md).

@@ -1,0 +1,6 @@
+// Must not compile (story 073): text made while the app runs can't go into a trace.
+import BugKitTracing
+
+func refused(_ message: String, _ span: TraceSpan) {
+  span.set(.outcome, .word(message))
+}
