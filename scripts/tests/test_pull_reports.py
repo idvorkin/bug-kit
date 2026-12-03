@@ -94,6 +94,23 @@ def test_no_report_yet_still_pulls_logs_and_crashes(tmp_path):
     assert (out / "crashes/crash-1.json").exists()
     assert "not reachable" not in run.stdout
     assert "no bugs.jsonl" in run.stdout
+    assert "1 logs, 0 reports, 1 crash files" in run.stdout
+    assert run.stderr == ""
+
+
+@pytest.mark.parametrize("args", [["demo"], ["--check", "demo"]])
+def test_reports_saved_by_an_earlier_pull_do_not_count_once_the_device_has_none(tmp_path, args):
+    env, out = setup(tmp_path, {"tracker": {"kind": "github", "repo": "owner/demo"}})
+    first = subprocess.run([str(SCRIPT), "demo"], capture_output=True, text=True, env=env)
+    assert "1 reports" in first.stdout
+    saved = (out / "bugs.jsonl").read_text()
+    (tmp_path / "containers/appDataContainer/com.example.demo/Documents/bugs.jsonl").unlink()
+    answer_missing_with(tmp_path, NO_FILE_NODE)
+    run = subprocess.run([str(SCRIPT), *args], capture_output=True, text=True, env=env)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "2026-10-10T15:00:00.000Z" not in run.stdout
+    assert ("no unfiled reports" if "--check" in args else "1 logs, 0 reports") in run.stdout
+    assert (out / "bugs.jsonl").read_text() == saved
 
 
 def test_a_locked_device_is_still_skipped_as_not_reachable(tmp_path):

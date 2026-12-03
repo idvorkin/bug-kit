@@ -312,7 +312,8 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Given:** a device in reach whose app has logs or a crash file but no bug report yet
 - **When:** pull-reports pulls it
 - **Then:** its logs and crash files land, and the line says there is no report yet; only a device that can't be read
-  is called not reachable
+  is called not reachable. Reports saved on the Mac by an earlier pull stay there, but are not counted, shown or
+  listed as new
 
 - **Given:** `--dest` without an app, `--dest` with `--check`, or an unknown option
 - **When:** pull-reports runs
