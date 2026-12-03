@@ -1,9 +1,13 @@
 """Exercise the listener's inbox and status protocols through inbox-monitor.sh under /bin/bash."""
 
+import fcntl
 import json
 import os
+import pty
 import select
+import signal
 import subprocess
+import termios
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -56,6 +60,13 @@ def watch(state: Path, *args: str, stdout=subprocess.PIPE, **overrides):
 def read_line(p) -> str:
     assert select.select([p.stdout], [], [], 5)[0], "monitor did not emit a line"
     return p.stdout.readline().rstrip("\n")
+
+
+def wait_for(path: Path):
+    deadline = time.monotonic() + 5
+    while not path.is_file():
+        assert time.monotonic() < deadline, f"{path.name} never appeared"
+        time.sleep(0.025)
 
 
 def wait_for_contents(path: Path, expected: str):
@@ -194,3 +205,60 @@ def test_invalid_interval_uses_default_and_shutdown_stops_sleep(tmp_path):
         assert "since the last poll activity (every 300s)" in read_line(p)
         wait_for_contents(slept, "300")
         assert stop(p) == []
+
+
+def test_a_helper_that_ignores_term_does_not_hang_shutdown(tmp_path):
+    # bug-kit #165: shutdown is bounded, and what ignores TERM gets KILL.
+    status(tmp_path)
+    tail = tmp_path / "tail"
+    started = tmp_path / "started"
+    tail.write_text(f"#!/bin/bash\ntrap '' TERM\necho $$ > \"{started}.new\"\nmv \"{started}.new\" \"{started}\"\n"
+                    'exec /usr/bin/tail "$@"\n')
+    tail.chmod(0o755)
+    with watch(tmp_path, "demo", PATH=f"{tmp_path}:{os.environ['PATH']}") as p:
+        wait_for(started)
+        pid = int(started.read_text())
+        try:
+            assert stop(p) == []
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+        finally:
+            try:
+                os.kill(pid, 9)
+            except ProcessLookupError:
+                pass
+
+
+def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
+    status(tmp_path)
+    tail = tmp_path / "tail"
+    started = tmp_path / "started"
+    tail.write_text(f"#!/bin/bash\necho $$ > \"{started}.new\"\nmv \"{started}.new\" \"{started}\"\n"
+                    'exec /usr/bin/tail "$@"\n')
+    tail.chmod(0o755)
+    env = {**os.environ, "BUGS_STATE": str(tmp_path), "BUGS_EVERY": "",
+           "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    master, slave = pty.openpty()
+    modes = termios.tcgetattr(slave)
+    modes[3] &= ~termios.ECHO
+    termios.tcsetattr(slave, termios.TCSANOW, modes)
+    p = subprocess.Popen(["/bin/bash", str(SCRIPT), "demo"], stdin=slave, stdout=subprocess.PIPE, stderr=slave,
+                         text=True, env=env, start_new_session=True,
+                         preexec_fn=lambda: fcntl.ioctl(2, termios.TIOCSCTTY, 0))
+    os.close(slave)
+    try:
+        wait_for(started)
+        pid = int(started.read_text())
+        time.sleep(1)
+        os.write(master, b"\x03")
+        out, _ = p.communicate(timeout=5)
+        assert p.returncode == 0
+        assert out == ""
+        with pytest.raises(ProcessLookupError):
+            os.killpg(pid, 0)
+    finally:
+        if p.poll() is None:
+            p.send_signal(signal.SIGTERM)
+            p.wait(timeout=5)
+        p.stdout.close()
+        os.close(master)

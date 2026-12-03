@@ -89,12 +89,25 @@ read_inbox() {
   return 2
 }
 
+# Stops every helper this shell started (bash's own job list, so one started a moment ago counts too) and its group.
+# A process being created while its group is signalled can miss the signal, so each group is signalled until it is
+# empty: TERM for up to 2 s, then KILL for up to 2 s, then it gives up rather than hang (#165).
 cleanup() {
-  local pid
-  for pid in "${TAIL:-}" "${READER:-}" "${WATCH:-}"; do
-    [ -n "$pid" ] && kill -TERM -- "-$pid" 2>/dev/null
+  local pid left signal until
+  exec 2>/dev/null  # bash announces each helper it sees stopped
+  for signal in TERM KILL; do
+    until=$((SECONDS + 2))
+    while true; do
+      left=
+      for pid in $helpers $(jobs -p); do
+        case " $helpers " in *" $pid "*) ;; *) helpers="$helpers $pid" ;; esac
+        kill "-$signal" -- "-$pid" 2>/dev/null && left=1
+      done
+      [ -n "$left" ] || break 2
+      [ "$SECONDS" -lt "$until" ] || break
+      /bin/sleep 0.05
+    done
   done
-  wait 2>/dev/null
   rm -rf "$scratch"
 }
 
@@ -102,8 +115,11 @@ INBOX="$STATE/inbox.jsonl"
 MARK="$STATE/monitor${APP:+-$APP}.lines"
 mkdir -p "$STATE" && touch "$INBOX" || exit 2
 scratch=$(mktemp -d "$STATE/.monitor.XXXXXX") || exit 2
+helpers= stopping=
 trap cleanup EXIT
-trap 'exit 0' TERM INT
+# Only noted here, and acted on between commands: exiting inside the handler could land between starting a helper and
+# knowing about it, and a signal just before `wait` would be lost until the helper ended (#165).
+trap 'stopping=1' TERM INT
 if [ -e "$MARK" ]; then
   if ! read -r read_lines <"$MARK" || ! [[ "$read_lines" =~ ^(0|[1-9][0-9]{0,17})$ ]]; then
     echo "inbox-monitor: invalid checkpoint $MARK" >&2
@@ -118,9 +134,12 @@ fi
 mkfifo "$scratch/inbox" || exit 2
 set -m
 tail -n "+$((read_lines + 1))" -f "$INBOX" >"$scratch/inbox" &
-TAIL=$!
 read_inbox <"$scratch/inbox" &
 READER=$!
 watch_listener &
-WATCH=$!
+set +m
+while [ -z "$stopping" ] && kill -0 "$READER" 2>/dev/null; do
+  /bin/sleep 0.5
+done
+[ -z "$stopping" ] || exit 0
 wait "$READER" 2>/dev/null

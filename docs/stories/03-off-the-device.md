@@ -323,6 +323,10 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **When:** `inbox-monitor.sh <app>` is watching, or is armed again
 - **Then:** it prints one `filed …` line for it, and none for other apps
 
+- **Given:** a running `inbox-monitor.sh`
+- **When:** it is told to stop (TERM or INT), even just after it started
+- **Then:** it and everything it started are gone within a few seconds, and a helper that ignores TERM is killed (#165)
+
 - **Given:** the listener stops polling, fails its last poll or has no status
 - **When:** the monitor checks it
 - **Then:** it prints `listener_stale`, `listener_error` or `listener_missing` once, and `listener_ok` when it is back
