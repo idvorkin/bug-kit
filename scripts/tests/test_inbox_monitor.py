@@ -5,8 +5,10 @@ import json
 import os
 import pty
 import select
+import shutil
 import signal
 import subprocess
+import sys
 import termios
 import time
 from contextlib import contextmanager
@@ -46,7 +48,7 @@ def filed(state: Path, app: str, note: str, kind: str = "report"):
 @contextmanager
 def watch(state: Path, *args: str, stdout=subprocess.PIPE, **overrides):
     env = {**os.environ, "BUGS_STATE": str(state), "BUGS_EVERY": "", **overrides}
-    p = subprocess.Popen(["/bin/bash", str(SCRIPT), *args], stdout=stdout, text=True, env=env)
+    p = subprocess.Popen(["/bin/bash", str(SCRIPT), *args], stdout=stdout, bufsize=0, env=env)
     try:
         yield p
     finally:
@@ -59,7 +61,7 @@ def watch(state: Path, *args: str, stdout=subprocess.PIPE, **overrides):
 
 def read_line(p) -> str:
     assert select.select([p.stdout], [], [], 5)[0], "monitor did not emit a line"
-    return p.stdout.readline().rstrip("\n")
+    return p.stdout.readline().decode().rstrip("\n")
 
 
 def wait_for(path: Path):
@@ -72,7 +74,8 @@ def wait_for(path: Path):
 def wait_for_contents(path: Path, expected: str):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        if path.is_file() and path.read_text().strip() == expected:
+        # A checkpoint's first line is the count.
+        if path.is_file() and path.read_text().split("\n")[0].strip() == expected:
             return
         time.sleep(0.025)
     pytest.fail(f"{path.name} never reached {expected}")
@@ -82,7 +85,7 @@ def stop(p) -> list[str]:
     p.terminate()
     out, _ = p.communicate(timeout=5)
     assert p.returncode == 0
-    return out.splitlines()
+    return out.decode().splitlines()
 
 
 def test_quiet_watches_replay_independently_for_named_all_and_every_app(tmp_path):
@@ -210,11 +213,11 @@ def test_invalid_interval_uses_default_and_shutdown_stops_sleep(tmp_path):
 def test_a_helper_that_ignores_term_does_not_hang_shutdown(tmp_path):
     # bug-kit #165: shutdown is bounded, and what ignores TERM gets KILL.
     status(tmp_path)
-    tail = tmp_path / "tail"
+    helper = tmp_path / "python3"
     started = tmp_path / "started"
-    tail.write_text(f"#!/bin/bash\ntrap '' TERM\necho $$ > \"{started}.new\"\nmv \"{started}.new\" \"{started}\"\n"
-                    'exec /usr/bin/tail "$@"\n')
-    tail.chmod(0o755)
+    helper.write_text(f"#!/bin/bash\ntrap '' TERM\necho $$ > \"{started}.new\"\nmv \"{started}.new\" \"{started}\"\n"
+                    f'exec "{sys.executable}" "$@"\n')
+    helper.chmod(0o755)
     with watch(tmp_path, "demo", PATH=f"{tmp_path}:{os.environ['PATH']}") as p:
         wait_for(started)
         pid = int(started.read_text())
@@ -231,11 +234,11 @@ def test_a_helper_that_ignores_term_does_not_hang_shutdown(tmp_path):
 
 def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
     status(tmp_path)
-    tail = tmp_path / "tail"
+    helper = tmp_path / "python3"
     started = tmp_path / "started"
-    tail.write_text(f"#!/bin/bash\necho $$ > \"{started}.new\"\nmv \"{started}.new\" \"{started}\"\n"
-                    'exec /usr/bin/tail "$@"\n')
-    tail.chmod(0o755)
+    helper.write_text(f"#!/bin/bash\necho $$ > \"{started}.new\"\nmv \"{started}.new\" \"{started}\"\n"
+                    f'exec "{sys.executable}" "$@"\n')
+    helper.chmod(0o755)
     env = {**os.environ, "BUGS_STATE": str(tmp_path), "BUGS_EVERY": "",
            "PATH": f"{tmp_path}:{os.environ['PATH']}"}
     master, slave = pty.openpty()
@@ -262,3 +265,226 @@ def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
             p.wait(timeout=5)
         p.stdout.close()
         os.close(master)
+
+
+def line(note: str) -> str:
+    return json.dumps({"app": "demo", "key": note, "kind": "report", "device": "phone", "ref": "https://x/1",
+                       "note": note}) + "\n"
+
+
+def lines(*notes: str) -> str:
+    return "".join(line(note) for note in notes)
+
+
+def shown(note: str) -> str:
+    return f"filed report phone https://x/1 {note}"
+
+
+def count_is(state: Path, expected: int):
+    wait_for_contents(state / "monitor-demo.lines", str(expected))
+
+
+def read_up_to(state: Path, *notes: str):
+    """A monitor that has shown these notes and stopped."""
+    status(state)
+    with watch(state, "demo") as p:
+        count_is(state, 0)
+        for note in notes:
+            filed(state, "demo", note)
+        assert [read_line(p) for _ in notes] == [shown(note) for note in notes]
+        count_is(state, len(notes))
+        assert stop(p) == []
+
+
+@pytest.mark.parametrize("kept", [("new",), ("a", "new"), ("c", "new"), ("a", "b", "c", "new")])
+def test_an_inbox_shortened_or_rewritten_while_not_watching_misses_and_repeats_nothing(tmp_path, kept):
+    # bug-5mh case 1: the checkpoint said 3 lines, so a shorter inbox's line was never shown.
+    read_up_to(tmp_path, "a", "b", "c")
+    (tmp_path / "inbox.jsonl").write_text(lines(*kept))
+    with watch(tmp_path, "demo") as p:
+        assert read_line(p) == shown("new")
+        count_is(tmp_path, len(kept))
+        filed(tmp_path, "demo", "later")
+        assert read_line(p) == shown("later")
+        count_is(tmp_path, len(kept) + 1)
+        assert stop(p) == []
+    with watch(tmp_path, "demo") as p:
+        count_is(tmp_path, len(kept) + 1)
+        time.sleep(1)
+        assert stop(p) == []
+
+
+def test_an_older_checkpoint_past_the_end_starts_at_the_top(tmp_path):
+    status(tmp_path)
+    (tmp_path / "monitor-demo.lines").write_text("5\n")
+    (tmp_path / "inbox.jsonl").write_text(lines("only"))
+    with watch(tmp_path, "demo") as p:
+        assert read_line(p) == shown("only")
+        count_is(tmp_path, 1)
+        assert stop(p) == []
+
+
+@pytest.mark.parametrize("how", ["replaced", "cut in place"])
+@pytest.mark.parametrize("kept", [("new",), ("a", "new"), ("c", "new"), ("x", "y", "z", "new")])
+def test_an_inbox_changed_while_watching_misses_and_repeats_nothing(tmp_path, how, kept):
+    # bug-5mh cases 2 and 3: a replaced inbox went quiet for good, one cut in place was shown again from the top.
+    status(tmp_path)
+    inbox = tmp_path / "inbox.jsonl"
+    with watch(tmp_path, "demo") as p:
+        count_is(tmp_path, 0)
+        for note in ("a", "b", "c"):
+            filed(tmp_path, "demo", note)
+        assert [read_line(p) for _ in range(3)] == [shown("a"), shown("b"), shown("c")]
+        if how == "replaced":
+            (tmp_path / "next").write_text(lines(*kept))
+            (tmp_path / "next").replace(inbox)
+        else:
+            inbox.write_text(lines(*kept))
+        fresh = [note for note in kept if note not in ("a", "b", "c")]
+        assert [read_line(p) for _ in fresh] == [shown(note) for note in fresh]
+        count_is(tmp_path, len(kept))
+        filed(tmp_path, "demo", "later")
+        assert read_line(p) == shown("later")
+        count_is(tmp_path, len(kept) + 1)
+        assert stop(p) == []
+
+
+def test_a_line_still_being_written_is_shown_once_when_it_is_whole(tmp_path):
+    status(tmp_path)
+    with watch(tmp_path, "demo") as p:
+        count_is(tmp_path, 0)
+        with (tmp_path / "inbox.jsonl").open("a") as f:
+            f.write(line("half")[:20])
+            f.flush()
+            assert not select.select([p.stdout], [], [], 1.5)[0]
+            f.write(line("half")[20:])
+        assert read_line(p) == shown("half")
+        assert stop(p) == []
+
+
+CHANGES = {
+    "rebuilt with the new line on top": [("new", "a", "b", "c")],
+    "reordered": [("c", "new", "a", "b", "b2")],
+    "a middle line changed": [("a", "new", "c")],
+    "emptied, then restored": [(), ("a", "b", "c", "new")],
+    "shortened, then restored": [("b",), ("new", "a", "b", "c")],
+}
+
+
+@pytest.mark.parametrize("watching", [True, False])
+@pytest.mark.parametrize("change", CHANGES)
+def test_a_line_is_new_by_its_id_and_not_by_its_place(tmp_path, change, watching):
+    inbox = tmp_path / "inbox.jsonl"
+    steps = CHANGES[change]
+    fresh = [shown(note) for note in steps[-1] if note not in ("a", "b", "c")]
+    read_up_to(tmp_path, "a", "b", "c")
+    if watching:
+        with watch(tmp_path, "demo") as p:
+            for kept in steps[:-1]:
+                inbox.write_text(lines(*kept))
+                count_is(tmp_path, len(kept))
+            inbox.write_text(lines(*steps[-1]))
+            assert [read_line(p) for _ in fresh] == fresh
+            count_is(tmp_path, len(steps[-1]))
+            assert stop(p) == []
+    else:
+        for kept in steps:
+            inbox.write_text(lines(*kept))
+            with watch(tmp_path, "demo") as p:
+                got = [read_line(p) for _ in fresh] if kept == steps[-1] else []
+                count_is(tmp_path, len(kept))
+                assert got + stop(p) == (fresh if kept == steps[-1] else [])
+    filed(tmp_path, "demo", "later")
+    with watch(tmp_path, "demo") as p:
+        assert read_line(p) == shown("later")
+        count_is(tmp_path, len(steps[-1]) + 1)
+        assert stop(p) == []
+
+
+def test_the_id_is_the_bundle_or_the_app_and_the_key(tmp_path):
+    read_up_to(tmp_path, "a")
+    record = {"app": "demo", "key": "k1", "kind": "report", "device": "phone", "ref": "https://x/1", "note": "same"}
+    records = [
+        {**record},
+        {**record, "key": "k2"},
+        {**record, "bundle": "one"},
+        {**record, "bundle": "two"},
+        {**record, "bundle": "two", "note": "same id, other text"},
+    ]
+    with watch(tmp_path, "demo") as p:
+        (tmp_path / "inbox.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records) + lines("a"))
+        count_is(tmp_path, 6)
+        assert stop(p) == [shown("same")] * 4
+    append(tmp_path, {**record, "note": "appended again"})
+    with watch(tmp_path, "demo") as p:
+        count_is(tmp_path, 7)
+        append(tmp_path, {**record, "note": "and while watching"})
+        filed(tmp_path, "demo", "last")
+        assert read_line(p) == shown("last")
+        count_is(tmp_path, 9)
+        assert stop(p) == []
+
+
+def long_inbox(state: Path) -> list[str]:
+    """A count-only checkpoint over 600 lines, taken over by a monitor that has stopped."""
+    status(state)
+    notes = [f"n{number}" for number in range(600)]
+    (state / "inbox.jsonl").write_text(lines(*notes))
+    mark = state / "monitor-demo.lines"
+    mark.write_text("600\n")
+    with watch(state, "demo") as p:
+        deadline = time.monotonic() + 5
+        while mark.read_text() == "600\n":
+            assert time.monotonic() < deadline, "the old checkpoint was not taken over"
+            time.sleep(0.025)
+        assert stop(p) == []
+    return notes
+
+
+def test_a_restart_on_more_than_500_lines_replays_nothing(tmp_path):
+    long_inbox(tmp_path)
+    for number in (601, 602):
+        filed(tmp_path, "demo", f"new{number}")
+        with watch(tmp_path, "demo") as p:
+            assert read_line(p) == shown(f"new{number}")
+            count_is(tmp_path, number)
+            time.sleep(1)
+            assert stop(p) == []
+    with watch(tmp_path, "demo") as p:
+        time.sleep(1.5)
+        count_is(tmp_path, 602)
+        assert stop(p) == []
+
+
+def test_a_rewrite_of_more_than_500_lines_repeats_only_those_no_longer_remembered(tmp_path):
+    notes = long_inbox(tmp_path)
+    (tmp_path / "next").write_text(lines("new", *notes))
+    (tmp_path / "next").replace(tmp_path / "inbox.jsonl")
+    with watch(tmp_path, "demo") as p:
+        got = [read_line(p) for _ in range(101)]
+        assert got == [shown("new"), *(shown(note) for note in notes[:100])]
+        count_is(tmp_path, 601)
+        assert stop(p) == []
+    with watch(tmp_path, "demo") as p:
+        time.sleep(1.5)
+        assert stop(p) == []
+
+
+def test_stopping_partway_through_a_long_rewrite_still_shows_every_line_not_remembered(tmp_path):
+    notes = long_inbox(tmp_path)
+    (tmp_path / "inbox.jsonl").write_text(lines("new", *notes))
+    slow = tmp_path / "jq"
+    slow.write_text(f'#!/bin/bash\n/bin/sleep 0.05\nexec "{shutil.which("jq")}" "$@"\n')
+    slow.chmod(0o755)
+    with watch(tmp_path, "demo", PATH=f"{tmp_path}:{os.environ['PATH']}") as p:
+        got = [read_line(p) for _ in range(20)]
+        got += stop(p)
+    assert len(got) < 101, "it was not stopped partway"
+    expected = {shown("new"), *(shown(note) for note in notes[:100])}
+    with watch(tmp_path, "demo") as p:
+        while not expected <= set(got):
+            got.append(read_line(p))
+        count_is(tmp_path, 601)
+        got += stop(p)
+    assert set(got) == expected
+    assert len(got) <= 102

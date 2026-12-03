@@ -15,9 +15,11 @@
 #   listener_error <text>   its last completed poll failed or recorded errors (reaching no device is not an error)
 #   listener_ok             back after any of those
 # A dead or failing listener must not look like a quiet phone. The lines this monitor has read are kept in
-# <state>/monitor-<app>.lines or <state>/monitor.lines, so a re-arm replays what was filed while no monitor ran.
-# With no marker it starts at the end. BUGS_STATE points at another state folder and BUGS_EVERY sets the listener
-# check's seconds (tests).
+# <state>/monitor-<app>.lines or <state>/monitor.lines (the count, the last lines' ids, a hash of what was read), so a
+# re-arm replays what was filed while no monitor ran. In an inbox that was shortened, replaced or rewritten, every line
+# whose id is not among the last 500 remembered is shown once, wherever it is, so a report older than those can be shown
+# again (inbox-follow.py). With no marker it starts at the end. BUGS_STATE points at another state folder and BUGS_EVERY
+# sets the listener check's seconds (tests).
 set -uo pipefail
 STATE="${BUGS_STATE:-$HOME/tmp/agent/bugs}"
 APP=${1:-}
@@ -26,6 +28,7 @@ if [ "$#" -gt 1 ] || [[ "$APP" == -* || "$APP" == */* ]]; then
   exit 64
 fi
 command -v jq >/dev/null || { echo "inbox-monitor: jq is required" >&2; exit 2; }
+command -v python3 >/dev/null || { echo "inbox-monitor: python3 is required" >&2; exit 2; }
 
 listener_state() {
   local status="$STATE/status.json"
@@ -67,24 +70,35 @@ watch_listener() {
 }
 
 save_mark() {
-  printf '%s\n' "$1" >"$scratch/lines" && mv -f "$scratch/lines" "$MARK"
+  printf '%s\n%s\n%s\n' "$1" "${2:-}" "${3:-}" >"$scratch/lines" && mv -f "$scratch/lines" "$MARK"
 }
 
 read_inbox() {
   set +m
-  local line text
+  local line text count read_hash id ids=
   while IFS= read -r line; do
+    count=${line%%$'\t'*}
+    line=${line#*$'\t'}
+    read_hash=${line%%$'\t'*}
+    line=${line#*$'\t'}
+    id=${line%%$'\t'*}
+    line=${line#*$'\t'}
+    if [ "$id" = - ]; then
+      ids=$line
+      save_mark "$count" "$ids" "$read_hash" || return 2
+      continue
+    fi
     text=$(jq -r --arg app "$APP" \
       'objects | select(has("key") and ($app == "" or .app == $app))
        | "filed \(if $app == "" then "\(.app) " else "" end)\(.kind) \(.device) \(.ref // "no-ref") \(.note // "" | gsub("[\r\n]"; " "))"' \
       <<<"$line")
     case $? in
       0) if [ -n "$text" ]; then printf '%s\n' "$text" || return 2; fi ;;
-      2|5) echo "skip inbox line $((read_lines + 1)): unreadable (${line:0:60})" >&2 ;;
+      2|5) echo "skip inbox line $count: unreadable (${line:0:60})" >&2 ;;
       *) return 2 ;;
     esac
-    read_lines=$((read_lines + 1))
-    save_mark "$read_lines" || return 2
+    ids="${ids:+$ids }$id"
+    save_mark "$count" "$ids" "$read_hash" || return 2
   done
   return 2
 }
@@ -133,7 +147,7 @@ fi
 
 mkfifo "$scratch/inbox" || exit 2
 set -m
-tail -n "+$((read_lines + 1))" -f "$INBOX" >"$scratch/inbox" &
+python3 "$(dirname "$0")/inbox-follow.py" "$INBOX" "$MARK" >"$scratch/inbox" &
 read_inbox <"$scratch/inbox" &
 READER=$!
 watch_listener &

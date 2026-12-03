@@ -63,7 +63,9 @@ Give a check like this a stable, machine-readable line. CG's monitor matched `ne
 `filed <kind> <device> <issue url> <note>` for each delivery record the listener appends to `inbox.jsonl` for that
 app (with no app, every app's, each line naming its app), replays deliveries that landed while no monitor ran, and says
 `listener_stale`/`listener_missing`/`listener_error`/`listener_ok` when the listener's health changes. A phone that is away
-is not an error. An app's `bugs-monitor` recipe can be one line: `"$KIT/scripts/inbox-monitor.sh" <app>`.
+is not an error. A report it remembers is not shown again. After the inbox is shortened, replaced or rewritten, an older
+report can repeat; the [script's header](../../scripts/inbox-monitor.sh) says how it remembers. It needs `jq` and `python3`.
+An app's `bugs-monitor` recipe can be one line: `"$KIT/scripts/inbox-monitor.sh" <app>`.
 
 ## Filing once
 
