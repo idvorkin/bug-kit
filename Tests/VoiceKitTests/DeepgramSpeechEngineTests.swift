@@ -229,8 +229,8 @@ final class DeepgramSpeechEngineTests: XCTestCase {
     XCTAssertEqual(engine.name, "deepgram-forced")
     _ = try await engine.start { .apiKey(secretKey) }
     for round in 0..<3 {
-      let before = await socket.finalizeCount
       try await engine.appendAudio(Data(repeating: UInt8(round), count: 320))
+      let before = await socket.finalizeCount
       for _ in 0..<500 {
         if await socket.finalizeCount > before { break }
         try await Task.sleep(for: .milliseconds(10))
