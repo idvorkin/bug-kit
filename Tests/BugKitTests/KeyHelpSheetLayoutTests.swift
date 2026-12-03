@@ -57,6 +57,8 @@
     /// The sheet's pixels after scrolling as far down as it goes.
     static func bottom(_ table: KeyHelpTable, _ size: CGSize) throws -> Data {
       let host = host(table, size)
+      // Let the list take its final height before its end is worked out.
+      RunLoop.main.run(until: Date().addingTimeInterval(0.2))
       // No scroll view when every row fits.
       if let scroll = scroll(in: host) {
         let document = try #require(scroll.documentView)
@@ -66,6 +68,11 @@
       }
       host.layoutSubtreeIfNeeded()
       RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+      if let scroll = scroll(in: host), let document = scroll.documentView {
+        let clip = scroll.contentView.bounds
+        let end = document.isFlipped ? max(0, document.frame.height - clip.height) : 0
+        try #require(abs(clip.minY - end) < 1, "not at the end: document \(document.frame), clip \(clip), end \(end)")
+      }
       let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
       host.cacheDisplay(in: host.bounds, to: image)
       return try #require(image.tiffRepresentation)
