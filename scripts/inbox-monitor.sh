@@ -91,19 +91,22 @@ read_inbox() {
 
 # Stops every helper this shell started (bash's own job list, so one started a moment ago counts too) and its group.
 # A process being created while its group is signalled can miss the signal, so each group is signalled until it is
-# empty: TERM for about 2 s, then KILL for about 1 s, then it gives up rather than hang (#165).
+# empty: TERM for up to 2 s, then KILL for up to 2 s, then it gives up rather than hang (#165).
 cleanup() {
-  local round pid left signal=TERM
+  local pid left signal until
   exec 2>/dev/null  # bash announces each helper it sees stopped
-  for round in {1..60}; do
-    [ "$round" -le 40 ] || signal=KILL
-    left=
-    for pid in $helpers $(jobs -p); do
-      case " $helpers " in *" $pid "*) ;; *) helpers="$helpers $pid" ;; esac
-      kill "-$signal" -- "-$pid" 2>/dev/null && left=1
+  for signal in TERM KILL; do
+    until=$((SECONDS + 2))
+    while true; do
+      left=
+      for pid in $helpers $(jobs -p); do
+        case " $helpers " in *" $pid "*) ;; *) helpers="$helpers $pid" ;; esac
+        kill "-$signal" -- "-$pid" 2>/dev/null && left=1
+      done
+      [ -n "$left" ] || break 2
+      [ "$SECONDS" -lt "$until" ] || break
+      /bin/sleep 0.05
     done
-    [ -n "$left" ] || break
-    /bin/sleep 0.05
   done
   rm -rf "$scratch"
 }
@@ -134,6 +137,7 @@ tail -n "+$((read_lines + 1))" -f "$INBOX" >"$scratch/inbox" &
 read_inbox <"$scratch/inbox" &
 READER=$!
 watch_listener &
+set +m
 while [ -z "$stopping" ] && kill -0 "$READER" 2>/dev/null; do
   /bin/sleep 0.5
 done
