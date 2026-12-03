@@ -42,7 +42,8 @@
 
     func testADropOrATimeoutIsStillALostConnection() {
       for code in [URLError.networkConnectionLost, .timedOut, .cannotConnectToHost, .badServerResponse] {
-        XCTAssertEqual(SpeechEngineError(socketFailure: URLError(code), connected: false, httpStatus: nil), .connectionLost)
+        XCTAssertEqual(
+          SpeechEngineError(socketFailure: URLError(code), connected: false, httpStatus: nil), .connectionLost)
       }
     }
 
