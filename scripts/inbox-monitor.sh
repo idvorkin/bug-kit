@@ -91,10 +91,8 @@ read_inbox() {
 
 cleanup() {
   local pid
-  # The job table, not saved $! values: a TERM can land after a child starts and before its $! is saved.
-  # Signal each group until it is empty: a process being forked during one signal can miss it.
-  for pid in $(jobs -p); do
-    while kill -TERM -- "-$pid" 2>/dev/null; do :; done
+  for pid in "${TAIL:-}" "${READER:-}" "${WATCH:-}"; do
+    [ -n "$pid" ] && kill -TERM -- "-$pid" 2>/dev/null
   done
   wait 2>/dev/null
   rm -rf "$scratch"
@@ -120,7 +118,9 @@ fi
 mkfifo "$scratch/inbox" || exit 2
 set -m
 tail -n "+$((read_lines + 1))" -f "$INBOX" >"$scratch/inbox" &
+TAIL=$!
 read_inbox <"$scratch/inbox" &
 READER=$!
 watch_listener &
+WATCH=$!
 wait "$READER" 2>/dev/null
