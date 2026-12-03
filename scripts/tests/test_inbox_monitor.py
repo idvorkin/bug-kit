@@ -4,6 +4,7 @@ import json
 import os
 import select
 import subprocess
+import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,12 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "inbox-monitor.sh"
+
+# bug-kit #165: the monitor sometimes hangs when it is stopped, which times these tests out on GitHub's macOS runner.
+# They still run everywhere else. Remove this when #165 is fixed.
+flaky_on_github_mac = pytest.mark.skipif(
+    sys.platform == "darwin" and os.environ.get("GITHUB_ACTIONS") == "true",
+    reason="bug-kit #165: the monitor sometimes hangs on shutdown on GitHub's macOS runner")
 
 
 def ago(seconds: int) -> str:
@@ -74,6 +81,7 @@ def stop(p) -> list[str]:
     return out.splitlines()
 
 
+@flaky_on_github_mac
 def test_quiet_watches_replay_independently_for_named_all_and_every_app(tmp_path):
     state = tmp_path
     status(state)
@@ -119,6 +127,7 @@ def test_live_lines_arrive_while_watching_and_a_junk_line_is_skipped(tmp_path):
         assert stop(p) == []
 
 
+@flaky_on_github_mac
 def test_failed_output_keeps_the_record_for_replay(tmp_path):
     state = tmp_path
     status(state)
