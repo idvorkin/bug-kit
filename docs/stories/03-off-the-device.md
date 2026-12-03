@@ -323,6 +323,11 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **When:** `inbox-monitor.sh <app>` is watching, or is armed again
 - **Then:** it prints one `filed …` line for it, and none for other apps
 
+- **Given:** the inbox file is shortened, replaced or rewritten, while the monitor runs or between two runs (bug-5mh)
+- **When:** the monitor next looks at it
+- **Then:** every line it has not shown is shown once, and lines it remembers showing (the last 500) are not shown
+  again. A checkpoint from before this change that is past the file's end starts at the top, which can repeat lines
+
 - **Given:** a running `inbox-monitor.sh`
 - **When:** it is told to stop (TERM or INT), even just after it started
 - **Then:** it and everything it started are gone within a few seconds, and a helper that ignores TERM is killed (#165)
