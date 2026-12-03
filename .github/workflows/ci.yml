@@ -47,6 +47,12 @@ jobs:
         run: |
           set -eu
           out="$RUNNER_TEMP/adoption"
+          adoption=()
+          for fixture in Tests/Adoption/*.swift; do
+            if [ "$fixture" != Tests/Adoption/VoiceKitExtensionAdoption.swift ]; then
+              adoption+=("$fixture")
+            fi
+          done
           for spec in "iphoneos arm64-apple-ios17.0" "watchos arm64_32-apple-watchos10.0"; do
             set -- $spec
             sdk="$(xcrun --sdk "$1" --show-sdk-path)"
@@ -54,7 +60,7 @@ jobs:
               -emit-module-path "$out/$1/BugKitKeychain.swiftmodule" Sources/BugKitKeychain/*.swift
             xcrun --sdk "$1" swiftc -emit-module -module-name BugKit -swift-version 6 -target "$2" -sdk "$sdk" -I "$out/$1" \
               -emit-module-path "$out/$1/BugKit.swiftmodule" Sources/BugKit/*.swift
-            xcrun --sdk "$1" swiftc -typecheck -swift-version 6 -target "$2" -sdk "$sdk" -I "$out/$1" Tests/Adoption/*.swift
+            xcrun --sdk "$1" swiftc -typecheck -swift-version 6 -target "$2" -sdk "$sdk" -I "$out/$1" "${adoption[@]}"
           done
       - name: Extension-safe model and store consumer
         run: |
@@ -76,6 +82,16 @@ jobs:
           fi
           cat "$out/ui-error.txt"
           grep -q "unavailable in application extensions for iOS" "$out/ui-error.txt"
+      - name: VoiceKit builds for an app extension (keyboard) and an app
+        run: |
+          set -eu
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          out="$RUNNER_TEMP/voicekit"
+          mkdir -p "$out"
+          xcrun --sdk iphoneos swiftc -emit-module -module-name VoiceKit -swift-version 6 -application-extension \
+            -target arm64-apple-ios17.0 -sdk "$sdk" -emit-module-path "$out/VoiceKit.swiftmodule" Sources/VoiceKit/*.swift
+          xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -application-extension \
+            -target arm64-apple-ios17.0 -sdk "$sdk" -I "$out" Tests/Adoption/VoiceKitExtensionAdoption.swift
       - name: Headless CloudKit reader compilation
         run: |
           command -v xcodegen >/dev/null || brew install xcodegen

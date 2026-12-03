@@ -332,6 +332,50 @@ Apple dictation treats zero-duration partial timing as unavailable, so a later t
 
 A private app's audio capture and Deepgram engine were the design reference for input selection and streaming segment finalization. Its `Engine` interface is different; an existing app-owned engine needs a `BugDictationProvider` adapter. Apps already using the shared BugKit report sheet get the mic menu when they enable dictation. CG/EA can opt into Deepgram by adding the factory hook; Mac apps can use the provider API with their own PCM capture, since the shared report sheet and mic picker are iOS views.
 
+## VoiceKit: speech to words in an app or a keyboard
+
+VoiceKit is the package's second library (`.product(name: "VoiceKit", package: "bug-kit")`), with no UI and nothing
+from BugKit, so a keyboard extension can link it (bug-kit#26). It is not in 0.3.18 or earlier. Stories 050–052; design in
+`docs/superpowers/specs/2026-12-02-voicekit-design.md`.
+
+```swift
+import VoiceKit
+
+var options = DeepgramSpeechEngine.Options()
+options.finalization = .live            // or .service (exact, slower) or .forced(every: .seconds(1))
+let engine = DeepgramSpeechEngine(options: options) { event, fields in
+  log(event, fields)                      // counts, durations and modes only
+}
+let segments = try await engine.start { .apiKey(key) }
+let reader = Task { @MainActor in
+  for try await segment in segments { segment.isFinal ? commit(segment.text) : showPending(segment.text) }
+}
+do {
+  try await capturePCMUntilStopped { pcm16 in
+    try await engine.appendAudio(pcm16)
+  }
+  try await engine.finish()
+} catch {
+  await engine.cancel()
+  _ = await reader.result
+  throw error
+}
+try await reader.value
+```
+
+- Your capture loop feeds 16 kHz mono PCM16 and returns after it has sent the last chunk. Empty chunks are ignored;
+  a chunk that ends mid-sample throws `invalidAudio`. The five-second
+  `finish()` deadline covers the stop request and final results.
+- Pass a key or token to each Deepgram `start` call. VoiceKit sends it in the WebSocket handshake to
+  `api.deepgram.com` using the `token` or `bearer` subprotocol.
+- `AppleSpeechEngine` (iOS) uses `start()` and requires on-device recognition. The app requests speech permission.
+- Keep reading segments while audio flows. If 64 are waiting unread, the next one ends the session with
+  `segmentOverflow`; the ones already waiting can still be read.
+- Call `SpeechTranscript.update(segment)` for each segment to get the whole note.
+- Session failures use `SpeechEngineError` and carry no words, reply body or key. Cancellation uses `CancellationError`.
+- `SpeechInput` is the seam for step 2 (S5): a shared microphone input with the picker and route changes. Until then
+  each app feeds audio itself.
+
 ## macOS storage and Command Line Tools
 
 `BugStore()`, `SessionLog(prefix:)` and `CrashReports.shared` share `BugStorage.defaultDirectory`.
@@ -371,7 +415,7 @@ let reporter = BugReporter(
 
 Keep report paths relative to this `documents` root. Add `"app_group": "group.com.example.myapp"` to this app's listener entry; it then pulls the group's `Documents` through `appGroupDataContainer`, including logs and crash evidence. Existing entries without `app_group` still pull the app container. [Listener configuration](ops/listener.md#configure) includes the full entry and backfill commands.
 
-For memory-constrained keyboard extensions, link BugKit into the **host target only**: leave it out of the extension's package dependencies and Link Binary With Libraries phase (with XcodeGen, list `- package: BugKit` under the host's `dependencies` only; the extension may link the separate [`BugKitKeychain`](#a-keychain-item-of-your-own-bugkitkeychain) product), and keep the extension's existing minimal evidence writer. The host can read or attach that evidence through its hooks. Use distinct filenames or process prefixes for host and extension logs; this directory example does not establish cross-process safety for shared log/crash writers.
+For memory-constrained keyboard extensions, link BugKit into the **host target only**: leave the `BugKit` product out of the extension's package dependencies and Link Binary With Libraries phase (with XcodeGen, list the `BugKit` product under the host's `dependencies` only; the extension can still link the separate [`BugKitKeychain`](#a-keychain-item-of-your-own-bugkitkeychain) product and [VoiceKit](#voicekit-speech-to-words-in-an-app-or-a-keyboard)), and keep the extension's existing minimal evidence writer. The host can read or attach that evidence through its hooks. Use distinct filenames or process prefixes for host and extension logs; this directory example does not establish cross-process safety for shared log/crash writers.
 
 An extension that does have room can link BugKit: `BugReport`, `BugStore`, `BugReportWriter` and `SessionLog` compile with `APPLICATION_EXTENSION_API_ONLY = YES`. `BugReporter`, `BugReportSheet`, `BugReportButton` and `.bugReporting` use `UIApplication` and are unavailable in iOS application extensions, so using them there is a compile error. CI compiles an extension consumer of the model and store, and checks that one constructing `BugReporter` is rejected. Extension-safe does not mean small: host-only linking is still the setup for a 20 MB keyboard budget.
 

@@ -30,5 +30,7 @@ The rungs are described in [../ops/test-ladder.md](../ops/test-ladder.md):
 | [03-off-the-device.md](03-off-the-device.md) | 020–028, 048: pulling, filing once, the listener, never uploading pictures, signing on a locked Mac with a key, the shared release scripts |
 | [04-whats-new.md](04-whats-new.md) | 030–035: What's new, built from git and the stories, "Fixed in this build", and Updates against the Cockpit's builds |
 | [05-pairing.md](05-pairing.md) | 040–046: pairing a device from Larry's link; pairing each app with the Cockpit by approving a card, one shared device identity, re-asking when a key lapses; one Keychain item type for every app |
+| [06-voice.md](06-voice.md) | 050–052: VoiceKit, speech to words for apps and keyboard extensions; live, service and forced finals; stop and failures that keep words and leak nothing |
+| [07-keys.md](07-keys.md) | 053: one table of keys drives the "?" sheet and the iPad's keyboard commands |
 
 The persona is the same in all three apps: one person who uses the app every day on a phone, an iPad or a Mac, and the agents that fix what that person reports.
