@@ -73,7 +73,9 @@ final class TracingTests: XCTestCase {
       try? await Task.sleep(nanoseconds: 20_000_000)
       XCTAssertTrue(transport.requests.isEmpty)
     }
-    for address in ["http://127.0.0.1:4318/v1/traces", "http://localhost:4318/v1/traces", "http://[::1]:4318/v1/traces"] {
+    for address in [
+      "http://127.0.0.1:4318/v1/traces", "http://localhost:4318/v1/traces", "http://[::1]:4318/v1/traces",
+    ] {
       let started = Tracing().start(
         TracingConfig(endpoint: URL(string: address), cockpit: nil, service: "probe"), transport: FakeTransport())
       #if canImport(FoundationNetworking)

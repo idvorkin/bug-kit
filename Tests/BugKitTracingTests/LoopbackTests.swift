@@ -45,7 +45,8 @@
           if !done && error == nil { self.read(connection, all) }
           return
         }
-        let length = text[..<head.lowerBound].components(separatedBy: "\r\n")
+        let length =
+          text[..<head.lowerBound].components(separatedBy: "\r\n")
           .first { $0.lowercased().hasPrefix("content-length:") }
           .flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) } ?? 0
         if text[head.upperBound...].utf8.count < length && !done && error == nil {
