@@ -228,7 +228,8 @@ public final class Tracing: @unchecked Sendable {
 
   /// Times `body`. A thrown error marks the step failed; the error's text never goes out.
   public func trace<T>(
-    _ name: StaticString, kind: TraceKind = .step, _ body: (TraceSpan) async throws -> T
+    _ name: StaticString, kind: TraceKind = .step, isolation: isolated (any Actor)? = #isolation,
+    _ body: (TraceSpan) async throws -> T
   ) async rethrows -> T {
     let span = span(name, kind: kind)
     do {
@@ -236,7 +237,8 @@ public final class Tracing: @unchecked Sendable {
       span.end()
       return value
     } catch {
-      span.end(failure: error is CancellationError ? "cancelled" : "thrown")
+      let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+      span.end(failure: cancelled ? "cancelled" : "thrown")
       throw error
     }
   }

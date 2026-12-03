@@ -17,6 +17,7 @@ final class URLSessionTransport: NSObject, TraceTransport, URLSessionDataDelegat
   private struct Answer {
     let done: @Sendable (Int?) -> Void
     var body = Data()
+    var tooLong = false
   }
   private let direct: Bool
   private let lock = NSLock()
@@ -47,18 +48,22 @@ final class URLSessionTransport: NSObject, TraceTransport, URLSessionDataDelegat
 
   func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
     lock.lock()
-    let size = (answers[dataTask.taskIdentifier]?.body.count ?? 0) + data.count
-    if size <= Self.answerLimit { answers[dataTask.taskIdentifier]?.body.append(data) }
-    lock.unlock()
-    if size > Self.answerLimit { dataTask.cancel() }
+    defer { lock.unlock() }
+    guard var answer = answers.removeValue(forKey: dataTask.taskIdentifier) else { return }
+    if !answer.tooLong {
+      answer.tooLong = answer.body.count + data.count > Self.answerLimit
+      if answer.tooLong { dataTask.cancel() } else { answer.body.append(data) }
+    }
+    answers[dataTask.taskIdentifier] = answer
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     lock.lock()
     let answer = answers.removeValue(forKey: task.taskIdentifier)
     lock.unlock()
-    let ok = error == nil && (task.response as? HTTPURLResponse)?.statusCode == 200
-    answer?.done(ok ? OTLP.rejected(answer?.body ?? Data()) : nil)
+    guard let answer else { return }
+    let ok = error == nil && !answer.tooLong && (task.response as? HTTPURLResponse)?.statusCode == 200
+    answer.done(ok ? OTLP.rejected(answer.body) : nil)
   }
 
   func urlSession(

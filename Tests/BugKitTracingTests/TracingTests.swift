@@ -161,6 +161,22 @@ final class TracingTests: XCTestCase {
     for secret in ["SECRET", "host", "private", "words", "Leaky"] { XCTAssertFalse(body.contains(secret), secret) }
   }
 
+  func testACancelledStepIsCalledCancelled() async throws {
+    let cases: [(any Error, String)] = [
+      (CancellationError(), "cancelled"), (URLError(.cancelled), "cancelled"), (URLError(.timedOut), "thrown"),
+    ]
+    for (error, expected) in cases {
+      let transport = FakeTransport()
+      let tracing = on(transport)
+      do {
+        try await tracing.trace("call") { _ in throw error }
+        XCTFail("threw")
+      } catch {}
+      await fulfillment(of: [transport.arrived], timeout: 2)
+      XCTAssertTrue(transport.bodies[0].contains(#""stringValue":"\#(expected)""#), "\(error)")
+    }
+  }
+
   func testOnlyListedNamesAndAVersionThatLooksLikeOneGoOut() throws {
     for text in ["my private note", "1.2\nhello", "1.2\n", "1.2 (34)\r\n", "1.2 (34) extra", "file.pdf"] {
       XCTAssertNil(TracingConfig(endpoint: nil, cockpit: nil, service: "x", version: text).safeVersion, text)
