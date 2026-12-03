@@ -145,8 +145,8 @@ public final class MicrophonePicker {
   private func readAgain(_ why: String) -> Outcome {
     let now = Set(microphones.map(\.id))
     if !now.isEmpty, now != offered {
+      if !offered.isEmpty { resetTries() }
       offered = now
-      resetTries()
     }
     return hold(why)
   }

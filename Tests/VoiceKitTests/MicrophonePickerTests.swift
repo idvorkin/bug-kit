@@ -206,6 +206,28 @@ struct MicrophonePickerTests {
     #expect(gaveUp == [["kind": "none"], ["kind": "none"]])
   }
 
+  @Test("the first readable list after an unreadable start does not reset the tries; a real change does")
+  func firstReadKeepsTries() {
+    var gaveUp = 0
+    let session = FakeSession(["phone", "airpods"])
+    let picker = MicrophonePicker(session: session, store: Saved().store) { name, _ in
+      if name == "microphone_gave_up" { gaveUp += 1 }
+    }
+    session.microphones = nil
+    picker.start()
+    fight(session, picker, preferring: "airpods")
+    #expect(session.asked == [nil, nil])
+    #expect(gaveUp == 1)
+    session.offer(["phone", "airpods"])
+    fight(session, picker, preferring: "airpods")
+    #expect(session.asked == [nil, nil])
+    #expect(gaveUp == 1)
+    session.offer(["phone", "airpods", "usb"])
+    fight(session, picker, preferring: "airpods")
+    #expect(session.asked == [nil, nil, nil, nil])
+    #expect(gaveUp == 2)
+  }
+
   @Test("a list that can't be read for a moment does not reset the tries", arguments: [nil, []] as [[Microphone]?])
   func unreadableListKeepsTries(list: [Microphone]?) {
     let session = FakeSession(["phone", "usb"])
