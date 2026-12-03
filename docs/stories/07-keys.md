@@ -38,9 +38,9 @@ Scenario: A sheet with room to spare
   When the sheet opens
   Then the sheet is as tall as its rows and Done
 
-Scenario: Rows use the sheet's width
+Scenario: Rows use their column's width
   Given a row whose action does not fit beside its key on one line
-  Then the action wraps at the sheet's right edge, not before it
+  Then the action wraps at its column's right edge, not before it
 
 Scenario: The sheet closes from the keyboard
   Given the sheet is open
