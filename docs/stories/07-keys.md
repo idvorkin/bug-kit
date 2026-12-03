@@ -7,7 +7,7 @@
 - **Issues:** bug-7so, bug-dzk
 - **Status:**
   - Built: `KeyHelpTable`, `KeyHelpSection`, `KeyHelpEntry`, `KeyHelpCommand`, `KeyHelpSheet` and `KeyHelpCommandMenu` in BugKit. Host: `KeyHelpTests` (the table's rows, commands, markdown, problems; the commands' key equivalents). Typecheck: the iOS UI compiles. Device: still to do, when an app adopts it.
-  - The sheet's height, width and last row (fix/keyhelp-sheet-7so): host `KeyHelpSheetLayoutTests`, drawn off screen on the Mac with Audio Debugger's rows. Simulator and app checks: in the PR.
+  - The sheet's height and last row (fix/keyhelp-sheet-7so): host `KeyHelpSheetLayoutTests`, drawn off screen on the Mac with Audio Debugger's rows. Simulator and app checks: in the PR.
 
 #### Use Case:
 

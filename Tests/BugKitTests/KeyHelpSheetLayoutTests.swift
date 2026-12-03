@@ -37,7 +37,7 @@
       return KeyHelpTable(entries: rows.map { KeyHelpEntry($0.0, $0.1) } + [KeyHelpEntry("⇧⌘N", last)])
     }
 
-    static func host(_ table: KeyHelpTable, _ size: CGSize) -> NSHostingView<some View> {
+    static func host(_ table: KeyHelpTable, _ size: CGSize) -> (window: NSWindow, host: NSView) {
       let host = NSHostingView(
         rootView: KeyHelpSheet(table: table) {}
           .frame(width: size.width, height: size.height).environment(\.colorScheme, .light).background(Color.white))
@@ -46,7 +46,7 @@
       window.isReleasedWhenClosed = false
       window.contentView = host
       host.layoutSubtreeIfNeeded()
-      return host
+      return (window, host)
     }
 
     static func scroll(in view: NSView) -> NSScrollView? {
@@ -56,7 +56,8 @@
 
     /// The sheet's pixels after scrolling as far down as it goes.
     static func bottom(_ table: KeyHelpTable, _ size: CGSize) throws -> Data {
-      let host = host(table, size)
+      let (window, host) = host(table, size)
+      defer { withExtendedLifetime(window) {} }
       // Let the list take its final height before its end is worked out.
       RunLoop.main.run(until: Date().addingTimeInterval(0.2))
       // No scroll view when every row fits.
@@ -68,8 +69,11 @@
       }
       host.layoutSubtreeIfNeeded()
       RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-      if let scroll = scroll(in: host), let document = scroll.documentView {
-        let clip = scroll.contentView.bounds
+      let list = scroll(in: host)
+      try #require(list != nil || size.height > 400, "no scroll view at \(size), where the rows can't fit")
+      if let list {
+        let document = try #require(list.documentView)
+        let clip = list.contentView.bounds
         let end = document.isFlipped ? max(0, document.frame.height - clip.height) : 0
         try #require(abs(clip.minY - end) < 1, "not at the end: document \(document.frame), clip \(clip), end \(end)")
       }
@@ -100,6 +104,7 @@
     host.frame = CGRect(origin: .zero, size: offer)
     let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
+    defer { withExtendedLifetime(window) {} }
     window.contentView = host
     host.layoutSubtreeIfNeeded()
     RunLoop.main.run(until: Date().addingTimeInterval(0.2))
