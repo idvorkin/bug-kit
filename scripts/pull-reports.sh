@@ -137,7 +137,8 @@ while IFS=$'\t' read -r app bundle tracker repo group extra; do
     [ -z "$dest" ] || out="${dest%/}/$dir"
     mkdir -p "$out"
     if ! copy "$udid" "$bundle" Documents/bugs.jsonl "$out/bugs.jsonl"; then
-      if grep -q -i -E 'not.*(found|exist)|No such file' "$tmp/copy-err"; then
+      # "Failed to retrieve the file node" (CoreDeviceError 7000) is a file the app never made, as in the listener.
+      if grep -q -i -E 'not.*(found|exist)|No such file|Failed to retrieve the file node' "$tmp/copy-err"; then
         echo "== $app / $dir: no bugs.jsonl (no report yet, or the app is not installed)"
       else
         echo "== $app / $dir: not reachable ($(grep -m1 -i error "$tmp/copy-err" | cut -c1-120))"

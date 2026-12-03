@@ -309,6 +309,11 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **When:** an app's pull-logs runs `pull-reports.sh --roles --dest <its folder> <app>`
 - **Then:** its logs, reports and crash files land in `<its folder>/phone/` and `<its folder>/ipad/`, as before
 
+- **Given:** a device in reach whose app has logs or a crash file but no bug report yet
+- **When:** pull-reports pulls it
+- **Then:** its logs and crash files land, and the line says there is no report yet; only a device that can't be read
+  is called not reachable
+
 - **Given:** `--dest` without an app, `--dest` with `--check`, or an unknown option
 - **When:** pull-reports runs
 - **Then:** it says what is wrong and exits 64, pulling nothing

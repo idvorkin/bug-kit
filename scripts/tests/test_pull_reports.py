@@ -71,6 +71,41 @@ def test_pulls_logs_reports_and_the_extra_folders(tmp_path):
     assert "1 logs, 1 reports" in run.stdout
 
 
+NO_FILE_NODE = "ERROR: Failed to retrieve the file node (com.apple.dt.CoreDeviceError error 7000 (0x1B58))"
+LOCKED = ("ERROR: The device is not able to fulfill the requested usage assertion requirements. "
+          "(com.apple.dt.CoreDeviceError error 4016 (0xFB0))")
+
+
+def answer_missing_with(tmp_path, error):
+    stub = tmp_path / "bin/xcrun"
+    stub.write_text(stub.read_text().replace("error: No such file $src", error))
+
+
+def test_no_report_yet_still_pulls_logs_and_crashes(tmp_path):
+    env, out = setup(tmp_path, {})
+    documents = tmp_path / "containers/appDataContainer/com.example.demo/Documents"
+    (documents / "bugs.jsonl").unlink()
+    (documents / "crashes").mkdir()
+    (documents / "crashes/crash-1.json").write_text("{}")
+    answer_missing_with(tmp_path, NO_FILE_NODE)  # devicectl's real words for a file the app never made
+    run = subprocess.run([str(SCRIPT), "demo"], capture_output=True, text=True, env=env)
+    assert run.returncode == 0, run.stderr
+    assert (out / "logs/app-20261010-150000.jsonl").exists()
+    assert (out / "crashes/crash-1.json").exists()
+    assert "not reachable" not in run.stdout
+    assert "no bugs.jsonl" in run.stdout
+
+
+def test_a_locked_device_is_still_skipped_as_not_reachable(tmp_path):
+    env, out = setup(tmp_path, {})
+    (tmp_path / "containers/appDataContainer/com.example.demo/Documents/bugs.jsonl").unlink()
+    answer_missing_with(tmp_path, LOCKED)
+    run = subprocess.run([str(SCRIPT), "demo"], capture_output=True, text=True, env=env)
+    assert run.returncode == 0, run.stderr
+    assert "not reachable" in run.stdout
+    assert not (out / "logs").exists()
+
+
 def test_a_missing_extra_folder_is_named_not_fatal(tmp_path):
     env, out = setup(tmp_path, {"pull_extra": ["Documents/Nope"]})
     run = subprocess.run([str(SCRIPT), "demo"], capture_output=True, text=True, env=env)
