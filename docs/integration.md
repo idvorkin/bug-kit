@@ -332,6 +332,30 @@ Apple dictation treats zero-duration partial timing as unavailable, so a later t
 
 A private app's audio capture and Deepgram engine were the design reference for input selection and streaming segment finalization. Its `Engine` interface is different; an existing app-owned engine needs a `BugDictationProvider` adapter. Apps already using the shared BugKit report sheet get the mic menu when they enable dictation. CG/EA can opt into Deepgram by adding the factory hook; Mac apps can use the provider API with their own PCM capture, since the shared report sheet and mic picker are iOS views.
 
+## BugKitTracing: where the time went
+
+BugKitTracing (`.product(name: "BugKitTracing", package: "bug-kit")`) sends traces to an OTLP/HTTP collector as JSON.
+It links nothing else from BugKit. It is off until the app gives an address; keep that address in the app's own settings.
+
+```swift
+import BugKitTracing
+
+Tracing.shared.start(TracingConfig(endpoint: collector, cockpit: cockpit, service: "my-app", version: "1.2 (34)"))
+
+try await Tracing.shared.trace("chat.send", kind: .client) { span in
+  var request = request
+  Tracing.shared.propagate(span, in: &request)  // adds traceparent for the Cockpit only
+  span.set(.httpRoute, .word("/chat"))
+  …
+}
+```
+
+- Time steps, never frames: launch, network calls, saves, model or speech calls, shares and sends.
+- Names and words must be written in the source (`StaticString`). Text made while the app runs doesn't compile.
+- Call `propagate` again in `willPerformHTTPRedirection`, since a redirect can keep headers.
+- Call `flush()` when the app goes to the background. What can't be sent is dropped.
+- For frames, make one `FrameSampler` per timing thread after `start`, and call `begin()` and `end(_:stage:)`.
+
 ## VoiceKit: speech to words in an app or a keyboard
 
 VoiceKit is the package's second library (`.product(name: "VoiceKit", package: "bug-kit")`), with no UI and nothing

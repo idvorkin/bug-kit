@@ -29,7 +29,7 @@ Scenario: No collector
 **From**: Igor, 2026-12-03, igor2-88g.2026.
 
 **Status**:
-- `BugKitTracing`. Host: `TracingTests`, and a real Jaeger on the Mac (see the PR). A device check is still to do.
+- `BugKitTracing`. Host: `TracingTests`, and Jaeger 2.23.0 on the Mac (nested steps, a failed step and a frames window read back, 2026-12-03). A device check is still to do.
 
 **Use Case**: as the agent that fixes a slow app, I want each step's time, so I can see which one was slow.
 
@@ -81,7 +81,8 @@ Scenario: Any other request
 
 **Status**:
 - `BugKitTracing`. Host: `TracingTests` (what goes out, read back) and `Tests/Adoption/TracingTextRefused.swift.fixture`
-  (text made at run time does not compile).
+  (text made at run time does not compile), checked by
+  `scripts/check-tracing.sh`.
 
 **Use Case**: as the person, I want my words, recordings and keys to stay out of traces.
 
