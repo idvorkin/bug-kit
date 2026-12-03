@@ -64,6 +64,27 @@ enum DictationRules {
     ]
   }
 
+  /// The `dictation_interruption` log line (context-grabber #1592): every audio-session interruption notification
+  /// delivered while capturing, with the raw reason and options and the legacy suspension flag when supplied.
+  /// On iOS, reason 0 is default, 2 is built-in mic muted, and 4 is route disconnected. The legacy suspension
+  /// reason (1) stopped appearing in iOS 16.
+  static func interruptionFields(
+    sinceStart: Double, type: UInt?, reason: UInt?, options: UInt?, wasSuspended: Bool?
+  ) -> [String: JSONValue] {
+    func raw(_ value: UInt?) -> JSONValue { value.map { .int(Int($0)) } ?? .null }
+    let phase: JSONValue
+    switch type {
+    case 1: phase = "began"
+    case 0: phase = "ended"
+    default: phase = .null
+    }
+    return [
+      "ms_since_start": .int(Int((sinceStart * 1000).rounded(.down))),
+      "interruption_type": phase, "reason": raw(reason), "options": raw(options),
+      "was_suspended": wasSuspended.map(JSONValue.bool) ?? .null, "capturing": true,
+    ]
+  }
+
   /// The `dictation_engine_config` log line, and the state a failure copies: what the microphone was when the tap was
   /// installed, what it is now, and what was done.
   static func engineChangeFields(

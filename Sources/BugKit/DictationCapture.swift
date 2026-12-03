@@ -116,13 +116,24 @@ protocol DictationCapture: AnyObject {
         NotificationCenter.default.addObserver(
           forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
         ) { [weak self] notification in
-          guard
-            notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-              == AVAudioSession.InterruptionType.began.rawValue
-          else { return }
-          Task { @MainActor in
+          let info = notification.userInfo
+          let type = info?[AVAudioSessionInterruptionTypeKey] as? UInt
+          let reason = info?[AVAudioSessionInterruptionReasonKey] as? UInt
+          let options = info?[AVAudioSessionInterruptionOptionKey] as? UInt
+          let wasSuspended = info?[AVAudioSessionInterruptionWasSuspendedKey] as? Bool
+          MainActor.assumeIsolated {
             guard let self, self.tapInstalled else { return }
-            self.onFailure?("The microphone was interrupted. Your note is still here.", ["where": "interruption"])
+            let sinceStart = ProcessInfo.processInfo.systemUptime - self.startedAt
+            self.logger(
+              "dictation_interruption",
+              DictationRules.interruptionFields(
+                sinceStart: sinceStart, type: type, reason: reason, options: options,
+                wasSuspended: wasSuspended))
+            guard type == AVAudioSession.InterruptionType.began.rawValue else { return }
+            Task { @MainActor [weak self] in
+              guard let self, self.tapInstalled else { return }
+              self.onFailure?("The microphone was interrupted. Your note is still here.", ["where": "interruption"])
+            }
           }
         })
     }

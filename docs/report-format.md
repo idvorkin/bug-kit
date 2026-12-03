@@ -31,6 +31,21 @@ macOS; see [macOS storage](integration.md#macos-storage-and-command-line-tools).
 
 UI diagnostics, on by default (`richDiagnostics = false` turns them off), add `interactions.jsonl` and `accessibility.json` to the report folder and `files` array. Automatic listener crash records use a stable `crash:<sha256>` ID, `kind: crash`, and a local diagnostic-file path; they do not modify the device’s `bugs.jsonl`. See [listener operations](ops/listener.md#automatic-crash-discovery).
 
+## Dictation interruption records
+
+On iOS, each audio-session interruption notification delivered to an active dictation capture produces one
+JSONL session log event with `type: "dictation_interruption"`. Idle captures emit no event. The record reflects the
+notification and capture state at delivery.
+
+| Field | Meaning |
+|---|---|
+| `interruption_type` | `"began"`, `"ended"`, or `null` when the phase is missing or unrecognized |
+| `reason` | Raw iOS interruption reason as an integer, or `null` when unavailable |
+| `options` | Raw iOS interruption option bits as an integer, or `null` when unavailable |
+| `was_suspended` | Legacy suspension flag as a boolean, or `null` when unavailable |
+| `capturing` | Always `true` for this event |
+| `ms_since_start` | Milliseconds since dictation capture started, rounded down |
+
 ## Optional CloudKit envelope
 
 The private `BugKitReport` record ID is the report UUID. Fields: `bundle` (String), `reportedAt` (Date), and
