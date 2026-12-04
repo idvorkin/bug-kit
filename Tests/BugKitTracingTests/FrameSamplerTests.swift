@@ -102,6 +102,41 @@ final class FrameSamplerTests: XCTestCase {
     XCTAssertEqual(Double(span.start) / 1e9, Date().timeIntervalSince1970, accuracy: 30)
   }
 
+  /// Story 075: five seconds of 30 fps camera frames with their pose step: most 18–26 ms, one in ten 35–63 ms.
+  func cameraWindow() -> [FrameSampler.Frame] {
+    (0..<150).map { i in
+      let ms = i % 10 == 9 ? 35 + Double(i / 10) * 2 : 18 + Double((i * 7) % 9)
+      return .init(start: UInt64(i) * 33_333_333, nanos: UInt64(ms * 1_000_000), stage: "pose")
+    }
+  }
+
+  func testACameraWindowKeepsOnlyTheFramesAboveP90AndAFewUsualOnes() {
+    var rolling = FrameWindow.Rolling()
+    let span = FrameWindow.span(
+      cameraWindow(), missed: 0, rolling: &rolling, clock: TraceClock(), name: "camera.window", budgetMs: nil)
+    XCTAssertEqual(span.name.description, "camera.window")
+    func ms(_ why: String) -> [Double] {
+      span.events.filter { $0.attributes.first { $0.0 == .frameWhy }?.1.json?["stringValue"] as? String == why }
+        .compactMap { $0.attributes.first { $0.0 == .frameMs }?.1.json?["doubleValue"] as? Double }
+    }
+    XCTAssertEqual(ms("slow"), (0..<15).map { 35 + Double($0) * 2 }, "only the 15 frames above P90 (26 ms)")
+    XCTAssertEqual(ms("p50").count, 2)
+    XCTAssertEqual(ms("p10").count, 2)
+    let keys = Set(span.attributes.map(\.0))
+    XCTAssertFalse(keys.contains(.framesDropped), "no budget, no count over one")
+    XCTAssertTrue(keys.contains(.framesP90))
+  }
+
+  func testTheScreenBudgetWouldKeepNearlyEveryCameraFrame() {
+    let window = cameraWindow()
+    let p90 = FrameWindow.percentile(window.map(\.nanos).sorted(), 90)
+    let screen = FrameWindow.kept(window, p90: p90, budgetMs: FrameWindow.budgetMs)
+    XCTAssertEqual(screen.capped, 130, "every camera frame is over 16.7 ms")
+    let camera = FrameWindow.kept(window, p90: p90, budgetMs: nil)
+    XCTAssertEqual(camera.capped, 0)
+    XCTAssertEqual(camera.kept.filter { $0.why.text == "slow" }.count, 15)
+  }
+
   func testAFullRingCountsWhatItMissedAndDrainingMakesRoom() throws {
     let transport = FakeTransport()
     let exporter = exporter(transport)
