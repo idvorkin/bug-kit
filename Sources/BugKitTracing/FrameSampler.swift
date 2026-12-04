@@ -24,12 +24,22 @@ public final class FrameSampler: @unchecked Sendable {
   private let exporter: TraceExporter?
   private let timer: DispatchSourceTimer?
   private var rolling = FrameWindow.Rolling()
+  private let window: StaticString
+  private let budgetMs: Double?
 
-  /// Make it after `Tracing.start`: it stays off if tracing was off.
-  public convenience init() { self.init(exporter: Tracing.shared.active, every: 5) }
+  /// Make it after `Tracing.start`: it stays off if tracing was off. `window` names its spans; a frame over `budgetMs`
+  /// counts as slow even under P90. Camera frames (story 075): their own window and no budget, one sampler per stage.
+  public convenience init(window: StaticString = "frames.window", budgetMs: Double? = FrameWindow.budgetMs) {
+    self.init(exporter: Tracing.shared.active, every: 5, window: window, budgetMs: budgetMs)
+  }
 
-  init(exporter: TraceExporter?, every seconds: Double?) {
+  init(
+    exporter: TraceExporter?, every seconds: Double?, window: StaticString = "frames.window",
+    budgetMs: Double? = FrameWindow.budgetMs
+  ) {
     self.exporter = exporter
+    self.window = window
+    self.budgetMs = budgetMs
     guard let exporter else {
       ring = nil
       counters = nil
@@ -92,14 +102,17 @@ public final class FrameSampler: @unchecked Sendable {
     guard end > begin || lost > 0 else { return (0, 0) }
     let frames = (begin..<end).map { ring[Int($0 % UInt64(Self.capacity))] }
     bk_atomic_store(read, end)
-    exporter.add(FrameWindow.span(frames, missed: lost, rolling: &rolling, clock: TraceClock()))
+    exporter.add(
+      FrameWindow.span(
+        frames, missed: lost, rolling: &rolling, clock: TraceClock(), name: window, budgetMs: budgetMs))
     return (frames.count, lost)
   }
 }
 
 /// What a window of frames says: pure, so the tests can check it against numbers worked out by hand.
-enum FrameWindow {
-  static let budgetMs = 16.7
+public enum FrameWindow {
+  /// A screen frame's budget at 60 Hz.
+  public static let budgetMs = 16.7
   static let slowCap = 20
 
   /// The last minute's frames, for the P90 a slow frame is judged by.
@@ -120,11 +133,11 @@ enum FrameWindow {
   }
 
   static func kept(
-    _ frames: [FrameSampler.Frame], p90: UInt64
+    _ frames: [FrameSampler.Frame], p90: UInt64, budgetMs: Double? = budgetMs
   )
     -> (kept: [(index: Int, why: StaticString)], capped: Int)
   {
-    let slow = frames.indices.filter { frames[$0].nanos > p90 || frames[$0].ms > budgetMs }
+    let slow = frames.indices.filter { i in frames[i].nanos > p90 || budgetMs.map { frames[i].ms > $0 } == true }
       .sorted { frames[$0].nanos > frames[$1].nanos }
     var kept: [(index: Int, why: StaticString)] = slow.prefix(slowCap).map { ($0, "slow") }
     var used = Set(kept.map(\.index))
@@ -143,23 +156,23 @@ enum FrameWindow {
   }
 
   static func span(
-    _ frames: [FrameSampler.Frame], missed: Int, rolling: inout Rolling, clock: TraceClock
+    _ frames: [FrameSampler.Frame], missed: Int, rolling: inout Rolling, clock: TraceClock,
+    name: StaticString = "frames.window", budgetMs: Double? = budgetMs
   )
     -> FinishedSpan
   {
     rolling.add(frames)
     let sorted = frames.map(\.nanos).sorted()
     let ms = { (p: Int) in TraceValue.double(Double(percentile(sorted, p)) / 1_000_000) }
-    let (kept, capped) = kept(frames, p90: rolling.p90)
+    let (kept, capped) = kept(frames, p90: rolling.p90, budgetMs: budgetMs)
     return FinishedSpan(
-      traceID: TraceID.hex(bytes: 16), spanID: TraceID.hex(bytes: 8), parentID: nil, name: "frames.window",
+      traceID: TraceID.hex(bytes: 16), spanID: TraceID.hex(bytes: 8), parentID: nil, name: name,
       kind: .step, start: clock.unix(frames.map(\.start).min() ?? clock.mono),
       end: clock.unix(frames.map { $0.start + $0.nanos }.max() ?? clock.mono),
-      attributes: [
-        (.framesCount, .int(frames.count)),
-        (.framesDropped, .int(frames.filter { $0.ms > budgetMs }.count)),
-        (.framesCapped, .int(capped)), (.framesMissed, .int(missed)),
-      ] + (frames.isEmpty ? [] : [(.framesP50, ms(50)), (.framesP90, ms(90)), (.framesP99, ms(99))]),
+      attributes: [(.framesCount, .int(frames.count))]
+        + (budgetMs.map { budget in [(.framesDropped, .int(frames.filter { $0.ms > budget }.count))] } ?? [])
+        + [(.framesCapped, .int(capped)), (.framesMissed, .int(missed))]
+        + (frames.isEmpty ? [] : [(.framesP50, ms(50)), (.framesP90, ms(90)), (.framesP99, ms(99))]),
       events: kept.map { index, why in
         SpanEvent(
           name: "frame", nanos: clock.unix(frames[index].start),

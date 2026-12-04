@@ -360,6 +360,8 @@ try await Tracing.shared.trace("chat.send", kind: .client) { span in
 - A background session must not propagate: it follows redirects without asking a delegate.
 - Call `flush()` when the app goes to the background. What can't be sent is dropped.
 - For frames, make one `FrameSampler` per timing thread after `start`, and call `begin()` and `end(_:stage:)`.
+- For camera frames, make one `FrameSampler(window: "camera.window", budgetMs: nil)` per stage (any window name), so
+  camera windows stay apart from the screen's and keep no frame only for being over 16.7 ms (story 075).
 
 ## VoiceKit: speech to words in an app or a keyboard
 

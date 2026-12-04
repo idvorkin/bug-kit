@@ -40,6 +40,13 @@ work "keep all of the ones above P90, keep a couple of samples at P50, keep some
 - If frames arrive faster than the buffer holds (2,048 a window), the span says how many were missed. A
   window with only missed frames has no percentiles.
 - One thread times frames for one sampler.
+- Camera frames (Igor, 2026-12-04, via Larry; bead bug-8wc): an app can time camera frames with a sampler of their own,
+  whose window has its own name, so camera and screen windows never mix. A camera window keeps only the frames slower
+  than the last minute's P90, the slowest 20 at most, then two each nearest P50 and P10. It has no 16.7 ms rule, since
+  a camera frame with its pose or analysis step routinely takes longer than a screen frame, and that rule would keep
+  20 frames from nearly every window. Without a budget, the window doesn't count frames over one. Each stage a
+  camera frame is timed through (capture to processed, the pose step) gets its own sampler, so its percentiles are its
+  own.
 
 ## Why our own sender
 Measured 2026-12-03 in a small iOS release program: opentelemetry-swift 3.0.0 with its HTTP exporter 5.7 MB and

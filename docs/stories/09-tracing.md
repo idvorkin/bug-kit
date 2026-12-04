@@ -143,3 +143,27 @@ Scenario: Too many frames
   Given more frames than the buffer holds
   Then the span says how many were missed
 ```
+
+## 075: Slow camera frames can be seen, with their own window
+
+**Summary**: a camera app times every camera frame, and each window sends only the frames above P90 and a few usual
+ones.
+
+**From**: Igor, 2026-12-04, via Larry (context-grabber bead context-grabber-9q7x, bead bug-8wc).
+
+**Status**:
+- `FrameSampler(window:budgetMs:)`. Host: `FrameSamplerTests` (a camera window with real-looking frame times keeps
+  only the frames above P90 and two each near P50 and P10; screen windows are unchanged).
+
+**Use Case**: as the agent that fixes a slow camera or pose step, I want the slow camera frames and what they were
+doing, apart from the screen's.
+
+**Acceptance Criteria**:
+```gherkin
+Scenario: A window of camera frames
+  Given camera frames were timed for five seconds with a camera sampler, most near 22 ms and a few much slower
+  Then one span named for the camera carries P50, P90 and P99 of all of them
+  And only the frames slower than the last minute's P90 are kept as slow, up to the slowest 20
+  And two frames nearest P50 and two nearest P10 are kept too
+  And no frame is kept only for being over 16.7 ms
+```
