@@ -219,6 +219,15 @@ Part of the [BugKit stories](README.md).
     `aRouteChangeFollowsTheNewInput`; the capture compiles for iOS (the CI adoption step, run on the Mac); the copied state and its own `where` by `dictationEngineChangeFailureCarriesWhatChanged` (Mac host). The capture itself is verified by
     typecheck. Dictation carrying on after AirPods take the input at start is an iPad/iPhone check with AirPods,
     still to do.
+  - A device change settling with one rebuild (bug-vxw, CG #1698's rule): the own-change window, the one recheck,
+    `settling` while a rebuild or recheck is pending, the first change after a start still rebuilt at once, and the
+    flapping limit counting only real changes are decided by `DictationSettling`, verified on the host by
+    `theFirstChangeAfterAStartIsRebuiltAtOnce`, `aRebuildsOwnChangeIsRecheckedOnceAndNotCounted`,
+    `aRecheckThatFindsTheEngineStoppedRebuildsOnce`, `aChangeWhileARebuildWaitsForItsMicrophoneIsSettling` and
+    `realChangesPastTheWindowStillHitTheFlappingLimit`; the 2-second microphone wait by `DictationRules.micReady`,
+    verified by `aMicrophoneWithNoFormatYetIsWaitedForUpToTwoSeconds`. The capture's wait, recheck and stop guard
+    compile for iOS and as an app extension (Mac, Swift 6); AirPods to a USB microphone mid-dictation is a device
+    check, still to do.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
     `DictationRules.backOnPick` and `routeChange`, verified on the host by `backOnThePickNeedsAPickTheTapLeft` and
     `aRouteChangeFollowsTheNewInput`; every route change is logged as `dictation_route_change` (#133), its fields

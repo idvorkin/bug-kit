@@ -34,6 +34,14 @@ enum DictationRules {
     times.filter { now - $0 <= rebuildWindow }.count
   }
 
+  /// bug-vxw (context-grabber #1698's rule): a rebuilt microphone that reads no format yet (0 Hz, the phone still
+  /// switching it over) is waited for, up to `DictationSettling.micWait` seconds, looked at every `micPoll`.
+  static func micReady(sampleRate: Double, channels: Int, waited: Double) -> DictationMicReady {
+    if sampleRate > 0, channels > 0 { return .arm }
+    if waited >= DictationSettling.micWait { return .giveUp }
+    return .wait(min(DictationSettling.micPoll, DictationSettling.micWait - waited))
+  }
+
   /// What a route change while dictating does (#142): never stop. The input moving is followed (the engine change that
   /// comes with it rebuilds onto the new input); moving back onto the pick is named as such (#139).
   static func routeChange(inputChanged: Bool, backOnPick: Bool) -> DictationRouteChange {
@@ -136,8 +144,75 @@ enum DictationInterruption: String, Sendable {
   case micTaken = "mic_taken"
 }
 
+/// What an engine change while dictating did, as `dictation_engine_config` logs it: nothing (the engine runs), a
+/// rebuild, a look again once a rebuild's own window is up (`recheck`), nothing because a rebuild or recheck already
+/// holds it (`settling`), or a stop.
 enum DictationEngineChange: String, Sendable {
-  case ignore, rebuild, fail
+  case ignore, rebuild, recheck, settling, fail
+}
+
+enum DictationMicReady: Equatable, Sendable {
+  case arm
+  /// Look again in this many seconds.
+  case wait(Double)
+  case giveUp
+}
+
+/// bug-vxw (#142, context-grabber #1698's rule): one device change, one rebuild. A rebuild's own engine start moves
+/// the audio a little itself, so a change in the `ownChange` seconds after it is looked at again once when the window
+/// is up, never counted as another device change; changes while a rebuild waits for its microphone or a recheck is due
+/// start nothing. The first change after a start is not inside any window, so it is rebuilt at once (#128, CG #1398).
+/// A run of `DictationRules.rebuildLimit` real rebuilds inside `rebuildWindow` seconds still stops dictation.
+struct DictationSettling: Sendable {
+  static let ownChange = 1.5
+  static let micWait = 2.0
+  static let micPoll = 0.25
+
+  /// The uptimes of this recording's rebuilds, and when the last rebuild's engine started.
+  private(set) var rebuilds: [Double] = []
+  private(set) var ownStart: Double?
+  private(set) var recheckPending = false
+  private(set) var waitingForMic = false
+
+  /// An engine configuration change at `now`.
+  mutating func engineChanged(running: Bool, now: Double) -> DictationEngineChange {
+    if running { return .ignore }
+    if waitingForMic || recheckPending { return .settling }
+    if let ownStart, now - ownStart < Self.ownChange {
+      recheckPending = true
+      return .recheck
+    }
+    return decide(now: now)
+  }
+
+  /// How long after `now` the pending recheck is due.
+  func recheckDelay(now: Double) -> Double {
+    guard let ownStart else { return 0 }
+    return max(0, Self.ownChange - (now - ownStart))
+  }
+
+  /// The recheck is due: a stopped engine is then a real change.
+  mutating func recheckDue(running: Bool, now: Double) -> DictationEngineChange {
+    recheckPending = false
+    if running || waitingForMic { return .ignore }
+    return decide(now: now)
+  }
+
+  /// The rebuild started its engine at `startedAt`, or failed (nil).
+  mutating func rebuildEnded(startedAt: Double?) {
+    waitingForMic = false
+    if let startedAt { ownStart = startedAt }
+  }
+
+  private mutating func decide(now: Double) -> DictationEngineChange {
+    let action = DictationRules.engineChange(
+      running: false, recentRebuilds: DictationRules.recentRebuilds(rebuilds, now: now))
+    if action == .rebuild {
+      rebuilds.append(now)
+      waitingForMic = true
+    }
+    return action
+  }
 }
 
 /// What a route change while dictating did (#139, #142): nothing, followed the input to another microphone, or the
