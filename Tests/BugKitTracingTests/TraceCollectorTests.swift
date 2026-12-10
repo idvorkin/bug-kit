@@ -10,7 +10,6 @@ final class TraceCollectorTests: XCTestCase {
   let expected = "https://cockpit.example.ts.net:8318/v1/traces"
 
   func testTheDefaultIsTheCockpitsHostOnPort8318() {
-    XCTAssertEqual(TraceCollector.port, 8318)
     XCTAssertEqual(TraceCollector.defaultAddress(cockpit: cockpit), expected)
     XCTAssertEqual(TraceCollector.defaultAddress(cockpit: "https://cockpit.example.ts.net:8443/board/?x=1"), expected)
     XCTAssertEqual(TraceCollector.defaultAddress(cockpit: " https://Cockpit.Example.ts.net/ "), expected)
@@ -20,7 +19,11 @@ final class TraceCollectorTests: XCTestCase {
   }
 
   func testTheDefaultIsAnAddressTracingAccepts() {
-    let config = TracingConfig(endpoint: URL(string: expected), cockpit: URL(string: cockpit), service: "probe")
+    let cockpit = URL(string: "https://other.example:9443/x?y=1")
+    let address = TraceCollector.address(saved: nil, cockpit: cockpit)
+    XCTAssertEqual(address, "https://other.example:8318/v1/traces")
+
+    let config = TracingConfig(endpoint: URL(string: address), cockpit: cockpit, service: "probe")
     XCTAssertNotNil(config.usableEndpoint)
   }
 
@@ -40,7 +43,6 @@ final class TraceCollectorTests: XCTestCase {
     XCTAssertEqual(TraceCollector.address(saved: "", cockpit: cockpit), "", "cleared stays off")
     XCTAssertEqual(TraceCollector.address(saved: "  ", cockpit: cockpit), "", "cleared stays off")
     XCTAssertEqual(TraceCollector.address(saved: " https://mine.example/ ", cockpit: cockpit), "https://mine.example/")
-    XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: ""), "")
     XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: "https://nowhere.invalid"), "")
 
     let url = URL(string: cockpit)
@@ -49,5 +51,14 @@ final class TraceCollectorTests: XCTestCase {
     XCTAssertEqual(TraceCollector.address(saved: " https://mine.example/ ", cockpit: url), "https://mine.example/")
     XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: nil), "")
     XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: URL(string: "https://nowhere.invalid")), "")
+  }
+
+  func testSavedAddressResolutionWithUnusableCockpitText() {
+    for cockpit in ["", " ", "not a url", "ht tp://x"] {
+      XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: cockpit), "", cockpit)
+      XCTAssertEqual(TraceCollector.address(saved: "", cockpit: cockpit), "", cockpit)
+      XCTAssertEqual(
+        TraceCollector.address(saved: " https://mine.example/ ", cockpit: cockpit), "https://mine.example/", cockpit)
+    }
   }
 }

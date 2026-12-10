@@ -6,7 +6,7 @@ import Foundation
 
 public enum TraceCollector {
   /// Where the Cockpit's machine serves the collector's OTLP/HTTP intake.
-  public static let port = 8318
+  private static let port = 8318
 
   /// The collector the app sends to: what the person saved, else the Cockpit's host on `port`. An address they
   /// cleared stays cleared, so nothing saved (nil) and an empty address differ. Empty means tracing stays off.
@@ -16,7 +16,7 @@ public enum TraceCollector {
 
   /// `address(saved:cockpit:)` for an app that keeps its Cockpit address as text.
   public static func address(saved: String?, cockpit: String) -> String {
-    (saved ?? defaultAddress(cockpit: cockpit)).trimmingCharacters(in: .whitespacesAndNewlines)
+    address(saved: saved, cockpit: URL(string: cockpit.trimmingCharacters(in: .whitespacesAndNewlines)))
   }
 
   /// The Cockpit's host with its port swapped: empty when there is no https Cockpit to derive it from, or only a
@@ -35,6 +35,6 @@ public enum TraceCollector {
 
   /// `defaultAddress(cockpit:)` for a Cockpit address kept as text; spaces around it are ignored.
   public static func defaultAddress(cockpit: String) -> String {
-    defaultAddress(cockpit: URL(string: cockpit.trimmingCharacters(in: .whitespacesAndNewlines)))
+    address(saved: nil, cockpit: cockpit)
   }
 }
