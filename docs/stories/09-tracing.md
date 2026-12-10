@@ -170,8 +170,7 @@ Scenario: A window of camera frames
 
 ## 076: Traces go to the Cockpit's machine unless the person says otherwise
 
-**Summary**: an app with a Cockpit address sends traces to that Cockpit's host on port 8318, with no address in its
-source; the person can change or clear it.
+**Summary**: apps use the shared Cockpit-derived collector default and let the person change or clear it.
 
 **From**: Igor, 2026-12-04, via Larry (context-grabber beads context-grabber-9q7x and context-grabber-jh9z, bead
 bug-7ah). Grabber, Exercise Analyzer and Magic Monitor each kept a copy of the rule; it lives here now.

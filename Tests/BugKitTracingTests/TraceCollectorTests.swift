@@ -25,7 +25,8 @@ final class TraceCollectorTests: XCTestCase {
     XCTAssertEqual(address, "https://other.example:8318/v1/traces")
 
     let config = TracingConfig(endpoint: URL(string: address), cockpit: cockpit, service: "probe")
-    XCTAssertNotNil(config.usableEndpoint)
+    let tracing = Tracing()
+    XCTAssertTrue(tracing.start(config))
   }
 
   func testNoCockpitMeansNoDefault() {
