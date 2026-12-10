@@ -370,8 +370,8 @@ let collector = TraceCollector.address(saved: saved, cockpit: cockpitURL)  // ""
 Tracing.shared.start(TracingConfig(endpoint: URL(string: collector), cockpit: cockpitURL, service: "my-app"))
 ```
 
-`TraceCollector.defaultAddress(cockpit:)` is the derived address alone (`https://<cockpit-host>:8318/v1/traces`), for a
-Settings placeholder. Both take the Cockpit as a `URL?` or as text.
+For a Settings placeholder, use `TraceCollector.address(saved: nil, cockpit: cockpitURL)` to show the derived address
+(`https://<cockpit-host>:8318/v1/traces`). The `cockpit` argument accepts a `URL?` or a `String`.
 - For camera frames, make one `FrameSampler(window: "camera.window", budgetMs: nil)` per stage (any window name), so
   camera windows stay apart from the screen's and keep no frame only for being over 16.7 ms (story 075).
 

@@ -21,7 +21,7 @@ public enum TraceCollector {
 
   /// The Cockpit's host with its port swapped: empty when there is no https Cockpit to derive it from, or only a
   /// placeholder `.invalid` one (a simulator's).
-  public static func defaultAddress(cockpit: URL?) -> String {
+  private static func defaultAddress(cockpit: URL?) -> String {
     guard let cockpit, cockpit.scheme?.lowercased() == "https", let host = cockpit.host?.lowercased(), !host.isEmpty,
       !host.hasSuffix(".invalid")
     else { return "" }
@@ -31,10 +31,5 @@ public enum TraceCollector {
     parts.port = port
     parts.path = "/v1/traces"
     return parts.string ?? ""
-  }
-
-  /// `defaultAddress(cockpit:)` for a Cockpit address kept as text; spaces around it are ignored.
-  public static func defaultAddress(cockpit: String) -> String {
-    address(saved: nil, cockpit: cockpit)
   }
 }

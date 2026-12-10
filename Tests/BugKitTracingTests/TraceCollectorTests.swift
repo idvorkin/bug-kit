@@ -10,12 +10,13 @@ final class TraceCollectorTests: XCTestCase {
   let expected = "https://cockpit.example.ts.net:8318/v1/traces"
 
   func testTheDefaultIsTheCockpitsHostOnPort8318() {
-    XCTAssertEqual(TraceCollector.defaultAddress(cockpit: cockpit), expected)
-    XCTAssertEqual(TraceCollector.defaultAddress(cockpit: "https://cockpit.example.ts.net:8443/board/?x=1"), expected)
-    XCTAssertEqual(TraceCollector.defaultAddress(cockpit: " https://Cockpit.Example.ts.net/ "), expected)
-    XCTAssertEqual(TraceCollector.defaultAddress(cockpit: URL(string: cockpit)), expected)
+    XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: cockpit), expected)
     XCTAssertEqual(
-      TraceCollector.defaultAddress(cockpit: URL(string: "https://Cockpit.Example.ts.net:8443/x")), expected)
+      TraceCollector.address(saved: nil, cockpit: "https://cockpit.example.ts.net:8443/board/?x=1"), expected)
+    XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: " https://Cockpit.Example.ts.net/ "), expected)
+    XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: URL(string: cockpit)), expected)
+    XCTAssertEqual(
+      TraceCollector.address(saved: nil, cockpit: URL(string: "https://Cockpit.Example.ts.net:8443/x")), expected)
   }
 
   func testTheDefaultIsAnAddressTracingAccepts() {
@@ -32,10 +33,10 @@ final class TraceCollectorTests: XCTestCase {
       "", "  ", "https://cockpit.invalid", "https://nowhere.invalid/", "cockpit.example", "http://cockpit.example",
       "https://",
     ] {
-      XCTAssertEqual(TraceCollector.defaultAddress(cockpit: none), "", none)
-      XCTAssertEqual(TraceCollector.defaultAddress(cockpit: URL(string: none)), "", none)
+      XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: none), "", none)
+      XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: URL(string: none)), "", none)
     }
-    XCTAssertEqual(TraceCollector.defaultAddress(cockpit: nil), "")
+    XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: nil), "")
   }
 
   func testASavedAddressWinsAndAClearedOneStaysCleared() {
