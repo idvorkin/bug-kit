@@ -104,7 +104,7 @@ while :; do
     rm -f "$why"; exit 75
   fi
   : >"$why"
-  sleep "${BUG_KIT_SIM_POLL:-5}"
+  left=$((deadline - SECONDS)); sleep $((left < 5 ? left : 5))
 done
 rm -f "$why"
 # Shut down and verify, so a failed shutdown cannot leave the Mac's one simulator booted behind a passing run.
