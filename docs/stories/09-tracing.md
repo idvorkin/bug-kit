@@ -167,3 +167,37 @@ Scenario: A window of camera frames
   And two frames nearest P50 and two nearest P10 are kept too
   And no frame is kept only for being over 16.7 ms
 ```
+
+## 076: Traces go to the Cockpit's machine unless the person says otherwise
+
+**Summary**: apps use the shared Cockpit-derived collector default and let the person change or clear it.
+
+**From**: Igor, 2026-12-04, via Larry (context-grabber beads context-grabber-9q7x and context-grabber-jh9z, bead
+bug-7ah). Grabber, Exercise Analyzer and Magic Monitor each kept a copy of the rule; it lives here now.
+
+**Status**:
+- `TraceCollector`. Host: `TraceCollectorTests` (every case the three apps' copies tested).
+
+**Use Case**: as Igor, I want each app's traces to reach the trace viewer on my Cockpit's machine without typing an
+address into each app, and to be able to turn them off.
+
+**Acceptance Criteria**:
+```gherkin
+Scenario: Nothing saved
+  Given the app's Cockpit is https://cockpit.example.ts.net:8443/board/
+  And the person has saved no collector address
+  Then traces go to https://cockpit.example.ts.net:8318/v1/traces
+
+Scenario: The person saved an address
+  When the person saves https://mine.example/
+  Then traces go there
+
+Scenario: The person cleared the address
+  When the person clears the collector address
+  Then tracing stays off, whatever the Cockpit
+
+Scenario: No Cockpit to derive it from
+  Given the app's Cockpit address is empty, not https, or a placeholder .invalid host
+  And the person has saved no collector address
+  Then tracing stays off
+```

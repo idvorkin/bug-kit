@@ -335,15 +335,25 @@ A private app's audio capture and Deepgram engine were the design reference for 
 ## BugKitTracing: where the time went
 
 BugKitTracing (`.product(name: "BugKitTracing", package: "bug-kit")`) sends traces to an OTLP/HTTP collector as JSON.
-It links nothing else from BugKit. It is off until the app gives an address; keep that address in the app's own settings.
-Give the full traces address, since BugKit adds no path. An address it can't use leaves tracing off, and `start` returns
-`false` ([which addresses work](superpowers/specs/2026-12-03-tracing-design.md#behaviour)).
+It links nothing else from BugKit. Store the user's collector setting in the app, leaving the key unset until they
+save a value. Use `TraceCollector` to resolve the address at launch.
 
 ```swift
 import BugKitTracing
 
-Tracing.shared.start(TracingConfig(endpoint: collector, cockpit: cockpit, service: "my-app", version: "1.2 (34)"))
+let saved = UserDefaults.standard.string(forKey: "trace_collector")  // nil: never changed; "": turned off
+let collector = TraceCollector.address(saved: saved, cockpit: cockpitURL)  // "" with no https Cockpit: off
+Tracing.shared.start(
+  TracingConfig(endpoint: URL(string: collector), cockpit: cockpitURL, service: "my-app", version: "1.2 (34)"))
+```
 
+The `cockpit` argument to `TraceCollector.address` accepts a `URL?` or a `String`. The string overload trims
+whitespace and newlines before parsing. For a Settings placeholder, pass `saved: nil` to show the derived address.
+When supplying an endpoint directly to `TracingConfig`, pass the full traces URL. An unusable endpoint leaves
+tracing off and `start` returns `false`.
+See the [collector defaults and endpoint requirements](superpowers/specs/2026-12-03-tracing-design.md#behaviour).
+
+```swift
 try await Tracing.shared.trace("chat.send", kind: .client) { span in
   var request = request
   Tracing.shared.propagate(span, in: &request)  // adds traceparent for the Cockpit only
