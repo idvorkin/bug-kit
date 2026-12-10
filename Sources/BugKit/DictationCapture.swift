@@ -370,7 +370,8 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
       let checkedAt = SuspendingClock.now
       let uptime = ProcessInfo.processInfo.systemUptime
       let waited = uptime - began
-      switch DictationRules.micReady(sampleRate: format.sampleRate, channels: Int(format.channelCount), waited: waited) {
+      switch DictationRules.micReady(sampleRate: format.sampleRate, channels: Int(format.channelCount), waited: waited)
+      {
       case .arm:
         let input = currentInputID
         if fromRecheck, !settling.canArmRecheck(inputAtStart: inputAtStart, input: input, now: uptime) {
