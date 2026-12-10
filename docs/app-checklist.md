@@ -25,6 +25,6 @@ stays short and the detail lives in one place. Link this page from each app's AG
 | Listener entry | The app's bundle (and watch bundle) is in `~/.config/bug-kit/apps.json`, and `bug-listener doctor --json` is clean | [Setup checks](../README.md#setup-checks-and-agent-readable-status), [listener](ops/listener.md) |
 | Signing | Automatic signing works for each device build | [Signing](ops/signing.md) |
 | Deploying | One build per train, installed with `scripts/deploy-all.sh` under the signing lock | [Deploying](ops/deploying.md) |
-| Simulators | One named simulator at a time, claimed with `scripts/with-simulator.sh` under `build.lock` | [Simulators](ops/simulators.md) |
+| Simulators | The repo's own named simulator, claimed with `scripts/with-simulator.sh` (a lock per simulator, a RAM cap on the booted count) | [Simulators](ops/simulators.md) |
 | Test ladder | Each fix names the cheapest rung that proves it: host, simulator or device | [Test ladder](ops/test-ladder.md) |
 | Shared bugs | A bug or practice that applies to every app is filed and fixed here, and the app's issue links to it | [Where a bug gets fixed](../README.md#where-a-bug-gets-fixed) |

@@ -10,7 +10,7 @@ This folder describes how Exercise Analyzer (EA), Context Grabber's native app (
 | [runners.md](runners.md) | The listener, Monitor versus `/loop`, background builds, the no-mistakes pipeline, one agent at a time |
 | [deploying.md](deploying.md) | Build once, install on the phone, the iPad and the watch; the signing lock; the BUILD SUCCEEDED rule; error 10002 |
 | [signing.md](signing.md) | Keeping automatic signing working: which builds need the Xcode account, how to check, new devices, new capabilities |
-| [simulators.md](simulators.md) | One named simulator at a time, launch hooks, privacy grants, editing preferences behind cfprefsd, erase needs shutdown |
+| [simulators.md](simulators.md) | Sharing simulators across repos by lock, launch hooks, privacy grants, editing preferences behind cfprefsd, erase needs shutdown |
 | [test-ladder.md](test-ladder.md) | Host, simulator and device rungs, and naming the rung |
 | [crashes-and-tools.md](crashes-and-tools.md) | Symbolicating MetricKit payloads, `.ips` reports, Instruments from the command line |
 

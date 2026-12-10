@@ -1,16 +1,33 @@
 # Simulator lessons
 
-## One named simulator, headless, one at a time
+## Each repo its own simulator, shared by lock
 
-- **Give each repo or task its own simulator, booted headless, and never use `open -a Simulator`.** Delete throwaway simulators when done.
+- **Give each repo or task its own simulator, booted headless, and never use `open -a Simulator`.** Never use a name another repo uses (EA's old default `iPhone 17` is Context Grabber's lane-1 simulator, ea-0gr). Delete throwaway simulators when done.
 
   ```sh
   xcrun simctl create <repo>-ipad <device-type>
   xcrun simctl bootstatus <udid> -b
   ```
 
-- **One simulator on the Mac at a time** (see [runners.md](runners.md)).
-- **Claim a named simulator through `mkdir -p ~/tmp/agent/locks && lockf -k -t 3600 ~/tmp/agent/locks/build.lock scripts/with-simulator.sh <name> -- <command>`.** Two agents that both see an empty booted list can otherwise claim the same simulator. The script holds a `lockf` lock per name (`~/tmp/agent/locks/sim-<name>.lock`), which stops two runs claiming the same simulator; the shared build lock stops two simulators booting across names. When an outer driver already holds `build.lock`, call the script without it. The script then waits until no simulator is booted, this one included, since a caller outside the lock may be using it (only a backstop for callers outside the build lock, not a guarantee), fails with 69 if `simctl` cannot list booted simulators, boots this one, runs the command with `SIM_UDID` set and shuts the simulator down on exit, pass or fail. The shutdown is retried three times and checked against the booted list; if the simulator stays booted, the script prints the `xcrun simctl shutdown <udid>` to run by hand and turns a passing run into exit 70 (a failing command keeps its own status). It exits 75 when the name or another simulator stayed busy for the whole `--wait` (default 1200 s). Create the command's log files inside the command, not before it, so two runs' logs cannot interleave (CG #298).
+- **A simulator is held while its lock is held** (bug-9b5, ea-0gr, mmn-5vb). The lock is
+  `~/tmp/agent/locks/sim-<name>.lock`, the name with anything but `A-Za-z0-9._-` made `_`. Whoever uses a simulator
+  holds its lock for as long as it does, including a repo that keeps simulators booted between runs (Context
+  Grabber's build lanes hold their simulators' locks for each lane job). A booted simulator whose lock is free is idle.
+- **The Mac keeps at most a cap of simulators booted**: `BUG_KIT_SIM_MAX`, else `BUILD_LANES`, else one per 12 GB of
+  memory, at most four, at least one (a booted simulator takes about 10 GB). Every repo counts every booted simulator.
+- **Nobody shuts down a held simulator.** A run that needs room at the cap may shut down an idle one, holding its lock
+  while it does; a repo's own idle simulators it may shut down as it likes.
+- **Claim the repo's simulator through `scripts/with-simulator.sh <name> -- <command>`.** No `build.lock` around it.
+  The script holds the name's lock for the whole run, so a second run on the same name waits. Then, under the shared
+  gate lock `~/tmp/agent/locks/sim-gate.lock`, it counts the booted simulators, shuts down idle ones while the count is
+  at the cap, and boots this one, so two runs on different names cannot both take the last room. It waits (polling
+  every 5 s) while the booted simulators are all held at the cap, or while this simulator is booted by a caller outside
+  its lock. It fails with 69 if `simctl` cannot list booted simulators, runs the command with `SIM_UDID` set and shuts
+  the simulator down on exit, pass or fail. The shutdown is retried three times and checked against the booted list;
+  if the simulator stays booted, the script prints the `xcrun simctl shutdown <udid>` to run by hand and turns a
+  passing run into exit 70 (a failing command keeps its own status). It exits 75 when the name stayed held, or there
+  was no room, for the whole `--wait` (default 1200 s), and says which. Create the command's log files inside the
+  command, not before it, so two runs' logs cannot interleave (CG #298).
 - **Resolve names to UDIDs.** Every Xcode update leaves a second "iPhone 17" behind on the older runtime, so a boot by name and a launch by name can land on different devices (EA and CG `sim-udid.sh`):
 
   ```sh

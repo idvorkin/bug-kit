@@ -395,6 +395,10 @@ Part of the [BugKit stories](README.md).
   - `BugReporter.runLaunchHooks` is verified by typecheck.
   - `scripts/smoke-lib.sh`, the shared plumbing for an app's smoke script (EA, CG and MM's rules), is verified on the
     host by `scripts/tests/test_smoke_lib.py` with a stub simctl. A real app's smoke script on it is still to come.
+  - `scripts/with-simulator.sh` shares the Mac's simulators across repos by lock (bug-9b5; ea-0gr, mmn-5vb): a lock per
+    simulator, a cap on the booted count, idle ones reclaimed and held ones never touched. Verified on the host by
+    `scripts/tests/test_with_simulator.py` with a fake simctl; a live check beside Context Grabber's lanes comes with
+    the apps' bumps.
 
 #### Use Case:
 - **As an** agent verifying a change on the simulator
@@ -414,6 +418,14 @@ Part of the [BugKit stories](README.md).
 - **When:** the app crashes before it logs, the launch writes no new log, a step logs `error`, or the scripted flow
   stops before `selftest_finished`
 - **Then:** the run fails and names why. An older launch's log never satisfies the check.
+
+- **Scenario:** Several repos share the Mac's simulators
+- **Given:** another repo keeps its simulators booted, some busy (their locks held) and some idle
+- **When:** an app's check claims its own simulator with `scripts/with-simulator.sh`
+- **Then:**
+  - it boots beside them while the booted count is under the Mac's cap;
+  - at the cap it shuts down only idle simulators to make room, and waits while every booted one is held;
+  - a busy simulator of another repo is never shut down, and the app's own is shut down when the check ends.
 
 ### Remove a screenshot before saving
 
