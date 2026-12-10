@@ -223,7 +223,8 @@ Part of the [BugKit stories](README.md).
     `settling` while a rebuild or recheck is pending, the first change after a start still rebuilt at once, and the
     flapping limit counting only real changes are decided by `DictationSettling`, verified on the host by
     `theFirstChangeAfterAStartIsRebuiltAtOnce`, `aRebuildsOwnChangeIsRecheckedOnceAndNotCounted`,
-    `aStoppedEngineGetsOneRecoveryOnTheSameInput`, `aNewInputAtRecheckCountsAndRenewsSameInputRecovery`,
+    `aStoppedEngineGetsOneRecoveryOnTheSameInput`, `aNewInputAtTheReadyPollCountsAndRenewsSameInputRecovery`,
+    `aMissingInputDoesNotSpendAFlappingSlot`, `aDifferentInputAtTheReadyPollRespectsTheFlappingLimit`,
     `aChangeWhileARebuildWaitsForItsMicrophoneIsSettling` and
     `realChangesPastTheWindowStillHitTheFlappingLimit`; the 2-second microphone wait by `DictationRules.micReady`,
     verified by `aMicrophoneWithNoFormatYetIsWaitedForUpToTwoSeconds`. The capture's wait, recheck and stop guard
@@ -297,9 +298,10 @@ Part of the [BugKit stories](README.md).
 - **When:** the audio engine is rebuilt for that change
 - **Then:**
   - a change in the 1.5 seconds after a rebuild starts schedules one recheck at the end of that window. If the
-    engine is still stopped, the recheck counts toward the flapping limit only when the live input differs from
-    the input the last rebuild opened on. On the same input, dictation tries one recovery rebuild per counted
-    change and stops if a later recheck still finds that input stopped;
+    engine is still stopped, the replacement checks the live input when its format is ready. A confirmed change
+    from the input the last rebuild opened on counts toward the flapping limit and renews the recovery allowance.
+    When the input is the same or its identity is unavailable, dictation allows one uncounted recovery rebuild per
+    counted change;
   - more changes while a rebuild or a recheck is pending are logged as `settling` and start nothing;
   - if the new microphone reads no audio yet (0 Hz, the phone still switching it over), dictation waits for it, up to
     two seconds, looking about four times a second, and listens on it if a poll finds a valid format before the

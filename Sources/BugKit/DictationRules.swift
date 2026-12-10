@@ -168,9 +168,9 @@ struct DictationSettling: Sendable {
   static let micWait = 2.0
   static let micPoll = 0.25
 
-  /// The uptimes of this recording's rebuilds, and when the last rebuild's engine started.
+  /// The uptimes of this recording's rebuilds.
   private(set) var rebuilds: [Double] = []
-  private(set) var ownStart: Double?
+  private(set) var recheckDeadline: Double?
   private(set) var recheckPending = false
   private(set) var waitingForMic = false
   private var usedSameInputRecovery = false
@@ -179,33 +179,33 @@ struct DictationSettling: Sendable {
   mutating func engineChanged(running: Bool, now: Double) -> DictationEngineChange {
     if waitingForMic || recheckPending { return .settling }
     if running { return .ignore }
-    if let ownStart, now - ownStart < Self.ownChange {
+    if let recheckDeadline, now < recheckDeadline {
       recheckPending = true
       return .recheck
     }
     return countedRebuild(now: now)
   }
 
-  /// How long after `now` the pending recheck is due.
-  func recheckDelay(now: Double) -> Double {
-    guard let ownStart else { return 0 }
-    return max(0, Self.ownChange - (now - ownStart))
-  }
-
-  mutating func recheckDue(running: Bool, inputChanged: Bool, now: Double) -> DictationEngineChange {
+  mutating func recheckDue(running: Bool) -> DictationEngineChange {
     recheckPending = false
     if running { return .ignore }
-    if inputChanged { return countedRebuild(now: now) }
-    guard !usedSameInputRecovery else { return .fail }
-    usedSameInputRecovery = true
     waitingForMic = true
     return .rebuild
+  }
+
+  mutating func canArmRecheck(inputAtStart: String?, input: String?, now: Double) -> Bool {
+    if let inputAtStart, let input, input != inputAtStart {
+      return countedRebuild(now: now) == .rebuild
+    }
+    guard !usedSameInputRecovery else { return false }
+    usedSameInputRecovery = true
+    return true
   }
 
   /// The rebuild started its engine at `startedAt`, or failed (nil).
   mutating func rebuildEnded(startedAt: Double?) {
     waitingForMic = false
-    if let startedAt { ownStart = startedAt }
+    if let startedAt { recheckDeadline = startedAt + Self.ownChange }
   }
 
   private mutating func countedRebuild(now: Double) -> DictationEngineChange {

@@ -249,7 +249,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
         guard
           DictationRules.micReady(sampleRate: format.sampleRate, channels: Int(format.channelCount), waited: 0) == .arm
         else { throw DictationCaptureError.noAudioFormat }
-        try startEngine(continuation, format: format)
+        try startEngine(continuation, format: format, inputID: currentInputID)
         return stream
       } catch {
         startFailureState = failureState(session, error: error)
@@ -275,7 +275,9 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
 
     /// A fresh engine whose tap reads the input's current format into the dictation's one audio stream. Starting
     /// dictation runs it once; an early engine change runs it again, and the provider hears no gap but the change.
-    private func startEngine(_ continuation: AsyncStream<Data>.Continuation, format: AVAudioFormat) throws {
+    private func startEngine(
+      _ continuation: AsyncStream<Data>.Continuation, format: AVAudioFormat, inputID: String?
+    ) throws {
       let input = engine.inputNode
       let encoder = try DictationPCMEncoder(input: format)
       shapeAtStart = Self.shape(AVAudioSession.sharedInstance())
@@ -293,7 +295,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
       tapInstalled = true
       engine.prepare()
       try engine.start()
-      inputAtStart = currentInputID
+      inputAtStart = inputID
     }
 
     /// #128, #142, bug-vxw: every engine reconfiguration while capturing is logged with what changed and what
@@ -301,16 +303,18 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
     /// follows the route and the words so far stay; a rebuild's own change is looked at again once its window is up;
     /// a run of rebuilds, or a rebuild that fails, stops it, the copied error carrying the same fields.
     private func engineChanged(source: ObjectIdentifier?) {
+      let deliveredAt = SuspendingClock.now
       let uptime = ProcessInfo.processInfo.systemUptime
       let token = recording
       let running = engine.isRunning
       let action = settling.engineChanged(running: running, now: uptime)
       var fields = engineFields(source: source, running: running, now: uptime, action: action)
-      if action == .recheck {
-        let delay = settling.recheckDelay(now: uptime)
+      if action == .recheck, let recheckDeadline = settling.recheckDeadline {
+        let delay = recheckDeadline - uptime
+        let deadline = deliveredAt + .seconds(delay)
         fields["recheck_ms"] = .int(Int((delay * 1000).rounded()))
         Task { @MainActor [weak self] in
-          try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+          try? await Task.sleep(until: deadline, clock: .suspending)
           guard let self, self.recording == token, self.capturing else { return }
           self.recheckDue(source: source)
         }
@@ -319,18 +323,18 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
       guard action == .rebuild || action == .fail else { return }
       Task { @MainActor [weak self] in
         guard let self, self.recording == token, self.capturing else { return }
-        self.settle(action, fields)
+        self.settle(action, fields, fromRecheck: false)
       }
     }
 
     private func recheckDue(source: ObjectIdentifier?) {
       let uptime = ProcessInfo.processInfo.systemUptime
       let running = engine.isRunning
-      let action = settling.recheckDue(running: running, inputChanged: currentInputID != inputAtStart, now: uptime)
+      let action = settling.recheckDue(running: running)
       var fields = engineFields(source: source, running: running, now: uptime, action: action)
       fields["recheck"] = .bool(true)
       logger("dictation_engine_config", fields)
-      settle(action, fields)
+      settle(action, fields, fromRecheck: true)
     }
 
     private func engineFields(
@@ -339,35 +343,43 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
       -> [String: JSONValue]
     {
       DictationRules.engineChangeFields(
-        sinceStart: now - startedAt, thisEngine: source == ObjectIdentifier(engine), running: running, before: shapeAtStart,
-        after: Self.shape(AVAudioSession.sharedInstance()), action: action)
+        sinceStart: now - startedAt, thisEngine: source == ObjectIdentifier(engine), running: running,
+        before: shapeAtStart, after: Self.shape(AVAudioSession.sharedInstance()), action: action)
     }
 
     private static let stoppedMessage = "The microphone stopped. Your note is still here."
 
-    private func settle(_ action: DictationEngineChange, _ fields: [String: JSONValue]) {
+    private func settle(_ action: DictationEngineChange, _ fields: [String: JSONValue], fromRecheck: Bool) {
       switch action {
       case .ignore, .recheck, .settling: return
       case .fail: onFailure?(Self.stoppedMessage, fields)
       case .rebuild:
         if engine.isRunning { engine.stop() }
         if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
-        rebuild(fields, began: ProcessInfo.processInfo.systemUptime, token: recording)
+        rebuild(fields, began: ProcessInfo.processInfo.systemUptime, token: recording, fromRecheck: fromRecheck)
       }
     }
 
     /// bug-vxw: start the engine again on the input as it is now. A microphone that reads no format yet (0 Hz) is
     /// waited for, up to two seconds; any other error, or no format by then, stops dictation. The session's category
     /// and input are never set again here, so the rebuild stays on the microphone the route is on.
-    private func rebuild(_ fields: [String: JSONValue], began: Double, token: UUID) {
+    private func rebuild(_ fields: [String: JSONValue], began: Double, token: UUID, fromRecheck: Bool) {
       guard recording == token, let audio else { return }
       engine = AVAudioEngine()
       let format = engine.inputNode.outputFormat(forBus: 0)
-      let waited = ProcessInfo.processInfo.systemUptime - began
+      let checkedAt = SuspendingClock.now
+      let uptime = ProcessInfo.processInfo.systemUptime
+      let waited = uptime - began
       switch DictationRules.micReady(sampleRate: format.sampleRate, channels: Int(format.channelCount), waited: waited) {
       case .arm:
+        let input = currentInputID
+        if fromRecheck, !settling.canArmRecheck(inputAtStart: inputAtStart, input: input, now: uptime) {
+          settling.rebuildEnded(startedAt: nil)
+          onFailure?(Self.stoppedMessage, fields.merging(["action": "fail"]) { _, action in action })
+          return
+        }
         do {
-          try startEngine(audio, format: format)
+          try startEngine(audio, format: format, inputID: input)
           settling.rebuildEnded(startedAt: ProcessInfo.processInfo.systemUptime)
           logger(
             "dictation_engine_rebuilt",
@@ -380,9 +392,10 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
           rebuildFailed(fields, error: error, waited: waited)
         }
       case .wait(let delay):
+        let deadline = checkedAt + .seconds(delay)
         Task { @MainActor [weak self] in
-          try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-          self?.rebuild(fields, began: began, token: token)
+          try? await Task.sleep(until: deadline, clock: .suspending)
+          self?.rebuild(fields, began: began, token: token, fromRecheck: fromRecheck)
         }
       case .giveUp:
         rebuildFailed(fields, error: DictationCaptureError.noAudioFormat, waited: waited)

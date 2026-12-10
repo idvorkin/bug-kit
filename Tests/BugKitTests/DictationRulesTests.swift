@@ -229,10 +229,10 @@ import Testing
   settling.rebuildEnded(startedAt: 10.25)
   #expect(!settling.waitingForMic)
   #expect(settling.engineChanged(running: false, now: 11.5) == .recheck)
-  #expect(settling.recheckDelay(now: 11.5) == 0.25)
+  #expect(settling.recheckDeadline == 11.75)
   #expect(settling.engineChanged(running: false, now: 11.625) == .settling)
   #expect(settling.engineChanged(running: true, now: 11.7) == .settling)
-  #expect(settling.recheckDue(running: true, inputChanged: true, now: 11.75) == .ignore)
+  #expect(settling.recheckDue(running: true) == .ignore)
   #expect(!settling.recheckPending)
   #expect(settling.rebuilds == [10])
 }
@@ -242,34 +242,67 @@ import Testing
   _ = settling.engineChanged(running: false, now: 10)
   settling.rebuildEnded(startedAt: 10)
   #expect(settling.engineChanged(running: false, now: 11) == .recheck)
-  #expect(settling.recheckDue(running: false, inputChanged: false, now: 11.5) == .rebuild)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  let firstRecovery = settling.canArmRecheck(inputAtStart: "airpods", input: "airpods", now: 11.5)
+  #expect(firstRecovery)
   #expect(settling.rebuilds == [10])
   #expect(settling.waitingForMic)
   settling.rebuildEnded(startedAt: 11.5)
   #expect(settling.engineChanged(running: false, now: 12) == .recheck)
-  #expect(settling.recheckDue(running: false, inputChanged: false, now: 13) == .fail)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  let secondRecovery = settling.canArmRecheck(inputAtStart: "airpods", input: "airpods", now: 13)
+  #expect(!secondRecovery)
   #expect(settling.rebuilds == [10])
 }
 
-@Test func aNewInputAtRecheckCountsAndRenewsSameInputRecovery() {
+@Test func aNewInputAtTheReadyPollCountsAndRenewsSameInputRecovery() {
   var settling = DictationSettling()
   #expect(settling.engineChanged(running: false, now: 10) == .rebuild)
   settling.rebuildEnded(startedAt: 10)
   #expect(settling.engineChanged(running: false, now: 11) == .recheck)
-  #expect(settling.recheckDue(running: false, inputChanged: false, now: 11.5) == .rebuild)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  let airPodsRecovery = settling.canArmRecheck(inputAtStart: "airpods", input: "airpods", now: 11.5)
+  #expect(airPodsRecovery)
   settling.rebuildEnded(startedAt: 11.5)
 
-  for now in [13.0, 14.5] {
-    #expect(settling.engineChanged(running: false, now: now - 0.5) == .recheck)
-    #expect(settling.recheckDue(running: false, inputChanged: true, now: now) == .rebuild)
+  #expect(settling.engineChanged(running: false, now: 12.5) == .recheck)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  #expect(settling.rebuilds == [10])
+  #expect(settling.engineChanged(running: false, now: 13.125) == .settling)
+  let switchedToUSB = settling.canArmRecheck(inputAtStart: "airpods", input: "usb", now: 13.25)
+  #expect(switchedToUSB)
+  settling.rebuildEnded(startedAt: 13.25)
+  #expect(settling.engineChanged(running: false, now: 14.5) == .recheck)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  let usbRecovery = settling.canArmRecheck(inputAtStart: "usb", input: "usb", now: 14.75)
+  #expect(usbRecovery)
+  #expect(settling.rebuilds == [10, 13.25])
+}
+
+@Test func aMissingInputDoesNotSpendAFlappingSlot() {
+  var settling = DictationSettling()
+  for now in [0.0, 2, 4] {
+    #expect(settling.engineChanged(running: false, now: now) == .rebuild)
     settling.rebuildEnded(startedAt: now)
   }
-  #expect(settling.rebuilds == [10, 13, 14.5])
-  #expect(settling.engineChanged(running: false, now: 15) == .recheck)
-  #expect(settling.recheckDue(running: false, inputChanged: false, now: 16) == .rebuild)
-  settling.rebuildEnded(startedAt: 16)
-  #expect(settling.engineChanged(running: false, now: 17) == .recheck)
-  #expect(settling.recheckDue(running: false, inputChanged: true, now: 17.5) == .fail)
+  #expect(settling.engineChanged(running: false, now: 5) == .recheck)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  let unconfirmedRecovery = settling.canArmRecheck(inputAtStart: "usb", input: nil, now: 5.5)
+  #expect(unconfirmedRecovery)
+  #expect(settling.rebuilds == [0, 2, 4])
+}
+
+@Test func aDifferentInputAtTheReadyPollRespectsTheFlappingLimit() {
+  var settling = DictationSettling()
+  for now in [0.0, 2, 4] {
+    #expect(settling.engineChanged(running: false, now: now) == .rebuild)
+    settling.rebuildEnded(startedAt: now)
+  }
+  #expect(settling.engineChanged(running: false, now: 5) == .recheck)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  let switchedToAirPods = settling.canArmRecheck(inputAtStart: "usb", input: "airpods", now: 5.75)
+  #expect(!switchedToAirPods)
+  #expect(settling.rebuilds == [0, 2, 4])
 }
 
 // bug-vxw: while a rebuild waits for its microphone, another change starts nothing.
