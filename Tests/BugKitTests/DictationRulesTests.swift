@@ -208,3 +208,139 @@ import Testing
       "type \(String(describing: row.type)) reason \(String(describing: row.reason))")
   }
 }
+
+// bug-vxw (#142, context-grabber #1698's rule): the first change after a start is a real device change and is rebuilt
+// at once: the headset settling at start (#128, 144 ms in) and CG #1398's USB microphone 1065 ms in.
+@Test func theFirstChangeAfterAStartIsRebuiltAtOnce() {
+  var early = DictationSettling()
+  #expect(early.engineChanged(running: false, now: 0.144) == .rebuild)
+  var later = DictationSettling()
+  #expect(later.engineChanged(running: false, now: 1.065) == .rebuild)
+  #expect(later.rebuilds == [1.065])
+  #expect(later.waitingForMic)
+}
+
+// bug-vxw: a change in the 1.5 s after a rebuild's own engine start is that rebuild's doing. It is looked at again
+// once, when the window is up; more changes meanwhile start nothing; a recheck that finds the engine running adds
+// nothing to the flapping limit.
+@Test func aRebuildsOwnChangeIsRecheckedOnceAndNotCounted() {
+  var settling = DictationSettling()
+  #expect(settling.engineChanged(running: false, now: 10) == .rebuild)
+  settling.rebuildEnded(startedAt: 10.25)
+  #expect(!settling.waitingForMic)
+  #expect(settling.engineChanged(running: false, now: 11.5) == .recheck)
+  #expect(settling.recheckDeadline == 11.75)
+  #expect(settling.engineChanged(running: false, now: 11.625) == .settling)
+  #expect(settling.engineChanged(running: true, now: 11.7) == .settling)
+  #expect(settling.recheckDue(running: true) == .ignore)
+  #expect(!settling.recheckPending)
+  #expect(settling.rebuilds == [10])
+}
+
+@Test func aStoppedEngineGetsOneRecoveryOnTheSameInput() {
+  var settling = DictationSettling()
+  _ = settling.engineChanged(running: false, now: 10)
+  settling.rebuildEnded(startedAt: 10)
+  #expect(settling.engineChanged(running: false, now: 11) == .recheck)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  let firstRecovery = settling.canArmRecheck(inputAtStart: "airpods", input: "airpods", now: 11.5)
+  #expect(firstRecovery)
+  #expect(settling.rebuilds == [10])
+  #expect(settling.waitingForMic)
+  settling.rebuildEnded(startedAt: 11.5)
+  #expect(settling.engineChanged(running: false, now: 12) == .recheck)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  let secondRecovery = settling.canArmRecheck(inputAtStart: "airpods", input: "airpods", now: 13)
+  #expect(!secondRecovery)
+  #expect(settling.rebuilds == [10])
+}
+
+@Test func aNewInputAtTheReadyPollCountsAndRenewsSameInputRecovery() {
+  var settling = DictationSettling()
+  #expect(settling.engineChanged(running: false, now: 10) == .rebuild)
+  settling.rebuildEnded(startedAt: 10)
+  #expect(settling.engineChanged(running: false, now: 11) == .recheck)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  let airPodsRecovery = settling.canArmRecheck(inputAtStart: "airpods", input: "airpods", now: 11.5)
+  #expect(airPodsRecovery)
+  settling.rebuildEnded(startedAt: 11.5)
+
+  #expect(settling.engineChanged(running: false, now: 12.5) == .recheck)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  #expect(settling.rebuilds == [10])
+  #expect(settling.engineChanged(running: false, now: 13.125) == .settling)
+  let switchedToUSB = settling.canArmRecheck(inputAtStart: "airpods", input: "usb", now: 13.25)
+  #expect(switchedToUSB)
+  settling.rebuildEnded(startedAt: 13.25)
+  #expect(settling.engineChanged(running: false, now: 14.5) == .recheck)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  let usbRecovery = settling.canArmRecheck(inputAtStart: "usb", input: "usb", now: 14.75)
+  #expect(usbRecovery)
+  #expect(settling.rebuilds == [10, 13.25])
+}
+
+@Test func aMissingInputDoesNotSpendAFlappingSlot() {
+  var settling = DictationSettling()
+  for now in [0.0, 2, 4] {
+    #expect(settling.engineChanged(running: false, now: now) == .rebuild)
+    settling.rebuildEnded(startedAt: now)
+  }
+  #expect(settling.engineChanged(running: false, now: 5) == .recheck)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  let unconfirmedRecovery = settling.canArmRecheck(inputAtStart: "usb", input: nil, now: 5.5)
+  #expect(unconfirmedRecovery)
+  #expect(settling.rebuilds == [0, 2, 4])
+}
+
+@Test func aDifferentInputAtTheReadyPollRespectsTheFlappingLimit() {
+  var settling = DictationSettling()
+  for now in [0.0, 2, 4] {
+    #expect(settling.engineChanged(running: false, now: now) == .rebuild)
+    settling.rebuildEnded(startedAt: now)
+  }
+  #expect(settling.engineChanged(running: false, now: 5) == .recheck)
+  #expect(settling.recheckDue(running: false) == .rebuild)
+  let switchedToAirPods = settling.canArmRecheck(inputAtStart: "usb", input: "airpods", now: 5.75)
+  #expect(!switchedToAirPods)
+  #expect(settling.rebuilds == [0, 2, 4])
+}
+
+// bug-vxw: while a rebuild waits for its microphone, another change starts nothing.
+@Test func aChangeWhileARebuildWaitsForItsMicrophoneIsSettling() {
+  var settling = DictationSettling()
+  #expect(settling.engineChanged(running: false, now: 5) == .rebuild)
+  #expect(settling.engineChanged(running: false, now: 5.5) == .settling)
+  #expect(settling.engineChanged(running: true, now: 5.6) == .settling)
+  #expect(settling.rebuilds == [5])
+  // A rebuild that failed ends the wait and starts no own-change window.
+  settling.rebuildEnded(startedAt: nil)
+  #expect(!settling.waitingForMic)
+  #expect(settling.engineChanged(running: false, now: 6) == .rebuild)
+}
+
+// bug-vxw: past the 1.5 s window a change is a real one, and a route flapping still stops dictation (#142).
+@Test func realChangesPastTheWindowStillHitTheFlappingLimit() {
+  var settling = DictationSettling()
+  for now in [0.0, 2, 4] {
+    #expect(settling.engineChanged(running: false, now: now) == .rebuild)
+    settling.rebuildEnded(startedAt: now)
+  }
+  #expect(settling.engineChanged(running: false, now: 6) == .fail)
+  // Well after the window a later move is followed again.
+  var calm = DictationSettling()
+  _ = calm.engineChanged(running: false, now: 0)
+  calm.rebuildEnded(startedAt: 0)
+  #expect(calm.engineChanged(running: false, now: 1.5) == .rebuild)
+}
+
+// bug-vxw: a rebuilt microphone that reads 0 Hz or no channels is waited for, up to 2 s, looked at every 250 ms.
+@Test func aMicrophoneWithNoFormatYetIsWaitedForUpToTwoSeconds() {
+  #expect(DictationRules.micReady(sampleRate: 48_000, channels: 1, waited: 0) == .arm)
+  #expect(DictationRules.micReady(sampleRate: 24_000, channels: 1, waited: 1.9) == .arm)
+  #expect(DictationRules.micReady(sampleRate: 0, channels: 0, waited: 0) == .wait(0.25))
+  #expect(DictationRules.micReady(sampleRate: 48_000, channels: 0, waited: 0.5) == .wait(0.25))
+  #expect(DictationRules.micReady(sampleRate: 0, channels: 1, waited: 1.875) == .wait(0.125))
+  #expect(DictationRules.micReady(sampleRate: 0, channels: 0, waited: 2) == .giveUp)
+  #expect(DictationRules.micReady(sampleRate: 48_000, channels: 1, waited: 2) == .giveUp)
+  #expect(DictationRules.micReady(sampleRate: 48_000, channels: 1, waited: 2.05) == .giveUp)
+}
