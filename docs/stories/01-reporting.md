@@ -201,7 +201,8 @@ Part of the [BugKit stories](README.md).
   AirPods HFP input stopped about 150 ms after it started; CG #1090, CG beads ofed and uwn1), #133 (log why the
   microphone changed), #139 (the input coming back to the picked microphone stopped dictation; CG #1264); beads
   bug-9j5, bug-ig8, bug-14f, bug-akc; context-grabber #1592 (a dictation stopped "interrupted" seconds after the app
-  came back to the front, with no reason logged)
+  came back to the front, with no reason logged); bug-vxw (#142: a device change settles with one rebuild, as
+  context-grabber's call does since its #1698)
 - **Status:**
   - `NoteDictation`, behind `options.dictation` (off by default: it needs the speech and microphone usage strings). Verified by typecheck.
   - `DictationText.merge` is verified on the host by `dictatedWordsGoAfterTheTypedNote`.
@@ -264,8 +265,9 @@ Part of the [BugKit stories](README.md).
     headset;
   - every change is in the log as `dictation_engine_config`: milliseconds since start, whether it was BugKit's own
     audio engine, whether the engine was still running, the sample rate and channel count before and after, the input
-    and output port types, the I/O buffer duration, and what was done (`ignore`, `rebuild` or `fail`); a rebuild
-    is followed by `dictation_engine_rebuilt` with the new rate and input;
+    and output port types, the I/O buffer duration, and what was done (`ignore`, `rebuild`, `recheck`, `settling` or
+    `fail`); a rebuild is followed by `dictation_engine_rebuilt` with the new rate, the input and how long it waited
+    for the microphone;
   - a rebuild that fails stops dictation with "The microphone stopped. Your note is still here.", and what I typed or
     said so far stays.
 
@@ -279,6 +281,24 @@ Part of the [BugKit stories](README.md).
     the new input, at its format;
   - only a route flapping, three rebuilds inside ten seconds, stops dictation with "The microphone stopped. Your note
     is still here.", the copied error carrying the engine change's fields.
+
+- **Scenario:** A device change settles with one rebuild (#142, bead bug-vxw; context-grabber #1698's rule)
+- **Given:** I am dictating, and the input moves to another microphone (AirPods connecting, a USB microphone plugged in)
+- **When:** the audio engine is rebuilt for that change
+- **Then:**
+  - the microphone is rebuilt once for that change: the rebuild's own engine start moves the audio a little itself,
+    and a change in the 1.5 seconds after a rebuild's start is never counted as another device change; if the
+    microphone has stopped when those 1.5 seconds are up, it is rebuilt then, once, as a real change;
+  - more changes while a rebuild is waiting are logged as `settling` and start nothing;
+  - if the new microphone reads no audio yet (0 Hz, the phone still switching it over), dictation waits for it, up to
+    two seconds, looking about four times a second, and listens on it as soon as it comes, the words so far kept;
+  - if it never comes within the two seconds, dictation stops with "The microphone stopped. Your note is still
+    here.", the copied error saying it waited and found no audio format;
+  - the first change after I tap the microphone (a headset settling at start, CG #1090) and a change a second in (CG
+    #1398, 1065 ms) are still rebuilt at once: the 1.5-second window follows only a rebuild of BugKit's own;
+  - a rebuild keeps the microphone the route is on: it does not set the session's category or input again;
+  - stopping, or starting a new dictation, while it waits ends the wait: it never opens the microphone afterwards;
+  - an interruption while it waits (another app taking the mic) is still handled as any interruption is.
 
 - **Scenario:** The headset takes the input from the microphone I picked, then gives it back (#139)
 - **Given:** I picked a microphone in the picker (the built-in one, say), and AirPods are connected
