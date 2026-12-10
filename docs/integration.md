@@ -360,6 +360,18 @@ try await Tracing.shared.trace("chat.send", kind: .client) { span in
 - A background session must not propagate: it follows redirects without asking a delegate.
 - Call `flush()` when the app goes to the background. What can't be sent is dropped.
 - For frames, make one `FrameSampler` per timing thread after `start`, and call `begin()` and `end(_:stage:)`.
+
+The default collector is the app's Cockpit host on port 8318 (story 076). Keep only what the person saved, nil until
+they change it, and let `TraceCollector` derive the rest, so no app carries its own copy of the rule:
+
+```swift
+let saved = UserDefaults.standard.string(forKey: "trace_collector")  // nil: never changed; "": turned off
+let collector = TraceCollector.address(saved: saved, cockpit: cockpitURL)  // "" with no https Cockpit: off
+Tracing.shared.start(TracingConfig(endpoint: URL(string: collector), cockpit: cockpitURL, service: "my-app"))
+```
+
+`TraceCollector.defaultAddress(cockpit:)` is the derived address alone (`https://<cockpit-host>:8318/v1/traces`), for a
+Settings placeholder. Both take the Cockpit as a `URL?` or as text.
 - For camera frames, make one `FrameSampler(window: "camera.window", budgetMs: nil)` per stage (any window name), so
   camera windows stay apart from the screen's and keep no frame only for being over 16.7 ms (story 075).
 

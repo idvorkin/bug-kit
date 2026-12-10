@@ -33,6 +33,6 @@ The rungs are described in [../ops/test-ladder.md](../ops/test-ladder.md):
 | [06-voice.md](06-voice.md) | 050–052, 054–056: VoiceKit, speech to words for apps and keyboard extensions; live, service and forced finals; stop and failures that keep words and leak nothing; picking a microphone and keeping it |
 | [07-keys.md](07-keys.md) | 053: one table of keys drives the "?" sheet and the iPad's keyboard commands |
 | [08-cockpit.md](08-cockpit.md) | 060–064: one client for sending to the Cockpit: its address, its key, an outbox that loses nothing and repeats a send under the same key |
-| [09-tracing.md](09-tracing.md) | 070–074: tracing that is off until asked for, never slows the app, never carries what the person wrote; slow frames |
+| [09-tracing.md](09-tracing.md) | 070–076: tracing that is off until asked for, never slows the app, never carries what the person wrote; slow screen and camera frames; the default collector on the Cockpit's host |
 
 The persona is the same in all three apps: one person who uses the app every day on a phone, an iPad or a Mac, and the agents that fix what that person reports.
