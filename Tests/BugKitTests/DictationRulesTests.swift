@@ -231,28 +231,53 @@ import Testing
   #expect(settling.engineChanged(running: false, now: 11.5) == .recheck)
   #expect(settling.recheckDelay(now: 11.5) == 0.25)
   #expect(settling.engineChanged(running: false, now: 11.625) == .settling)
-  #expect(settling.recheckDue(running: true, now: 11.75) == .ignore)
+  #expect(settling.engineChanged(running: true, now: 11.7) == .settling)
+  #expect(settling.recheckDue(running: true, inputChanged: true, now: 11.75) == .ignore)
   #expect(!settling.recheckPending)
   #expect(settling.rebuilds == [10])
 }
 
-// bug-vxw: a recheck that finds the engine stopped is a real change, rebuilt once.
-@Test func aRecheckThatFindsTheEngineStoppedRebuildsOnce() {
+@Test func aStoppedEngineGetsOneRecoveryOnTheSameInput() {
   var settling = DictationSettling()
   _ = settling.engineChanged(running: false, now: 10)
   settling.rebuildEnded(startedAt: 10)
   #expect(settling.engineChanged(running: false, now: 11) == .recheck)
-  #expect(settling.recheckDue(running: false, now: 11.5) == .rebuild)
-  #expect(settling.rebuilds == [10, 11.5])
+  #expect(settling.recheckDue(running: false, inputChanged: false, now: 11.5) == .rebuild)
+  #expect(settling.rebuilds == [10])
   #expect(settling.waitingForMic)
+  settling.rebuildEnded(startedAt: 11.5)
+  #expect(settling.engineChanged(running: false, now: 12) == .recheck)
+  #expect(settling.recheckDue(running: false, inputChanged: false, now: 13) == .fail)
+  #expect(settling.rebuilds == [10])
 }
 
-// bug-vxw: while a rebuild waits for its microphone, another change starts nothing; a running engine is still ignored.
+@Test func aNewInputAtRecheckCountsAndRenewsSameInputRecovery() {
+  var settling = DictationSettling()
+  #expect(settling.engineChanged(running: false, now: 10) == .rebuild)
+  settling.rebuildEnded(startedAt: 10)
+  #expect(settling.engineChanged(running: false, now: 11) == .recheck)
+  #expect(settling.recheckDue(running: false, inputChanged: false, now: 11.5) == .rebuild)
+  settling.rebuildEnded(startedAt: 11.5)
+
+  for now in [13.0, 14.5] {
+    #expect(settling.engineChanged(running: false, now: now - 0.5) == .recheck)
+    #expect(settling.recheckDue(running: false, inputChanged: true, now: now) == .rebuild)
+    settling.rebuildEnded(startedAt: now)
+  }
+  #expect(settling.rebuilds == [10, 13, 14.5])
+  #expect(settling.engineChanged(running: false, now: 15) == .recheck)
+  #expect(settling.recheckDue(running: false, inputChanged: false, now: 16) == .rebuild)
+  settling.rebuildEnded(startedAt: 16)
+  #expect(settling.engineChanged(running: false, now: 17) == .recheck)
+  #expect(settling.recheckDue(running: false, inputChanged: true, now: 17.5) == .fail)
+}
+
+// bug-vxw: while a rebuild waits for its microphone, another change starts nothing.
 @Test func aChangeWhileARebuildWaitsForItsMicrophoneIsSettling() {
   var settling = DictationSettling()
   #expect(settling.engineChanged(running: false, now: 5) == .rebuild)
   #expect(settling.engineChanged(running: false, now: 5.5) == .settling)
-  #expect(settling.engineChanged(running: true, now: 5.6) == .ignore)
+  #expect(settling.engineChanged(running: true, now: 5.6) == .settling)
   #expect(settling.rebuilds == [5])
   // A rebuild that failed ends the wait and starts no own-change window.
   settling.rebuildEnded(startedAt: nil)
@@ -283,5 +308,6 @@ import Testing
   #expect(DictationRules.micReady(sampleRate: 48_000, channels: 0, waited: 0.5) == .wait(0.25))
   #expect(DictationRules.micReady(sampleRate: 0, channels: 1, waited: 1.875) == .wait(0.125))
   #expect(DictationRules.micReady(sampleRate: 0, channels: 0, waited: 2) == .giveUp)
-  #expect(DictationRules.micReady(sampleRate: 0, channels: 0, waited: 3) == .giveUp)
+  #expect(DictationRules.micReady(sampleRate: 48_000, channels: 1, waited: 2) == .giveUp)
+  #expect(DictationRules.micReady(sampleRate: 48_000, channels: 1, waited: 2.05) == .giveUp)
 }

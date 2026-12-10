@@ -37,8 +37,8 @@ enum DictationRules {
   /// bug-vxw (context-grabber #1698's rule): a rebuilt microphone that reads no format yet (0 Hz, the phone still
   /// switching it over) is waited for, up to `DictationSettling.micWait` seconds, looked at every `micPoll`.
   static func micReady(sampleRate: Double, channels: Int, waited: Double) -> DictationMicReady {
-    if sampleRate > 0, channels > 0 { return .arm }
     if waited >= DictationSettling.micWait { return .giveUp }
+    if sampleRate > 0, channels > 0 { return .arm }
     return .wait(min(DictationSettling.micPoll, DictationSettling.micWait - waited))
   }
 
@@ -160,8 +160,8 @@ enum DictationMicReady: Equatable, Sendable {
 
 /// bug-vxw (#142, context-grabber #1698's rule): one device change, one rebuild. A rebuild's own engine start moves
 /// the audio a little itself, so a change in the `ownChange` seconds after it is looked at again once when the window
-/// is up, never counted as another device change; changes while a rebuild waits for its microphone or a recheck is due
-/// start nothing. The first change after a start is not inside any window, so it is rebuilt at once (#128, CG #1398).
+/// is up; changes while a rebuild waits for its microphone or a recheck is due start nothing. The first change after
+/// a start is not inside any window, so it is rebuilt at once (#128, CG #1398).
 /// A run of `DictationRules.rebuildLimit` real rebuilds inside `rebuildWindow` seconds still stops dictation.
 struct DictationSettling: Sendable {
   static let ownChange = 1.5
@@ -173,16 +173,17 @@ struct DictationSettling: Sendable {
   private(set) var ownStart: Double?
   private(set) var recheckPending = false
   private(set) var waitingForMic = false
+  private var usedSameInputRecovery = false
 
   /// An engine configuration change at `now`.
   mutating func engineChanged(running: Bool, now: Double) -> DictationEngineChange {
-    if running { return .ignore }
     if waitingForMic || recheckPending { return .settling }
+    if running { return .ignore }
     if let ownStart, now - ownStart < Self.ownChange {
       recheckPending = true
       return .recheck
     }
-    return decide(now: now)
+    return countedRebuild(now: now)
   }
 
   /// How long after `now` the pending recheck is due.
@@ -191,11 +192,14 @@ struct DictationSettling: Sendable {
     return max(0, Self.ownChange - (now - ownStart))
   }
 
-  /// The recheck is due: a stopped engine is then a real change.
-  mutating func recheckDue(running: Bool, now: Double) -> DictationEngineChange {
+  mutating func recheckDue(running: Bool, inputChanged: Bool, now: Double) -> DictationEngineChange {
     recheckPending = false
-    if running || waitingForMic { return .ignore }
-    return decide(now: now)
+    if running { return .ignore }
+    if inputChanged { return countedRebuild(now: now) }
+    guard !usedSameInputRecovery else { return .fail }
+    usedSameInputRecovery = true
+    waitingForMic = true
+    return .rebuild
   }
 
   /// The rebuild started its engine at `startedAt`, or failed (nil).
@@ -204,11 +208,12 @@ struct DictationSettling: Sendable {
     if let startedAt { ownStart = startedAt }
   }
 
-  private mutating func decide(now: Double) -> DictationEngineChange {
+  private mutating func countedRebuild(now: Double) -> DictationEngineChange {
     let action = DictationRules.engineChange(
       running: false, recentRebuilds: DictationRules.recentRebuilds(rebuilds, now: now))
     if action == .rebuild {
       rebuilds.append(now)
+      usedSameInputRecovery = false
       waitingForMic = true
     }
     return action

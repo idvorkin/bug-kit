@@ -223,7 +223,8 @@ Part of the [BugKit stories](README.md).
     `settling` while a rebuild or recheck is pending, the first change after a start still rebuilt at once, and the
     flapping limit counting only real changes are decided by `DictationSettling`, verified on the host by
     `theFirstChangeAfterAStartIsRebuiltAtOnce`, `aRebuildsOwnChangeIsRecheckedOnceAndNotCounted`,
-    `aRecheckThatFindsTheEngineStoppedRebuildsOnce`, `aChangeWhileARebuildWaitsForItsMicrophoneIsSettling` and
+    `aStoppedEngineGetsOneRecoveryOnTheSameInput`, `aNewInputAtRecheckCountsAndRenewsSameInputRecovery`,
+    `aChangeWhileARebuildWaitsForItsMicrophoneIsSettling` and
     `realChangesPastTheWindowStillHitTheFlappingLimit`; the 2-second microphone wait by `DictationRules.micReady`,
     verified by `aMicrophoneWithNoFormatYetIsWaitedForUpToTwoSeconds`. The capture's wait, recheck and stop guard
     compile for iOS and as an app extension (Mac, Swift 6); AirPods to a USB microphone mid-dictation is a device
@@ -295,13 +296,15 @@ Part of the [BugKit stories](README.md).
 - **Given:** I am dictating, and the input moves to another microphone (AirPods connecting, a USB microphone plugged in)
 - **When:** the audio engine is rebuilt for that change
 - **Then:**
-  - the microphone is rebuilt once for that change: the rebuild's own engine start moves the audio a little itself,
-    and a change in the 1.5 seconds after a rebuild's start is never counted as another device change; if the
-    microphone has stopped when those 1.5 seconds are up, it is rebuilt then, once, as a real change;
-  - more changes while a rebuild is waiting are logged as `settling` and start nothing;
+  - a change in the 1.5 seconds after a rebuild starts schedules one recheck at the end of that window. If the
+    engine is still stopped, the recheck counts toward the flapping limit only when the live input differs from
+    the input the last rebuild opened on. On the same input, dictation tries one recovery rebuild per counted
+    change and stops if a later recheck still finds that input stopped;
+  - more changes while a rebuild or a recheck is pending are logged as `settling` and start nothing;
   - if the new microphone reads no audio yet (0 Hz, the phone still switching it over), dictation waits for it, up to
-    two seconds, looking about four times a second, and listens on it as soon as it comes, the words so far kept;
-  - if it never comes within the two seconds, dictation stops with "The microphone stopped. Your note is still
+    two seconds, looking about four times a second, and listens on it if a poll finds a valid format before the
+    deadline, the words so far kept;
+  - if the deadline expires first, dictation stops with "The microphone stopped. Your note is still
     here.", the copied error saying it waited and found no audio format;
   - the first change after I tap the microphone (a headset settling at start, CG #1090) and a change a second in (CG
     #1398, 1065 ms) are still rebuilt at once: the 1.5-second window follows only a rebuild of BugKit's own;
