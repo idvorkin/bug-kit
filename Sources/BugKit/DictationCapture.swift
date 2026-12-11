@@ -7,6 +7,8 @@ protocol DictationCapture: AnyObject {
   var onFailure: (@MainActor (String, [String: JSONValue]) -> Void)? { get set }
   /// Every audio-session interruption while capturing, as the system sent it; `NoteDictation` decides what it does.
   var onInterruption: (@MainActor (DictationInterruptionEvent) -> Void)? { get set }
+  /// The app's live "I hold the microphone" check (`microphoneBusy`), asked before a rebuild reopens it (bug-gpw).
+  var hostMicrophoneBusy: (@MainActor () -> Bool)? { get set }
   var currentInputID: String? { get }
   func availableMicrophones() throws -> [BugMicrophone]
   func start(preferredInputID: String?) throws -> AsyncStream<Data>
@@ -53,6 +55,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
   final class AVDictationCapture: DictationCapture {
     var onFailure: (@MainActor (String, [String: JSONValue]) -> Void)?
     var onInterruption: (@MainActor (DictationInterruptionEvent) -> Void)?
+    var hostMicrophoneBusy: (@MainActor () -> Bool)?
     var currentInputID: String? { AVAudioSession.sharedInstance().currentRoute.inputs.first?.uid }
     private(set) var startFailureState: [String: JSONValue] = [:]
     private let logger: BugLogger
@@ -351,7 +354,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
 
     private func settle(_ action: DictationEngineChange, _ fields: [String: JSONValue], fromRecheck: Bool) {
       switch action {
-      case .ignore, .recheck, .settling: return
+      case .ignore, .recheck, .settling, .hostBusy: return
       case .fail: onFailure?(Self.stoppedMessage, fields)
       case .rebuild:
         if engine.isRunning { engine.stop() }
@@ -373,6 +376,15 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
       switch DictationRules.micReady(sampleRate: format.sampleRate, channels: Int(format.channelCount), waited: waited)
       {
       case .arm:
+        // bug-gpw: the last moment before the microphone is reopened, at once, after a wait or after a recheck.
+        if DictationRules.recovery(.rebuild, hostBusy: hostMicrophoneBusy?() ?? false) == .hostBusy {
+          settling.rebuildEnded(startedAt: nil)
+          let stop = DictationRules.hostBusyStop(fields, waited: waited)
+          saved = nil
+          logger("dictation_engine_config", stop.state)
+          onFailure?(stop.message, stop.state)
+          return
+        }
         let input = currentInputID
         if fromRecheck, !settling.canArmRecheck(inputAtStart: inputAtStart, input: input, now: uptime) {
           settling.rebuildEnded(startedAt: nil)

@@ -190,6 +190,7 @@ public struct DictationJoin: Equatable, Sendable {
       self.logger = logger; self.factory = providerFactory; self.capture = capture
       self.permissions = permissions; self.defaults = defaults
       self.hostMicrophoneBusy = hostMicrophoneBusy
+      capture.hostMicrophoneBusy = hostMicrophoneBusy
       selectedMicrophoneID = defaults.string(forKey: Self.microphoneKey)
       capture.onFailure = { [weak self] message, state in
         self?.inputLost(message, state)

@@ -344,3 +344,32 @@ import Testing
   #expect(DictationRules.micReady(sampleRate: 48_000, channels: 1, waited: 2) == .giveUp)
   #expect(DictationRules.micReady(sampleRate: 48_000, channels: 1, waited: 2.05) == .giveUp)
 }
+
+// bug-gpw: a rebuild about to reopen the microphone gives way when the app holds it (a call started while dictation
+// waited); every other decision is left as it was.
+@Test func aRebuildGivesWayWhenTheAppHoldsTheMicrophone() {
+  #expect(DictationRules.recovery(.rebuild, hostBusy: true) == .hostBusy)
+  #expect(DictationRules.recovery(.rebuild, hostBusy: false) == .rebuild)
+  for action in [DictationEngineChange.ignore, .recheck, .settling, .fail] {
+    #expect(DictationRules.recovery(action, hostBusy: true) == action)
+  }
+  #expect(DictationEngineChange.hostBusy.rawValue == "host_busy")
+}
+
+// bug-gpw, story 007: the stop says "The microphone is in use by this app. Your note is still here.", its copied error
+// `where: mic_busy` with the engine change's fields, the action `host_busy`, how long it waited for the microphone,
+// and that the app's audio session is left as the app has it (`restore_skipped`).
+@Test func aRebuildThatGaveWayStopsWithTheInUseMessageAndTheEngineChangeFields() {
+  let fields: [String: JSONValue] = [
+    "where": "engine_config", "action": "rebuild", "ms_since_start": .int(4_200), "input_id_now": "usb",
+  ]
+  let stop = DictationRules.hostBusyStop(fields, waited: 0.35)
+  #expect(stop.message == "The microphone is in use by this app. Your note is still here.")
+  #expect(stop.state["where"] == .string("mic_busy"))
+  #expect(stop.state["action"] == .string("host_busy"))
+  #expect(stop.state["mic_wait_ms"] == .int(350))
+  #expect(stop.state["ms_since_start"] == .int(4_200))
+  #expect(stop.state["input_id_now"] == .string("usb"))
+  #expect(stop.state["restore_skipped"] == .bool(true))
+  #expect(stop.state.count == 6)
+}

@@ -163,6 +163,30 @@
   }
 
   @MainActor
+  @Test func dictationRecoveryAsksTheHostAndStopsWhenItHoldsTheMicrophone() async throws {
+    // bug-gpw: a rebuild after a route change must not take the microphone from a call the app started meanwhile.
+    // NoteDictation hands the capture the same live check a start asks, and the "in use" stop is a copyable problem.
+    let host = HostRecording()
+    let fixture = try DictationFixture(hostMicrophoneBusy: { host.busy })
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    await fixture.provider.emit("spoken")
+    try await fixture.until { fixture.note.value == "typed spoken" }
+    #expect(fixture.capture.hostMicrophoneBusy?() == false)
+    host.busy = true
+    #expect(fixture.capture.hostMicrophoneBusy?() == true)
+    let stop = DictationRules.hostBusyStop(["where": "engine_config", "ms_since_start": .int(4_200)], waited: 0)
+    fixture.capture.onFailure?(stop.message, stop.state)
+    try await fixture.until { !fixture.dictation.busy }
+    #expect(fixture.dictation.problem == "The microphone is in use by this app. Your note is still here.")
+    #expect(fixture.dictation.problemState["where"] == .string("mic_busy"))
+    #expect(fixture.dictation.problemState["action"] == .string("host_busy"))
+    #expect(fixture.events.last("dictation_stop")?["why"] == .string("input_lost"))
+    #expect(fixture.note.value.hasPrefix("typed spoken"))
+  }
+
+  @MainActor
   @Test func dictationMicTakenByAnotherAppShowsResumeAndFilesNothing() async throws {
     // bk-983 (CG #1592, #1593): Wispr Flow taking the mic auto-filed "The microphone was interrupted". Another app
     // taking the mic is no bug: no problem (the only thing an app turns into a filed BugProblem), a notice to resume.
@@ -575,6 +599,7 @@
 
   @MainActor private final class TestDictationCapture: DictationCapture {
     var onFailure: (@MainActor (String, [String: JSONValue]) -> Void)?
+    var hostMicrophoneBusy: (@MainActor () -> Bool)?
     var onInterruption: (@MainActor (DictationInterruptionEvent) -> Void)?
     var currentInputID: String? { preferred ?? "built-in" }
     var inputs = [
