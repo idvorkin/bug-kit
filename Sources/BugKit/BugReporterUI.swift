@@ -24,6 +24,11 @@
     /// The app taking the microphone for a dictation (its floor), asked once just before the microphone opens, after
     /// the last `microphoneBusy` look; false refuses as busy. Nil (the default) takes nothing (bug-0pg).
     public var acquireMicrophone: (@MainActor () -> Bool)?
+    /// The app taking its floor back (bug-9s9): called once when a dictation that `acquireMicrophone` let take it
+    /// ends, by any stop (finish, failure, closing the report, a microphone that failed to open right after the take),
+    /// once dictation is no longer busy and has put the audio session back. Never called for a refused take. Nil (the
+    /// default) hands nothing back; the app then treats the dictation as holding the floor only while it is busy.
+    public var releaseMicrophone: (@MainActor () -> Void)?
     /// Called before a save that copies the session log, so queued events reach the file (`log.flush()`).
     public var flushLog: @MainActor () -> Void
     /// A fresh streaming recognizer for each dictation; nil uses Apple Speech.
@@ -39,11 +44,13 @@
       microphoneBusy: @escaping @MainActor () -> Bool = { false },
       flushLog: @escaping @MainActor () -> Void = {},
       dictationProvider: (@MainActor @Sendable () -> any BugDictationProvider)? = nil,
-      acquireMicrophone: (@MainActor () -> Bool)? = nil
+      acquireMicrophone: (@MainActor () -> Bool)? = nil,
+      releaseMicrophone: (@MainActor () -> Void)? = nil
     ) {
       self.screen = screen; self.context = context; self.sessionLog = sessionLog; self.logger = logger
       self.extraFiles = extraFiles; self.microphoneBusy = microphoneBusy; self.flushLog = flushLog
       self.dictationProvider = dictationProvider; self.acquireMicrophone = acquireMicrophone
+      self.releaseMicrophone = releaseMicrophone
     }
   }
 
@@ -78,7 +85,8 @@
     /// Retained across report sheets; cancellation invalidates old permission and service callbacks.
     public private(set) lazy var dictation = NoteDictation(
       logger: hooks.logger, providerFactory: hooks.dictationProvider,
-      hostMicrophoneBusy: hooks.microphoneBusy, hostAcquireMicrophone: hooks.acquireMicrophone)
+      hostMicrophoneBusy: hooks.microphoneBusy, hostAcquireMicrophone: hooks.acquireMicrophone,
+      hostReleaseMicrophone: hooks.releaseMicrophone)
     /// Saves reports the app makes by itself; see `autoReport`.
     public private(set) lazy var auto = BugAutoReporter(writer: writer, options: options.auto)
 

@@ -248,6 +248,158 @@
   }
 
   @MainActor
+  @Test func aTakenFloorIsHandedBackOnceWhenTheDictationFinishes() async throws {
+    // bug-9s9: the release pairs the take, once, after BugKit put the session back and is no longer busy.
+    let floor = HostFloor()
+    var fixture: DictationFixture!
+    fixture = try DictationFixture(
+      hostAcquireMicrophone: floor.take,
+      hostReleaseMicrophone: {
+        floor.release(); floor.busyAtRelease = fixture.dictation.busy
+        floor.restoresAtRelease = fixture.capture.restores
+      })
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    #expect(floor.releases == 0, "held while listening")
+    #expect(await fixture.dictation.finish(why: "log_it"))
+    #expect(floor.takes == 1)
+    #expect(floor.releases == 1)
+    #expect(floor.busyAtRelease == false)
+    #expect((floor.restoresAtRelease ?? 0) >= 1, "handed back after the session was put back")
+    fixture.dictation.stop(why: "close")
+    #expect(floor.releases == 1, "a stop after the end hands nothing back again")
+  }
+
+  @MainActor
+  @Test func aTakenFloorIsHandedBackOnceOnStopAndOnInputLost() async throws {
+    // bug-9s9: closing the report, and the microphone failing mid-dictation, each end a taken dictation once.
+    let floor = HostFloor()
+    let fixture = try DictationFixture(hostAcquireMicrophone: floor.take, hostReleaseMicrophone: floor.release)
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.dictation.stop(why: "close")
+    #expect(floor.releases == 1)
+    fixture.dictation.stop(why: "close")
+    #expect(floor.releases == 1)
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.capture.onFailure?("The microphone stopped. Your note is still here.", ["where": "engine_config"])
+    try await fixture.until { !fixture.dictation.busy }
+    #expect(floor.takes == 2)
+    #expect(floor.releases == 2)
+  }
+
+  @MainActor
+  @Test func aTakenFloorIsHandedBackWhenTheMicrophoneFailsToOpen() async throws {
+    // bug-9s9: the take succeeded but the microphone did not open, also after the saved one fell back to Automatic.
+    let floor = HostFloor()
+    let fixture = try DictationFixture(hostAcquireMicrophone: floor.take, hostReleaseMicrophone: floor.release)
+    defer { fixture.cleanup() }
+    fixture.capture.startError = DictationCaptureError.noAudioFormat
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.problem != nil && !fixture.dictation.busy }
+    #expect(floor.takes == 1)
+    #expect(floor.releases == 1)
+    await fixture.dictation.refreshMicrophones()
+    fixture.dictation.selectMicrophone("usb")
+    fixture.capture.inputs.removeAll { $0.id == "usb" }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.capture.starts == 3 && !fixture.dictation.busy }
+    #expect(floor.takes == 2)
+    #expect(floor.releases == 2, "one release for one take, though the microphone was tried twice")
+  }
+
+  @MainActor
+  @Test func aFloorNeverTakenIsNeverHandedBack() async throws {
+    // bug-9s9: a refused take, or a failure before the take, has nothing to hand back.
+    var refuse = true
+    let floor = HostFloor()
+    let fixture = try DictationFixture(
+      hostAcquireMicrophone: { refuse ? false : floor.take() }, hostReleaseMicrophone: floor.release)
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.problem != nil && !fixture.dictation.busy }
+    #expect(floor.releases == 0)
+    refuse = false
+    await fixture.provider.failNextStart()
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until {
+      fixture.dictation.problemState["stage"] == .string("provider") && !fixture.dictation.busy
+    }
+    #expect(floor.takes == 0)
+    #expect(floor.releases == 0)
+  }
+
+  @MainActor
+  @Test func aFloorTakenByAnotherAppIsHandedBackAndTakenAgainOnResume() async throws {
+    // bug-9s9: another app taking the microphone ends the dictation (a release); tapping to resume takes it again.
+    let floor = HostFloor()
+    let fixture = try DictationFixture(hostAcquireMicrophone: floor.take, hostReleaseMicrophone: floor.release)
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.capture.interrupt(type: 1, reason: 0, wasSuspended: false)
+    try await fixture.until { fixture.dictation.notice != nil && !fixture.dictation.busy }
+    #expect(floor.releases == 1)
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    #expect(await fixture.dictation.finish(why: "log_it"))
+    #expect(floor.takes == 2)
+    #expect(floor.releases == 2)
+  }
+
+  @MainActor
+  @Test func aTakenFloorIsHandedBackOnceWhenTheFinishFails() async throws {
+    // bug-9s9 (adversarial): a finish error ends the dictation through a failure; the floor goes back once.
+    let floor = HostFloor()
+    let fixture = try DictationFixture(hostAcquireMicrophone: floor.take, hostReleaseMicrophone: floor.release)
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    await fixture.provider.failFinish()
+    #expect(await fixture.dictation.finish(why: "log_it") == false)
+    #expect(!fixture.dictation.busy)
+    #expect(floor.takes == 1)
+    #expect(floor.releases == 1)
+    fixture.dictation.stop(why: "close")
+    #expect(floor.releases == 1)
+  }
+
+  @MainActor
+  @Test func aReleaseHookThatStopsAgainDoesNotHandBackTwice() async throws {
+    // bug-9s9 (adversarial): the app's hook re-entrantly stops dictation; the holds flag is cleared first.
+    let floor = HostFloor()
+    var fixture: DictationFixture!
+    fixture = try DictationFixture(
+      hostAcquireMicrophone: floor.take,
+      hostReleaseMicrophone: {
+        floor.release(); fixture.dictation.stop(why: "reentrant")
+      })
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.dictation.stop(why: "close")
+    #expect(floor.releases == 1)
+    #expect(!fixture.dictation.busy)
+  }
+
+  @MainActor
+  @Test func anAppThatTakesButPassesNoReleaseStillDictates() async throws {
+    // bug-9s9 (backward compat): an acquire hook with no release behaves as before; take then finish works.
+    let floor = HostFloor()
+    let fixture = try DictationFixture(hostAcquireMicrophone: floor.take)
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    #expect(await fixture.dictation.finish(why: "log_it"))
+    #expect(!fixture.dictation.busy)
+    #expect(floor.takes == 1)
+    #expect(floor.releases == 0)
+  }
+
+  @MainActor
   @Test func dictationMicTakenByAnotherAppShowsResumeAndFilesNothing() async throws {
     // bk-983 (CG #1592, #1593): Wispr Flow taking the mic auto-filed "The microphone was interrupted". Another app
     // taking the mic is no bug: no problem (the only thing an app turns into a filed BugProblem), a notice to resume.
@@ -615,7 +767,8 @@
     init(
       microphone: (@MainActor () async -> Bool)? = nil,
       hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false },
-      hostAcquireMicrophone: (@MainActor () -> Bool)? = nil
+      hostAcquireMicrophone: (@MainActor () -> Bool)? = nil,
+      hostReleaseMicrophone: (@MainActor () -> Void)? = nil
     ) throws {
       suite = "BugKit-dictation-\(UUID())"
       defaults = try #require(UserDefaults(suiteName: suite))
@@ -632,7 +785,8 @@
             counts.microphone += 1; return await microphone?() ?? true
           },
           speechStatus: { "authorized" }),
-        defaults: defaults, hostMicrophoneBusy: hostMicrophoneBusy, hostAcquireMicrophone: hostAcquireMicrophone)
+        defaults: defaults, hostMicrophoneBusy: hostMicrophoneBusy, hostAcquireMicrophone: hostAcquireMicrophone,
+        hostReleaseMicrophone: hostReleaseMicrophone)
     }
     func until(_ predicate: @MainActor () -> Bool) async throws {
       for _ in 0..<2_000 {
@@ -651,6 +805,14 @@
     func last(_ name: String) -> [String: JSONValue]? { all.last { $0.0 == name }?.1 }
   }
   @MainActor private final class HostRecording { var busy = false }
+  /// bug-9s9: an app's microphone floor, counting what the dictation takes and hands back.
+  @MainActor private final class HostFloor {
+    var takes = 0, releases = 0
+    var busyAtRelease: Bool?
+    var restoresAtRelease: Int?
+    func take() -> Bool { takes += 1; return true }
+    func release() { releases += 1 }
+  }
   @MainActor private final class PermissionCounts { var speech = 0; var microphone = 0 }
   @MainActor private final class MicrophonePermissionGate {
     var waiting = false
