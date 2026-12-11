@@ -243,6 +243,11 @@ Part of the [BugKit stories](README.md).
     `DictationRules.restoresSession`, verified on the host by
     `aStopRestoresTheSessionOnlyWhenTheAppDoesNotHoldTheMicrophone`; the capture asking it in its one restore compiles
     for iOS and as an app extension; a stop during the app's call on a device is still to do.
+  - Asking never takes the microphone; only starting does (bug-0pg): the optional `acquireMicrophone` hook, asked
+    once per dictation just before the microphone opens, is verified on the Mac host by
+    `dictationTakesTheMicrophoneOnceJustBeforeOpeningItAndLooksOtherwise` (not by a refresh, the busy looks, a
+    rebuild's check or the stop) and `dictationRefusedAtTheTakeDoesNotOpenTheMicrophone`; apps without the hook
+    compile unchanged (the adoption fixtures). Its use in an app is that app's check.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
     `DictationRules.backOnPick` and `routeChange`, verified on the host by `backOnThePickNeedsAPickTheTapLeft` and
     `aRouteChangeFollowsTheNewInput`; every route change is logged as `dictation_route_change` (#133), its fields

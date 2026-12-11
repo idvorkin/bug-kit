@@ -17,8 +17,13 @@
     public var logger: BugLogger
     /// Extra files for the report's folder (a clip, video segments); nil for none.
     public var extraFiles: BugExtraFiles?
-    /// True while something else holds the microphone (a call): the dictation button is off then (CG #239).
+    /// True while something else holds the microphone (a call): the dictation button is off then (CG #239). Only a
+    /// look (bug-0pg): asked as the button draws, while dictation starts, before a rebuild and before a stop hands the
+    /// audio back, so it must never take the microphone.
     public var microphoneBusy: @MainActor () -> Bool
+    /// The app taking the microphone for a dictation (its floor), asked once just before the microphone opens, after
+    /// the last `microphoneBusy` look; false refuses as busy. Nil (the default) takes nothing (bug-0pg).
+    public var acquireMicrophone: (@MainActor () -> Bool)?
     /// Called before a save that copies the session log, so queued events reach the file (`log.flush()`).
     public var flushLog: @MainActor () -> Void
     /// A fresh streaming recognizer for each dictation; nil uses Apple Speech.
@@ -33,11 +38,12 @@
       extraFiles: BugExtraFiles? = nil,
       microphoneBusy: @escaping @MainActor () -> Bool = { false },
       flushLog: @escaping @MainActor () -> Void = {},
-      dictationProvider: (@MainActor @Sendable () -> any BugDictationProvider)? = nil
+      dictationProvider: (@MainActor @Sendable () -> any BugDictationProvider)? = nil,
+      acquireMicrophone: (@MainActor () -> Bool)? = nil
     ) {
       self.screen = screen; self.context = context; self.sessionLog = sessionLog; self.logger = logger
       self.extraFiles = extraFiles; self.microphoneBusy = microphoneBusy; self.flushLog = flushLog
-      self.dictationProvider = dictationProvider
+      self.dictationProvider = dictationProvider; self.acquireMicrophone = acquireMicrophone
     }
   }
 
@@ -72,7 +78,7 @@
     /// Retained across report sheets; cancellation invalidates old permission and service callbacks.
     public private(set) lazy var dictation = NoteDictation(
       logger: hooks.logger, providerFactory: hooks.dictationProvider,
-      hostMicrophoneBusy: hooks.microphoneBusy)
+      hostMicrophoneBusy: hooks.microphoneBusy, hostAcquireMicrophone: hooks.acquireMicrophone)
     /// Saves reports the app makes by itself; see `autoReport`.
     public private(set) lazy var auto = BugAutoReporter(writer: writer, options: options.auto)
 

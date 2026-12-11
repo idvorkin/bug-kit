@@ -187,6 +187,45 @@
   }
 
   @MainActor
+  @Test func dictationTakesTheMicrophoneOnceJustBeforeOpeningItAndLooksOtherwise() async throws {
+    // bug-0pg: the busy checks only look; the app's acquisition is asked once per dictation, after the last look and
+    // before the microphone opens, never by a refresh, a rebuild's check or a stop.
+    let host = HostRecording()
+    var looks = 0, takes = 0, startsAtTake = -1
+    var fixture: DictationFixture!
+    fixture = try DictationFixture(
+      hostMicrophoneBusy: {
+        looks += 1; return host.busy
+      },
+      hostAcquireMicrophone: {
+        takes += 1; startsAtTake = fixture.capture.starts; return true
+      })
+    defer { fixture.cleanup() }
+    await fixture.dictation.refreshMicrophones()
+    #expect(takes == 0)
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    #expect(takes == 1)
+    #expect(startsAtTake == 0, "taken before the microphone opened")
+    #expect(looks >= 2)
+    _ = fixture.capture.hostMicrophoneBusy?()
+    #expect(await fixture.dictation.finish(why: "log_it"))
+    #expect(takes == 1, "a rebuild's check and the stop only look")
+  }
+
+  @MainActor
+  @Test func dictationRefusedAtTheTakeDoesNotOpenTheMicrophone() async throws {
+    // bug-0pg: the app says no at the take (another recorder got the floor between the look and the start).
+    let fixture = try DictationFixture(hostAcquireMicrophone: { false })
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { !fixture.dictation.busy }
+    #expect(fixture.capture.starts == 0)
+    #expect(fixture.dictation.problem == "The microphone is in use by this app")
+    #expect(fixture.dictation.problemState["stage"] == .string("capture"))
+  }
+
+  @MainActor
   @Test func dictationMicTakenByAnotherAppShowsResumeAndFilesNothing() async throws {
     // bk-983 (CG #1592, #1593): Wispr Flow taking the mic auto-filed "The microphone was interrupted". Another app
     // taking the mic is no bug: no problem (the only thing an app turns into a filed BugProblem), a notice to resume.
@@ -553,7 +592,8 @@
     let dictation: NoteDictation
     init(
       microphone: (@MainActor () async -> Bool)? = nil,
-      hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false }
+      hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false },
+      hostAcquireMicrophone: (@MainActor () -> Bool)? = nil
     ) throws {
       suite = "BugKit-dictation-\(UUID())"
       defaults = try #require(UserDefaults(suiteName: suite))
@@ -570,7 +610,7 @@
             counts.microphone += 1; return await microphone?() ?? true
           },
           speechStatus: { "authorized" }),
-        defaults: defaults, hostMicrophoneBusy: hostMicrophoneBusy)
+        defaults: defaults, hostMicrophoneBusy: hostMicrophoneBusy, hostAcquireMicrophone: hostAcquireMicrophone)
     }
     func until(_ predicate: @MainActor () -> Bool) async throws {
       for _ in 0..<2_000 {
