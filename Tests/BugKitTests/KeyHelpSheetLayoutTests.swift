@@ -60,15 +60,19 @@
       defer { withExtendedLifetime(window) {} }
       // Let the list take its final height before its end is worked out.
       RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-      // No scroll view when every row fits.
-      if let scroll = scroll(in: host) {
-        let document = try #require(scroll.documentView)
+      // No scroll view when every row fits. On GitHub's macOS 15 runner the list can still grow after the first scroll
+      // (420×400 ended 32 points short, bug-100), so scroll again, as a reader would, until the end holds still.
+      for _ in 0..<10 {
+        guard let scroll = scroll(in: host), let document = scroll.documentView else { break }
         let top = max(0, document.frame.height - scroll.contentView.bounds.height)
-        scroll.contentView.scroll(to: CGPoint(x: 0, y: document.isFlipped ? top : 0))
+        let target = document.isFlipped ? top : 0
+        if abs(scroll.contentView.bounds.minY - target) < 1 { break }
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: target))
         scroll.reflectScrolledClipView(scroll.contentView)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
       }
       host.layoutSubtreeIfNeeded()
-      RunLoop.main.run(until: Date().addingTimeInterval(0.2))
       let list = scroll(in: host)
       try #require(list != nil || size.height > 400, "no scroll view at \(size), where the rows can't fit")
       if let list {
