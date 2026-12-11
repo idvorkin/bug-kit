@@ -253,9 +253,11 @@ Part of the [BugKit stories](README.md).
     took the floor ends, after the session is put back and dictation is no longer busy, is verified on the Mac host by
     `aTakenFloorIsHandedBackOnceWhenTheDictationFinishes` (and not again by a later stop),
     `aTakenFloorIsHandedBackOnceOnStopAndOnInputLost`, `aTakenFloorIsHandedBackWhenTheMicrophoneFailsToOpen` (also
-    after a saved microphone fell back to Automatic), `aFloorNeverTakenIsNeverHandedBack` (a refused take, a failure
-    before the take) and `aFloorTakenByAnotherAppIsHandedBackAndTakenAgainOnResume`. The hook's plumbing through
-    `BugReporterHooks` is verified by the iOS typecheck; apps without it compile unchanged.
+    after a saved microphone fell back to Automatic), `aTakenFloorIsHandedBackOnceWhenTheFinishFails`,
+    `aFloorNeverTakenIsNeverHandedBack` (a refused take, a failure before the take),
+    `aFloorTakenByAnotherAppIsHandedBackAndTakenAgainOnResume`, `aReleaseHookThatStopsAgainDoesNotHandBackTwice` and
+    `anAppThatTakesButPassesNoReleaseStillDictates`. The hook's plumbing through `BugReporterHooks` is verified by the
+    iOS typecheck; apps without it compile unchanged.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
     `DictationRules.backOnPick` and `routeChange`, verified on the host by `backOnThePickNeedsAPickTheTapLeft` and
     `aRouteChangeFollowsTheNewInput`; every route change is logged as `dictation_route_change` (#133), its fields

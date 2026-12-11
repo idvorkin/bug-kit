@@ -351,6 +351,53 @@
   }
 
   @MainActor
+  @Test func aTakenFloorIsHandedBackOnceWhenTheFinishFails() async throws {
+    // bug-9s9 (adversarial): a finish error ends the dictation through a failure; the floor goes back once.
+    let floor = HostFloor()
+    let fixture = try DictationFixture(hostAcquireMicrophone: floor.take, hostReleaseMicrophone: floor.release)
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    await fixture.provider.failFinish()
+    #expect(await fixture.dictation.finish(why: "log_it") == false)
+    #expect(!fixture.dictation.busy)
+    #expect(floor.takes == 1)
+    #expect(floor.releases == 1)
+    fixture.dictation.stop(why: "close")
+    #expect(floor.releases == 1)
+  }
+
+  @MainActor
+  @Test func aReleaseHookThatStopsAgainDoesNotHandBackTwice() async throws {
+    // bug-9s9 (adversarial): the app's hook re-entrantly stops dictation; the holds flag is cleared first.
+    let floor = HostFloor()
+    var fixture: DictationFixture!
+    fixture = try DictationFixture(
+      hostAcquireMicrophone: floor.take,
+      hostReleaseMicrophone: { floor.release(); fixture.dictation.stop(why: "reentrant") })
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.dictation.stop(why: "close")
+    #expect(floor.releases == 1)
+    #expect(!fixture.dictation.busy)
+  }
+
+  @MainActor
+  @Test func anAppThatTakesButPassesNoReleaseStillDictates() async throws {
+    // bug-9s9 (backward compat): an acquire hook with no release behaves as before; take then finish works.
+    let floor = HostFloor()
+    let fixture = try DictationFixture(hostAcquireMicrophone: floor.take)
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    #expect(await fixture.dictation.finish(why: "log_it"))
+    #expect(!fixture.dictation.busy)
+    #expect(floor.takes == 1)
+    #expect(floor.releases == 0)
+  }
+
+  @MainActor
   @Test func dictationMicTakenByAnotherAppShowsResumeAndFilesNothing() async throws {
     // bk-983 (CG #1592, #1593): Wispr Flow taking the mic auto-filed "The microphone was interrupted". Another app
     // taking the mic is no bug: no problem (the only thing an app turns into a filed BugProblem), a notice to resume.
