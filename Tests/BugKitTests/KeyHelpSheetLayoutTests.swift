@@ -60,13 +60,16 @@
       defer { withExtendedLifetime(window) {} }
       // Let the list take its final height before its end is worked out.
       RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-      // No scroll view when every row fits. On GitHub's macOS 15 runner the list can still grow after the first scroll
-      // (420×400 ended 32 points short, bug-100), so scroll again, as a reader would, until the end holds still.
+      // No scroll view when every row fits. The list can still grow after the first scroll: with always-shown
+      // scrollers it rewraps to the clip's narrower width late (380 → 363 wide, 676 → 724 tall), which left 420×400
+      // 32 points short on GitHub's macOS 15 runner (bug-100) and made two drawings of one table differ. So scroll
+      // again, as a reader would, until the list fits the clip's width and the end holds still.
       for _ in 0..<10 {
         guard let scroll = scroll(in: host), let document = scroll.documentView else { break }
-        let top = max(0, document.frame.height - scroll.contentView.bounds.height)
+        let clip = scroll.contentView.bounds
+        let top = max(0, document.frame.height - clip.height)
         let target = document.isFlipped ? top : 0
-        if abs(scroll.contentView.bounds.minY - target) < 1 { break }
+        if abs(clip.minY - target) < 1 && abs(document.frame.width - clip.width) < 1 { break }
         scroll.contentView.scroll(to: CGPoint(x: 0, y: target))
         scroll.reflectScrolledClipView(scroll.contentView)
         host.layoutSubtreeIfNeeded()
@@ -80,6 +83,8 @@
         let clip = list.contentView.bounds
         let end = document.isFlipped ? max(0, document.frame.height - clip.height) : 0
         try #require(abs(clip.minY - end) < 1, "not at the end: document \(document.frame), clip \(clip), end \(end)")
+        try #require(
+          abs(document.frame.width - clip.width) < 1, "list not as wide as its clip: document \(document.frame), clip \(clip)")
       }
       let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
       host.cacheDisplay(in: host.bounds, to: image)
