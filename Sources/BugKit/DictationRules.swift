@@ -60,6 +60,14 @@ enum DictationRules {
     return ("The microphone is in use by this app. Your note is still here.", state)
   }
 
+  /// bug-tk1: whatever ends dictation, its saved audio session goes back only when the app does not hold the
+  /// microphone (`microphoneBusy`). While the app's call has it, putting dictation's category back or deactivating
+  /// the session would cut or reroute the call, so the session is left as the app has it.
+  static func restoresSession(hostBusy: Bool) -> Bool { !hostBusy }
+
+  /// The `dictation_restore_skipped` log line.
+  static let restoreSkipped: [String: JSONValue] = ["why": "host_busy"]
+
   /// What a route change while dictating does (#142): never stop. The input moving is followed (the engine change that
   /// comes with it rebuilds onto the new input); moving back onto the pick is named as such (#139).
   static func routeChange(inputChanged: Bool, backOnPick: Bool) -> DictationRouteChange {

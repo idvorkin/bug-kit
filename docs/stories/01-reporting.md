@@ -239,6 +239,10 @@ Part of the [BugKit stories](README.md).
     kept, by `dictationRecoveryAsksTheHostAndStopsWhenItHoldsTheMicrophone` (Mac host). The capture calling them, and
     dropping its saved session so the app's is not restored or deactivated, is verified only by compiling for iOS and
     as an app extension; a call starting while dictation waits for its microphone is a device check, still to do.
+  - Every stop leaving the session to the app that holds the microphone (bug-tk1): decided by
+    `DictationRules.restoresSession`, verified on the host by
+    `aStopRestoresTheSessionOnlyWhenTheAppDoesNotHoldTheMicrophone`; the capture asking it in its one restore compiles
+    for iOS and as an app extension; a stop during the app's call on a device is still to do.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
     `DictationRules.backOnPick` and `routeChange`, verified on the host by `backOnThePickNeedsAPickTheTapLeft` and
     `aRouteChangeFollowsTheNewInput`; every route change is logged as `dictation_route_change` (#133), its fields
