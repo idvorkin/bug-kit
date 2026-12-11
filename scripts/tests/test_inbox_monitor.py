@@ -232,6 +232,27 @@ def test_a_helper_that_ignores_term_does_not_hang_shutdown(tmp_path):
                 pass
 
 
+def hang_shape(p, master: int, state: Path) -> str:
+    """What a monitor that did not end left behind (bug-kit #165): whether bash itself ended, each process of the run
+    with its group, the terminal's foreground group and its state, and what was left unread on the terminal."""
+    rows = [r.split(None, 6) for r in subprocess.run(
+        ["/bin/ps", "-axo", "pid=,ppid=,pgid=,tpgid=,stat=,wchan=,command="], capture_output=True, text=True
+    ).stdout.splitlines()]
+    ids, n = {str(p.pid)}, 0
+    while n != len(ids):
+        n = len(ids)
+        ids |= {r[0] for r in rows if len(r) == 7 and (r[1] in ids or r[2] == str(p.pid))}
+    ids |= {r[0] for r in rows if len(r) == 7 and str(state) in r[6]}
+    os.set_blocking(master, False)
+    try:
+        unread = os.read(master, 4096)
+    except OSError as e:
+        unread = repr(e).encode()
+    shown = "\n".join("  " + " ".join(r) for r in rows if r[0] in ids)
+    return (f"bash {'still running' if p.poll() is None else f'ended with {p.returncode}'}; "
+            f"unread on the terminal: {unread!r}\n  pid ppid pgid tpgid stat wchan command\n{shown}")
+
+
 def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
     status(tmp_path)
     helper = tmp_path / "python3"
@@ -254,7 +275,10 @@ def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
         pid = int(started.read_text())
         time.sleep(1)
         os.write(master, b"\x03")
-        out, _ = p.communicate(timeout=5)
+        try:
+            out, _ = p.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"the monitor did not end within 5 s of Ctrl-C\n{hang_shape(p, master, tmp_path)}")
         assert p.returncode == 0
         assert out == ""
         with pytest.raises(ProcessLookupError):
