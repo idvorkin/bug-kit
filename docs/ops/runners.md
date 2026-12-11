@@ -64,10 +64,10 @@ Gotchas from runs on 2026-10-07:
   separately from the host-only gate. Use status/logs to identify the active step; do not interrupt a
   healthy pipeline merely because the Mac is slow, or restart the daemon while runs are active.
 
-## One agent, one simulator, at a time
+## Simulators within the Mac's memory
 
-- Several agents each booting simulators drove a 16 GB Mac's load average to about 950 and filled swap (2026-10-07). Since then only one agent runs at a time, with at most one simulator.
-- Before handing over, check that nothing is left running: `xcrun simctl list devices booted` and `pgrep -x xcodebuild`.
+- Several agents each booting simulators drove a 16 GB Mac's load average to about 950 and filled swap (2026-10-07). Since then the booted count is capped by memory: one simulator per 12 GB, at most four (one on a 16 GB Mac), through `scripts/with-simulator.sh` ([simulators.md](simulators.md)).
+- Before handing over, check that nothing of yours is left running: your simulator in `xcrun simctl list devices booted` and your own `xcodebuild`. Another repo's booted simulator is not yours to shut down.
 - Agents end a turn with "DONE, simulator shut down".
 - A bug-pass prompt that works: "Pull logs and reports off the phone and iPad, file an issue for each new report, fix (one commit per bug, verified on the cheapest rung), redeploy, then write an update to `~/tmp/agent/notes/bug-pass/<repo>.md`."
 - Write commit messages with a quoted heredoc (`<<'EOF'`). An unquoted one once ran a backticked `just ipad` inside the message text, which started a signing build.

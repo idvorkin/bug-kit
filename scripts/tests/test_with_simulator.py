@@ -10,7 +10,7 @@ UDID = "11111111-2222-3333-4444-555555555555"
 OTHER = "99999999-2222-3333-4444-555555555555"
 
 
-def env(tmp_path, booted=None):
+def env(tmp_path, booted=None, cap=4):
     simctl = tmp_path / "simctl"
     simctl.write_text(f"#!{sys.executable}\n" + f"""
 import os, sys
@@ -33,8 +33,12 @@ elif args[:1] == ['shutdown'] and {booted!r} == 'stuck':
     sys.exit('Unable to shutdown device in current state: Booted')
 """)
     simctl.chmod(0o755)
-    return {**os.environ, "BUG_KIT_SIMCTL": str(simctl), "BUG_KIT_SIM_LOCKS": str(tmp_path / "locks"),
-            "TEST_SIMCTL_CALLS": str(tmp_path / "calls")}
+    e = {**os.environ, "BUG_KIT_SIMCTL": str(simctl), "BUG_KIT_SIM_LOCKS": str(tmp_path / "locks"),
+         "TEST_SIMCTL_CALLS": str(tmp_path / "calls"), "BUG_KIT_SIM_MAX": str(cap)}
+    e.pop("BUILD_LANES", None)
+    if cap is None:
+        e.pop("BUG_KIT_SIM_MAX")
+    return e
 
 
 def run(tmp_path, *args, **kw):
@@ -77,11 +81,61 @@ def test_a_held_name_times_out_with_75_and_runs_nothing(tmp_path):
     assert not (tmp_path / "ran").exists()
 
 
-def test_another_booted_simulator_blocks_the_boot(tmp_path):
-    result = run(tmp_path, "test-sim", "--wait", "0", "--", "touch", str(tmp_path / "ran"),
-                 env=env(tmp_path, booted="other"))
+def hold(tmp_path, lock_name, seconds=5):
+    (tmp_path / "locks").mkdir(exist_ok=True)
+    holder = subprocess.Popen(["lockf", "-k", str(tmp_path / "locks" / lock_name), "sleep", str(seconds)])
+    subprocess.run(["sleep", "0.5"])
+    return holder
+
+
+def test_another_booted_simulator_under_the_cap_is_left_alone(tmp_path):
+    result = run(tmp_path, "test-sim", "--", "touch", str(tmp_path / "ran"), env=env(tmp_path, booted="other", cap=2))
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "ran").exists()
+    assert f"shutdown {OTHER}" not in calls(tmp_path)
+
+
+def test_at_the_cap_an_idle_simulator_is_shut_down_to_make_room(tmp_path):
+    result = run(tmp_path, "test-sim", "--", "touch", str(tmp_path / "ran"), env=env(tmp_path, booted="other", cap=1))
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "ran").exists()
+    c = calls(tmp_path)
+    assert c.index(f"shutdown {OTHER}") < c.index(f"bootstatus {UDID} -b")
+    assert "shut down other-sim, which no run held, to make room" in result.stderr
+
+
+def test_at_the_cap_a_held_simulator_is_never_shut_down(tmp_path):
+    e = env(tmp_path, booted="other", cap=1)
+    holder = hold(tmp_path, "sim-other-sim.lock")
+    try:
+        result = run(tmp_path, "test-sim", "--wait", "1", "--", "touch", str(tmp_path / "ran"), env=e)
+    finally:
+        holder.kill()
     assert result.returncode == 75, result.stderr
-    assert "a simulator stayed booted" in result.stderr
+    assert "1 of 1 simulators booted and held" in result.stderr
+    assert not (tmp_path / "ran").exists()
+    assert not any(c.startswith(("shutdown", "bootstatus")) for c in calls(tmp_path))
+
+
+def test_the_cap_follows_build_lanes_when_no_cap_is_set(tmp_path):
+    e = {**env(tmp_path, booted="other", cap=None), "BUILD_LANES": "2"}
+    result = run(tmp_path, "test-sim", "--", "true", env=e)
+    assert result.returncode == 0, result.stderr
+    assert f"shutdown {OTHER}" not in calls(tmp_path)
+    e["BUILD_LANES"] = "1"
+    result = run(tmp_path, "test-sim", "--", "true", env=e)
+    assert result.returncode == 0, result.stderr
+    assert f"shutdown {OTHER}" in calls(tmp_path)
+
+
+def test_a_held_gate_holds_the_boot_back(tmp_path):
+    e = env(tmp_path)
+    holder = hold(tmp_path, "sim-gate.lock")
+    try:
+        result = run(tmp_path, "test-sim", "--wait", "1", "--", "touch", str(tmp_path / "ran"), env=e)
+    finally:
+        holder.kill()
+    assert result.returncode == 75, result.stderr
     assert not (tmp_path / "ran").exists()
     assert not any(c.startswith("bootstatus") for c in calls(tmp_path))
 
