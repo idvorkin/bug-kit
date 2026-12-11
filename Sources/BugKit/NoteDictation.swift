@@ -312,9 +312,10 @@ public struct DictationJoin: Equatable, Sendable {
           try Task.checkCancellation()
           guard self.owner == generation else { await backend.cancel(); return }
           guard !self.hostMicrophoneBusy() else { throw DictationPermissionError.microphoneBusy }
-          stage = "capture"
+          stage = "acquire"
           // bug-0pg: the only place the app's microphone is taken: after the last look, before it opens.
           if let acquire = self.hostAcquireMicrophone, !acquire() { throw DictationPermissionError.microphoneBusy }
+          stage = "capture"
           let audio: AsyncStream<Data>
           do {
             audio = try self.capture.start(preferredInputID: self.selectedMicrophoneID)

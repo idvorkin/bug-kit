@@ -189,7 +189,7 @@
   @MainActor
   @Test func dictationTakesTheMicrophoneOnceJustBeforeOpeningItAndLooksOtherwise() async throws {
     // bug-0pg: the busy checks only look; the app's acquisition is asked once per dictation, after the last look and
-    // before the microphone opens, never by a refresh, a rebuild's check or a stop.
+    // before the microphone opens, never by a refresh or a stop.
     let host = HostRecording()
     var looks = 0, takes = 0, startsAtTake = -1
     var fixture: DictationFixture!
@@ -208,9 +208,8 @@
     #expect(takes == 1)
     #expect(startsAtTake == 0, "taken before the microphone opened")
     #expect(looks >= 2)
-    _ = fixture.capture.hostMicrophoneBusy?()
     #expect(await fixture.dictation.finish(why: "log_it"))
-    #expect(takes == 1, "a rebuild's check and the stop only look")
+    #expect(takes == 1, "the stop only looks")
   }
 
   @MainActor
@@ -222,7 +221,30 @@
     try await fixture.until { !fixture.dictation.busy }
     #expect(fixture.capture.starts == 0)
     #expect(fixture.dictation.problem == "The microphone is in use by this app")
-    #expect(fixture.dictation.problemState["stage"] == .string("capture"))
+    #expect(fixture.dictation.problemState["stage"] == .string("acquire"))
+  }
+
+  @MainActor
+  @Test func dictationRefusedAtTheTakeCopiesNoStaleCaptureState() async throws {
+    // bug-0pg: a refusal at the take never opened the microphone, so an earlier capture failure's state is not its own.
+    var refuse = false
+    let fixture = try DictationFixture(hostAcquireMicrophone: { !refuse })
+    defer { fixture.cleanup() }
+    fixture.capture.startError = DictationCaptureError.noAudioFormat
+    fixture.capture.failureStateOnStartError = ["capture_error": "no_audio_format", "route_in": "MicrophoneBuiltIn"]
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.problem != nil && !fixture.dictation.busy }
+    #expect(fixture.dictation.problemState["capture_error"] == .string("no_audio_format"))
+    fixture.capture.startError = nil
+    refuse = true
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until {
+      fixture.dictation.problem == "The microphone is in use by this app" && !fixture.dictation.busy
+    }
+    #expect(fixture.capture.starts == 1)
+    #expect(fixture.dictation.problemState["stage"] == .string("acquire"))
+    #expect(fixture.dictation.problemState["capture_error"] == nil)
+    #expect(fixture.dictation.problemState["route_in"] == nil)
   }
 
   @MainActor

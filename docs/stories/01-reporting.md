@@ -245,9 +245,11 @@ Part of the [BugKit stories](README.md).
     for iOS and as an app extension; a stop during the app's call on a device is still to do.
   - Asking never takes the microphone; only starting does (bug-0pg): the optional `acquireMicrophone` hook, asked
     once per dictation just before the microphone opens, is verified on the Mac host by
-    `dictationTakesTheMicrophoneOnceJustBeforeOpeningItAndLooksOtherwise` (not by a refresh, the busy looks, a
-    rebuild's check or the stop) and `dictationRefusedAtTheTakeDoesNotOpenTheMicrophone`; apps without the hook
-    compile unchanged (the adoption fixtures). Its use in an app is that app's check.
+    `dictationTakesTheMicrophoneOnceJustBeforeOpeningItAndLooksOtherwise` (not by a refresh or the stop),
+    `dictationRefusedAtTheTakeDoesNotOpenTheMicrophone` and `dictationRefusedAtTheTakeCopiesNoStaleCaptureState`;
+    a rebuild's check not taking it is not yet verified on the host. Apps without the hook compile unchanged (the
+    adoption fixtures). BugKit never hands the microphone back; the app treats the dictation as holding it only
+    while `NoteDictation.busy` is true. Its use in an app is that app's check.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
     `DictationRules.backOnPick` and `routeChange`, verified on the host by `backOnThePickNeedsAPickTheTapLeft` and
     `aRouteChangeFollowsTheNewInput`; every route change is logged as `dictation_route_change` (#133), its fields
@@ -293,7 +295,10 @@ Part of the [BugKit stories](README.md).
 - **Then:**
   - each of those only asks; none of them takes the microphone, even while dictation is starting;
   - dictation takes the microphone once, just before it opens it, after its last check; if the app says no there,
-    dictation does not start and says the microphone is in use by this app, as a busy check would;
+    dictation does not start and says the microphone is in use by this app, as a busy check would, with no audio
+    state from an earlier failed start;
+  - BugKit never hands the microphone back: the app treats dictation as holding it only while dictation is busy,
+    which ends with any stop, failure, closing the report, or a microphone that fails to open right after the take;
   - an app that gives no way to take the microphone works as before.
 
 - **Scenario:** The microphone settles onto a headset as I start (#128)
