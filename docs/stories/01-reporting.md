@@ -230,6 +230,11 @@ Part of the [BugKit stories](README.md).
     verified by `aMicrophoneWithNoFormatYetIsWaitedForUpToTwoSeconds`. The capture's wait, recheck and stop guard
     compile for iOS and as an app extension (Mac, Swift 6); AirPods to a USB microphone mid-dictation is a device
     check, still to do.
+  - A rebuild giving way when the app holds the microphone (bug-gpw): decided by `DictationRules.recovery`, verified
+    on the host by `aRebuildGivesWayWhenTheAppHoldsTheMicrophone`; the capture asking the app's live check and the
+    copyable `mic_busy` stop by `dictationRecoveryAsksTheHostAndStopsWhenItHoldsTheMicrophone` (Mac host). The capture
+    compiles for iOS and as an app extension; a call starting while dictation waits for its microphone is a device
+    check, still to do.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
     `DictationRules.backOnPick` and `routeChange`, verified on the host by `backOnThePickNeedsAPickTheTapLeft` and
     `aRouteChangeFollowsTheNewInput`; every route change is logged as `dictation_route_change` (#133), its fields

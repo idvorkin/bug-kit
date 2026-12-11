@@ -344,3 +344,14 @@ import Testing
   #expect(DictationRules.micReady(sampleRate: 48_000, channels: 1, waited: 2) == .giveUp)
   #expect(DictationRules.micReady(sampleRate: 48_000, channels: 1, waited: 2.05) == .giveUp)
 }
+
+// bug-gpw: a rebuild about to reopen the microphone gives way when the app holds it (a call started while dictation
+// waited); every other decision is left as it was.
+@Test func aRebuildGivesWayWhenTheAppHoldsTheMicrophone() {
+  #expect(DictationRules.recovery(.rebuild, hostBusy: true) == .hostBusy)
+  #expect(DictationRules.recovery(.rebuild, hostBusy: false) == .rebuild)
+  for action in [DictationEngineChange.ignore, .recheck, .settling, .fail] {
+    #expect(DictationRules.recovery(action, hostBusy: true) == action)
+  }
+  #expect(DictationEngineChange.hostBusy.rawValue == "host_busy")
+}

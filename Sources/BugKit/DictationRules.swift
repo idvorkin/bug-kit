@@ -42,6 +42,12 @@ enum DictationRules {
     return .wait(min(DictationSettling.micPoll, DictationSettling.micWait - waited))
   }
 
+  /// bug-gpw: a rebuild about to reopen the microphone gives way when the app holds it (`microphoneBusy`: a call
+  /// started while dictation waited); any other decision stands.
+  static func recovery(_ action: DictationEngineChange, hostBusy: Bool) -> DictationEngineChange {
+    action == .rebuild && hostBusy ? .hostBusy : action
+  }
+
   /// What a route change while dictating does (#142): never stop. The input moving is followed (the engine change that
   /// comes with it rebuilds onto the new input); moving back onto the pick is named as such (#139).
   static func routeChange(inputChanged: Bool, backOnPick: Bool) -> DictationRouteChange {
@@ -149,6 +155,8 @@ enum DictationInterruption: String, Sendable {
 /// holds it (`settling`), or a stop.
 enum DictationEngineChange: String, Sendable {
   case ignore, rebuild, recheck, settling, fail
+  /// bug-gpw: a rebuild gave way because the app holds the microphone.
+  case hostBusy = "host_busy"
 }
 
 enum DictationMicReady: Equatable, Sendable {
