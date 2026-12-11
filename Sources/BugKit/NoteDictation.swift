@@ -171,6 +171,10 @@ public struct DictationJoin: Equatable, Sendable {
     let hostMicrophoneBusy: @MainActor () -> Bool
     /// bug-0pg: the app taking the microphone for this dictation, asked once just before it opens; nil takes nothing.
     let hostAcquireMicrophone: (@MainActor () -> Bool)?
+    /// bug-9s9: the app taking its floor back, called once when a dictation that took it ends; nil hands nothing back.
+    let hostReleaseMicrophone: (@MainActor () -> Void)?
+    /// True from a take the app granted until the dictation ends and `hostReleaseMicrophone` is called.
+    private var holdsHostMicrophone = false
     private var meter = DictationLevel()
     private var provider: (any BugDictationProvider)?
     private var startTask: Task<Void, Never>?
@@ -188,9 +192,10 @@ public struct DictationJoin: Equatable, Sendable {
       logger: @escaping BugLogger, providerFactory: @escaping @MainActor @Sendable () -> any BugDictationProvider,
       capture: any DictationCapture, permissions: DictationPermissions, defaults: UserDefaults,
       hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false },
-      hostAcquireMicrophone: (@MainActor () -> Bool)? = nil
+      hostAcquireMicrophone: (@MainActor () -> Bool)? = nil,
+      hostReleaseMicrophone: (@MainActor () -> Void)? = nil
     ) {
-      self.hostAcquireMicrophone = hostAcquireMicrophone
+      self.hostAcquireMicrophone = hostAcquireMicrophone; self.hostReleaseMicrophone = hostReleaseMicrophone
       self.logger = logger; self.factory = providerFactory; self.capture = capture
       self.permissions = permissions; self.defaults = defaults
       self.hostMicrophoneBusy = hostMicrophoneBusy
@@ -314,7 +319,11 @@ public struct DictationJoin: Equatable, Sendable {
           guard !self.hostMicrophoneBusy() else { throw DictationPermissionError.microphoneBusy }
           stage = "acquire"
           // bug-0pg: the only place the app's microphone is taken: after the last look, before it opens.
-          if let acquire = self.hostAcquireMicrophone, !acquire() { throw DictationPermissionError.microphoneBusy }
+          if let acquire = self.hostAcquireMicrophone {
+            guard acquire() else { throw DictationPermissionError.microphoneBusy }
+            // bug-9s9: from here every end of this dictation (halt or complete) hands the floor back once.
+            self.holdsHostMicrophone = true
+          }
           stage = "capture"
           let audio: AsyncStream<Data>
           do {
@@ -439,6 +448,15 @@ public struct DictationJoin: Equatable, Sendable {
       listening = false; starting = false; processing = false; refreshingMicrophones = false; onText = nil
       micTaken = false
       if wasBusy { logger("dictation_stop", ["why": .string(why)]) }
+      releaseHostMicrophone()
+    }
+
+    /// bug-9s9: once per granted take, after the session is put back and `busy` is false, so the app's own audio
+    /// started from the hook is not restored over.
+    private func releaseHostMicrophone() {
+      guard holdsHostMicrophone else { return }
+      holdsHostMicrophone = false
+      hostReleaseMicrophone?()
     }
 
     private func hear(_ chunk: Data, _ generation: UUID) {
@@ -452,6 +470,7 @@ public struct DictationJoin: Equatable, Sendable {
       provider = nil; audioTask = nil; resultTask = nil; onText = nil; micTaken = false
       listening = false; starting = false; processing = false
       logger("dictation_stop", ["why": .string(why)])
+      releaseHostMicrophone()
     }
 
     /// #117: what failed, carried into the copyable problem and the log: the error's own words, and its domain and code,
@@ -498,12 +517,14 @@ public struct DictationJoin: Equatable, Sendable {
       providerFactory: (@MainActor @Sendable () -> any BugDictationProvider)? = nil,
       defaults: UserDefaults = .standard,
       hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false },
-      hostAcquireMicrophone: (@MainActor () -> Bool)? = nil
+      hostAcquireMicrophone: (@MainActor () -> Bool)? = nil,
+      hostReleaseMicrophone: (@MainActor () -> Void)? = nil
     ) {
       self.init(
         logger: logger, providerFactory: providerFactory ?? { AppleDictationProvider(logger: logger) },
         capture: AVDictationCapture(logger: logger), permissions: .system, defaults: defaults,
-        hostMicrophoneBusy: hostMicrophoneBusy, hostAcquireMicrophone: hostAcquireMicrophone)
+        hostMicrophoneBusy: hostMicrophoneBusy, hostAcquireMicrophone: hostAcquireMicrophone,
+        hostReleaseMicrophone: hostReleaseMicrophone)
     }
   }
 

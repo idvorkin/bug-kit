@@ -248,8 +248,14 @@ Part of the [BugKit stories](README.md).
     `dictationTakesTheMicrophoneOnceJustBeforeOpeningItAndLooksOtherwise` (not by a refresh or the stop),
     `dictationRefusedAtTheTakeDoesNotOpenTheMicrophone` and `dictationRefusedAtTheTakeCopiesNoStaleCaptureState`;
     a rebuild's check not taking it is not yet verified on the host. Apps without the hook compile unchanged (the
-    adoption fixtures). BugKit never hands the microphone back; the app treats the dictation as holding it only
-    while `NoteDictation.busy` is true. Its use in an app is that app's check.
+    adoption fixtures). Its use in an app is that app's check.
+  - Handing the microphone back (bug-9s9): the optional `releaseMicrophone` hook, called once when a dictation that
+    took the floor ends, after the session is put back and dictation is no longer busy, is verified on the Mac host by
+    `aTakenFloorIsHandedBackOnceWhenTheDictationFinishes` (and not again by a later stop),
+    `aTakenFloorIsHandedBackOnceOnStopAndOnInputLost`, `aTakenFloorIsHandedBackWhenTheMicrophoneFailsToOpen` (also
+    after a saved microphone fell back to Automatic), `aFloorNeverTakenIsNeverHandedBack` (a refused take, a failure
+    before the take) and `aFloorTakenByAnotherAppIsHandedBackAndTakenAgainOnResume`. The hook's plumbing through
+    `BugReporterHooks` is verified by the iOS typecheck; apps without it compile unchanged.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
     `DictationRules.backOnPick` and `routeChange`, verified on the host by `backOnThePickNeedsAPickTheTapLeft` and
     `aRouteChangeFollowsTheNewInput`; every route change is logged as `dictation_route_change` (#133), its fields
@@ -297,8 +303,11 @@ Part of the [BugKit stories](README.md).
   - dictation takes the microphone once, just before it opens it, after its last check; if the app says no there,
     dictation does not start and says the microphone is in use by this app, as a busy check would, with no audio
     state from an earlier failed start;
-  - BugKit never hands the microphone back: the app treats dictation as holding it only while dictation is busy,
-    which ends with any stop, failure, closing the report, or a microphone that fails to open right after the take;
+  - an app that also gives a way to take it back hears, once, when that dictation ends by any stop, failure, closing
+    the report, or a microphone that fails to open right after the take (bead bug-9s9), after dictation has put the
+    audio back and is no longer busy; a dictation the app refused, or one that failed before taking, hands nothing
+    back;
+  - an app that gives no way to take it back treats dictation as holding the microphone only while dictation is busy;
   - an app that gives no way to take the microphone works as before.
 
 - **Scenario:** The microphone settles onto a headset as I start (#128)
