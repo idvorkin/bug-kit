@@ -84,7 +84,8 @@
         let end = document.isFlipped ? max(0, document.frame.height - clip.height) : 0
         try #require(abs(clip.minY - end) < 1, "not at the end: document \(document.frame), clip \(clip), end \(end)")
         try #require(
-          abs(document.frame.width - clip.width) < 1, "list not as wide as its clip: document \(document.frame), clip \(clip)")
+          abs(document.frame.width - clip.width) < 1,
+          "list not as wide as its clip: document \(document.frame), clip \(clip)")
       }
       let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
       host.cacheDisplay(in: host.bounds, to: image)
