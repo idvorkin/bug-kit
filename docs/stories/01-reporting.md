@@ -280,6 +280,17 @@ Part of the [BugKit stories](README.md).
   - the button is off, or the dialog says why in words;
   - the log has `dictation_error` with the reason.
 
+- **Scenario:** Asking who has the microphone never takes it; only starting does (bead bug-0pg)
+- **Given:** the app keeps its own record of who has the microphone, and gives BugKit both a way to ask whether it is
+  busy and a way to take it
+- **When:** the dialog draws its microphone button, dictation checks again while it starts, reopens the microphone
+  after a headset change, or stops and decides whether to hand the audio back
+- **Then:**
+  - each of those only asks; none of them takes the microphone, even while dictation is starting;
+  - dictation takes the microphone once, just before it opens it, after its last check; if the app says no there,
+    dictation does not start and says the microphone is in use by this app, as a busy check would;
+  - an app that gives no way to take the microphone works as before.
+
 - **Scenario:** The microphone settles onto a headset as I start (#128)
 - **Given:** AirPods (or another Bluetooth headset) are connected, and the picker says Automatic or the AirPods
 - **When:** I tap the microphone and the audio system moves the input onto the headset, or changes its format, in the
