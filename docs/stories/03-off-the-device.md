@@ -345,7 +345,7 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 
 - **Given:** `inbox-monitor.sh` watching in a terminal
 - **When:** Ctrl-C is pressed at any moment while it waits for new lines
-- **Then:** it stops, with everything it started, within a second; the key press is never lost and the monitor never
+- **Then:** it stops, with everything it started, within a few seconds; the key press is never lost and the monitor never
   runs on (#165, bug-1tr)
 
 - **Given:** the listener stops polling, fails its last poll or has no status

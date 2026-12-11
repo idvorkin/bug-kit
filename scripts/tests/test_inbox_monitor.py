@@ -233,18 +233,19 @@ def test_a_helper_that_ignores_term_does_not_hang_shutdown(tmp_path):
                 pass
 
 
-def hang_shape(p, shown_on_terminal: list[bytes], state: Path) -> str:
+def hang_shape(p, shown_on_terminal: list[bytes]) -> str:
     """What a monitor that did not end left behind (bug-kit #165): whether bash itself ended, each process of the run
     with its group, the terminal's foreground group and its state, and what it wrote to the terminal."""
-    rows = [r.split(None, 6) for r in subprocess.run(
+    rows = subprocess.run(
         ["/bin/ps", "-axo", "pid=,ppid=,pgid=,tpgid=,stat=,wchan=,command="], capture_output=True, text=True
-    ).stdout.splitlines()]
-    ids, n = {str(p.pid)}, 0
-    while n != len(ids):
-        n = len(ids)
-        ids |= {r[0] for r in rows if len(r) == 7 and (r[1] in ids or r[2] == str(p.pid))}
-    ids |= {r[0] for r in rows if len(r) == 7 and str(state) in r[6]}
-    shown = "\n".join("  " + " ".join(r) for r in rows if r[0] in ids)
+    ).stdout.splitlines()
+    session_rows = []
+    for row in rows:
+        pid = int(row.split(maxsplit=1)[0])
+        with suppress(ProcessLookupError, PermissionError):
+            if os.getsid(pid) == p.pid:
+                session_rows.append("  " + row.lstrip())
+    shown = "\n".join(session_rows)
     return (f"bash {'still running' if p.poll() is None else f'ended with {p.returncode}'}; "
             f"on the terminal: {b''.join(shown_on_terminal)!r}\n  pid ppid pgid tpgid stat wchan command\n{shown}")
 
@@ -259,6 +260,7 @@ def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
     env = {**os.environ, "BUGS_STATE": str(tmp_path), "BUGS_EVERY": "",
            "PATH": f"{tmp_path}:{os.environ['PATH']}"}
     master, slave = pty.openpty()
+    os.set_blocking(master, False)
     modes = termios.tcgetattr(slave)
     modes[3] &= ~termios.ECHO
     termios.tcsetattr(slave, termios.TCSANOW, modes)
@@ -269,13 +271,21 @@ def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
     # A terminal shows what is written to it. Left unread, a line such as bash's "Terminated" holds the session
     # leader in exit until it is read, which is the test's fault, not the monitor's (#165).
     shown_on_terminal: list[bytes] = []
+    stop_reader = threading.Event()
 
     def show():
         with suppress(OSError):
-            while data := os.read(master, 4096):
-                shown_on_terminal.append(data)
+            while not stop_reader.is_set():
+                if not select.select([master], [], [], 0.1)[0]:
+                    continue
+                with suppress(BlockingIOError):
+                    data = os.read(master, 4096)
+                    if not data:
+                        return
+                    shown_on_terminal.append(data)
 
-    threading.Thread(target=show, daemon=True).start()
+    reader = threading.Thread(target=show)
+    reader.start()
     try:
         wait_for(started)
         pid = int(started.read_text())
@@ -284,17 +294,21 @@ def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
         try:
             out, _ = p.communicate(timeout=5)
         except subprocess.TimeoutExpired:
-            pytest.fail(f"the monitor did not end within 5 s of Ctrl-C\n{hang_shape(p, shown_on_terminal, tmp_path)}")
+            pytest.fail(f"the monitor did not end within 5 s of Ctrl-C\n{hang_shape(p, shown_on_terminal)}")
         assert p.returncode == 0
         assert out == ""
         with pytest.raises(ProcessLookupError):
             os.killpg(pid, 0)
     finally:
-        if p.poll() is None:
-            p.send_signal(signal.SIGTERM)
-            p.wait(timeout=5)
-        p.stdout.close()
-        os.close(master)
+        try:
+            if p.poll() is None:
+                p.send_signal(signal.SIGTERM)
+                p.wait(timeout=5)
+        finally:
+            stop_reader.set()
+            reader.join()
+            os.close(master)
+            p.stdout.close()
 
 
 def line(note: str) -> str:
