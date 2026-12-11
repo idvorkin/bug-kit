@@ -169,6 +169,8 @@ public struct DictationJoin: Equatable, Sendable {
     private let permissions: DictationPermissions
     private let defaults: UserDefaults
     let hostMicrophoneBusy: @MainActor () -> Bool
+    /// bug-0pg: the app taking the microphone for this dictation, asked once just before it opens; nil takes nothing.
+    let hostAcquireMicrophone: (@MainActor () -> Bool)?
     private var meter = DictationLevel()
     private var provider: (any BugDictationProvider)?
     private var startTask: Task<Void, Never>?
@@ -185,8 +187,10 @@ public struct DictationJoin: Equatable, Sendable {
     init(
       logger: @escaping BugLogger, providerFactory: @escaping @MainActor @Sendable () -> any BugDictationProvider,
       capture: any DictationCapture, permissions: DictationPermissions, defaults: UserDefaults,
-      hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false }
+      hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false },
+      hostAcquireMicrophone: (@MainActor () -> Bool)? = nil
     ) {
+      self.hostAcquireMicrophone = hostAcquireMicrophone
       self.logger = logger; self.factory = providerFactory; self.capture = capture
       self.permissions = permissions; self.defaults = defaults
       self.hostMicrophoneBusy = hostMicrophoneBusy
@@ -308,6 +312,9 @@ public struct DictationJoin: Equatable, Sendable {
           try Task.checkCancellation()
           guard self.owner == generation else { await backend.cancel(); return }
           guard !self.hostMicrophoneBusy() else { throw DictationPermissionError.microphoneBusy }
+          stage = "acquire"
+          // bug-0pg: the only place the app's microphone is taken: after the last look, before it opens.
+          if let acquire = self.hostAcquireMicrophone, !acquire() { throw DictationPermissionError.microphoneBusy }
           stage = "capture"
           let audio: AsyncStream<Data>
           do {
@@ -490,12 +497,13 @@ public struct DictationJoin: Equatable, Sendable {
       logger: @escaping BugLogger,
       providerFactory: (@MainActor @Sendable () -> any BugDictationProvider)? = nil,
       defaults: UserDefaults = .standard,
-      hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false }
+      hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false },
+      hostAcquireMicrophone: (@MainActor () -> Bool)? = nil
     ) {
       self.init(
         logger: logger, providerFactory: providerFactory ?? { AppleDictationProvider(logger: logger) },
         capture: AVDictationCapture(logger: logger), permissions: .system, defaults: defaults,
-        hostMicrophoneBusy: hostMicrophoneBusy)
+        hostMicrophoneBusy: hostMicrophoneBusy, hostAcquireMicrophone: hostAcquireMicrophone)
     }
   }
 
