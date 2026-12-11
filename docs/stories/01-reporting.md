@@ -236,9 +236,9 @@ Part of the [BugKit stories](README.md).
     mic_busy`, `action: host_busy`, `mic_wait_ms`, `restore_skipped`, the engine change's fields kept) by
     `DictationRules.hostBusyStop`, verified by `aRebuildThatGaveWayStopsWithTheInUseMessageAndTheEngineChangeFields`;
     `NoteDictation` handing the capture the app's live check, and that stop shown as a copyable problem with the note
-    kept, by `dictationRecoveryAsksTheHostAndStopsWhenItHoldsTheMicrophone` (Mac host). The capture calling them, and
-    dropping its saved session so the app's is not restored or deactivated, is verified only by compiling for iOS and
-    as an app extension; a call starting while dictation waits for its microphone is a device check, still to do.
+    kept, by `dictationRecoveryAsksTheHostAndStopsWhenItHoldsTheMicrophone` (Mac host). The capture calling them, with
+    its one restore leaving the app's session alone (bug-tk1, below), is verified only by compiling for iOS and as an
+    app extension; a call starting while dictation waits for its microphone is a device check, still to do.
   - Every stop leaving the session to the app that holds the microphone (bug-tk1): decided by
     `DictationRules.restoresSession`, verified on the host by
     `aStopRestoresTheSessionOnlyWhenTheAppDoesNotHoldTheMicrophone`; the capture asking it in its one restore compiles
