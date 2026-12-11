@@ -165,7 +165,7 @@
   @MainActor
   @Test func dictationRecoveryAsksTheHostAndStopsWhenItHoldsTheMicrophone() async throws {
     // bug-gpw: a rebuild after a route change must not take the microphone from a call the app started meanwhile.
-    // The capture asks the same live check a start does, and its "in use" stop is a copyable problem.
+    // NoteDictation hands the capture the same live check a start asks, and the "in use" stop is a copyable problem.
     let host = HostRecording()
     let fixture = try DictationFixture(hostMicrophoneBusy: { host.busy })
     defer { fixture.cleanup() }
@@ -176,9 +176,8 @@
     #expect(fixture.capture.hostMicrophoneBusy?() == false)
     host.busy = true
     #expect(fixture.capture.hostMicrophoneBusy?() == true)
-    fixture.capture.onFailure?(
-      "The microphone is in use by this app. Your note is still here.",
-      ["where": .string("mic_busy"), "action": .string("host_busy"), "ms_since_start": .int(4_200)])
+    let stop = DictationRules.hostBusyStop(["where": "engine_config", "ms_since_start": .int(4_200)], waited: 0)
+    fixture.capture.onFailure?(stop.message, stop.state)
     try await fixture.until { !fixture.dictation.busy }
     #expect(fixture.dictation.problem == "The microphone is in use by this app. Your note is still here.")
     #expect(fixture.dictation.problemState["where"] == .string("mic_busy"))

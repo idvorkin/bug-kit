@@ -351,7 +351,6 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
     }
 
     private static let stoppedMessage = "The microphone stopped. Your note is still here."
-    private static let busyMessage = "The microphone is in use by this app. Your note is still here."
 
     private func settle(_ action: DictationEngineChange, _ fields: [String: JSONValue], fromRecheck: Bool) {
       switch action {
@@ -380,10 +379,9 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
         // bug-gpw: the last moment before the microphone is reopened, at once, after a wait or after a recheck.
         if DictationRules.recovery(.rebuild, hostBusy: hostMicrophoneBusy?() ?? false) == .hostBusy {
           settling.rebuildEnded(startedAt: nil)
-          var state = fields.merging(["where": "mic_busy", "action": "host_busy"]) { _, fixed in fixed }
-          state["mic_wait_ms"] = .int(Int((waited * 1000).rounded()))
-          logger("dictation_engine_config", state)
-          onFailure?(Self.busyMessage, state)
+          let stop = DictationRules.hostBusyStop(fields, waited: waited)
+          logger("dictation_engine_config", stop.state)
+          onFailure?(stop.message, stop.state)
           return
         }
         let input = currentInputID

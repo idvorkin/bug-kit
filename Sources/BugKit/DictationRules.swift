@@ -48,6 +48,16 @@ enum DictationRules {
     action == .rebuild && hostBusy ? .hostBusy : action
   }
 
+  /// bug-gpw: the stop when a rebuild gave way to the app: its message and the copied state, the engine change's own
+  /// fields kept, `where: mic_busy`, `action: host_busy` and how long it waited for the microphone.
+  static func hostBusyStop(
+    _ fields: [String: JSONValue], waited: Double
+  ) -> (message: String, state: [String: JSONValue]) {
+    var state = fields.merging(["where": "mic_busy", "action": "host_busy"]) { _, fixed in fixed }
+    state["mic_wait_ms"] = .int(Int((waited * 1000).rounded()))
+    return ("The microphone is in use by this app. Your note is still here.", state)
+  }
+
   /// What a route change while dictating does (#142): never stop. The input moving is followed (the engine change that
   /// comes with it rebuilds onto the new input); moving back onto the pick is named as such (#139).
   static func routeChange(inputChanged: Bool, backOnPick: Bool) -> DictationRouteChange {
