@@ -177,6 +177,8 @@ bug-7ah). Grabber, Exercise Analyzer and Magic Monitor each kept a copy of the r
 
 **Status**:
 - `TraceCollector`. Host: `TraceCollectorTests` (every case the three apps' copies tested).
+- bug-rpa: a fully qualified placeholder (`cockpit.invalid.`) is no Cockpit, and an IPv6 Cockpit keeps its brackets.
+  Host (Mac): `testNoCockpitMeansNoDefault`, `testAnIPv6CockpitKeepsItsBrackets`, `testATrailingDotOnARealCockpitIsKept`.
 
 **Use Case**: as Igor, I want each app's traces to reach the trace viewer on my Cockpit's machine without typing an
 address into each app, and to be able to turn them off.
@@ -196,8 +198,14 @@ Scenario: The person cleared the address
   When the person clears the collector address
   Then tracing stays off, whatever the Cockpit
 
+Scenario: The Cockpit is an IPv6 address
+  Given the app's Cockpit is https://[2001:db8::10]:9443/
+  And the person has saved no collector address
+  Then traces go to https://[2001:db8::10]:8318/v1/traces
+
 Scenario: No Cockpit to derive it from
-  Given the app's Cockpit address is empty, not https, or a placeholder .invalid host
+  Given the app's Cockpit address is empty, not https, or a placeholder .invalid host (also written with the
+    trailing root dot, cockpit.invalid.)
   And the person has saved no collector address
   Then tracing stays off
 ```

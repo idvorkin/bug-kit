@@ -32,12 +32,30 @@ final class TraceCollectorTests: XCTestCase {
   func testNoCockpitMeansNoDefault() {
     for none in [
       "", "  ", "https://cockpit.invalid", "https://nowhere.invalid/", "cockpit.example", "http://cockpit.example",
-      "https://",
+      "https://", "https://cockpit.invalid./", "https://Cockpit.INVALID.", "https://nowhere.invalid../",
     ] {
       XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: none), "", none)
       XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: URL(string: none)), "", none)
     }
     XCTAssertEqual(TraceCollector.address(saved: nil, cockpit: nil), "")
+  }
+
+  func testAnIPv6CockpitKeepsItsBrackets() {
+    // bug-rpa: URL.host drops an IPv6 literal's brackets, and a host without them can't be put back in a URL, so this
+    // derived "" (no tracing) instead of the Cockpit's own machine.
+    XCTAssertEqual(
+      TraceCollector.address(saved: nil, cockpit: "https://[2001:db8::10]:9443/"),
+      "https://[2001:db8::10]:8318/v1/traces")
+    XCTAssertEqual(
+      TraceCollector.address(saved: nil, cockpit: URL(string: "https://[2001:DB8::10]/")),
+      "https://[2001:db8::10]:8318/v1/traces")
+  }
+
+  func testATrailingDotOnARealCockpitIsKept() {
+    // bug-rpa: only the placeholder check ignores the root dot; a real host is derived as written.
+    XCTAssertEqual(
+      TraceCollector.address(saved: nil, cockpit: "https://cockpit.example./"),
+      "https://cockpit.example.:8318/v1/traces")
   }
 
   func testASavedAddressWinsAndAClearedOneStaysCleared() {

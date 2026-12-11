@@ -20,16 +20,26 @@ public enum TraceCollector {
   }
 
   /// The Cockpit's host with its port swapped: empty when there is no https Cockpit to derive it from, or only a
-  /// placeholder `.invalid` one (a simulator's).
+  /// placeholder `.invalid` one (a simulator's), with or without the root's trailing dot (bug-rpa). The host is taken
+  /// as the URL writes it, so an IPv6 literal keeps its brackets (bug-rpa: `URL.host` drops them, and a bare
+  /// `2001:db8::10` can't be put back in a URL).
   private static func defaultAddress(cockpit: URL?) -> String {
-    guard let cockpit, cockpit.scheme?.lowercased() == "https", let host = cockpit.host?.lowercased(), !host.isEmpty,
-      !host.hasSuffix(".invalid")
+    guard let cockpit, cockpit.scheme?.lowercased() == "https",
+      let host = URLComponents(url: cockpit, resolvingAgainstBaseURL: false)?.encodedHost?.lowercased(),
+      !host.isEmpty, !isPlaceholder(host)
     else { return "" }
     var parts = URLComponents()
     parts.scheme = "https"
-    parts.host = host
+    parts.encodedHost = host
     parts.port = port
     parts.path = "/v1/traces"
     return parts.string ?? ""
+  }
+
+  /// A reserved `.invalid` name (RFC 2606), also written fully qualified (`cockpit.invalid.`).
+  private static func isPlaceholder(_ host: String) -> Bool {
+    var name = Substring(host)
+    while name.hasSuffix(".") { name = name.dropLast() }
+    return name.hasSuffix(".invalid")
   }
 }
