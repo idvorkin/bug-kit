@@ -236,16 +236,19 @@ def test_a_helper_that_ignores_term_does_not_hang_shutdown(tmp_path):
 def hang_shape(p, shown_on_terminal: list[bytes]) -> str:
     """What a monitor that did not end left behind (bug-kit #165): whether bash itself ended, each process of the run
     with its group, the terminal's foreground group and its state, and what it wrote to the terminal."""
-    rows = subprocess.run(
-        ["/bin/ps", "-axo", "pid=,ppid=,pgid=,tpgid=,stat=,wchan=,command="], capture_output=True, text=True
-    ).stdout.splitlines()
-    session_rows = []
-    for row in rows:
-        pid = int(row.split(maxsplit=1)[0])
+    pids = subprocess.run(["/bin/ps", "-axo", "pid="], capture_output=True, text=True).stdout.split()
+    session_pids = []
+    for pid in pids:
         with suppress(ProcessLookupError, PermissionError):
-            if os.getsid(pid) == p.pid:
-                session_rows.append("  " + row.lstrip())
-    shown = "\n".join(session_rows)
+            if os.getsid(int(pid)) == p.pid:
+                session_pids.append(pid)
+    shown = ""
+    if session_pids:
+        rows = subprocess.run(
+            ["/bin/ps", "-ww", "-o", "pid=,ppid=,pgid=,tpgid=,stat=,wchan=,command=", "-p", ",".join(session_pids)],
+            capture_output=True, text=True,
+        ).stdout.splitlines()
+        shown = "\n".join("  " + row.lstrip() for row in rows)
     return (f"bash {'still running' if p.poll() is None else f'ended with {p.returncode}'}; "
             f"on the terminal: {b''.join(shown_on_terminal)!r}\n  pid ppid pgid tpgid stat wchan command\n{shown}")
 
