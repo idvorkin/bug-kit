@@ -357,7 +357,8 @@ import Testing
 }
 
 // bug-gpw, story 007: the stop says "The microphone is in use by this app. Your note is still here.", its copied error
-// `where: mic_busy` with the engine change's fields, the action `host_busy` and how long it waited for the microphone.
+// `where: mic_busy` with the engine change's fields, the action `host_busy`, how long it waited for the microphone,
+// and that the app's audio session is left as the app has it (`restore_skipped`).
 @Test func aRebuildThatGaveWayStopsWithTheInUseMessageAndTheEngineChangeFields() {
   let fields: [String: JSONValue] = [
     "where": "engine_config", "action": "rebuild", "ms_since_start": .int(4_200), "input_id_now": "usb",
@@ -369,5 +370,6 @@ import Testing
   #expect(stop.state["mic_wait_ms"] == .int(350))
   #expect(stop.state["ms_since_start"] == .int(4_200))
   #expect(stop.state["input_id_now"] == .string("usb"))
-  #expect(stop.state.count == 5)
+  #expect(stop.state["restore_skipped"] == .bool(true))
+  #expect(stop.state.count == 6)
 }

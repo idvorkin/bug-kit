@@ -49,11 +49,13 @@ enum DictationRules {
   }
 
   /// bug-gpw: the stop when a rebuild gave way to the app: its message and the copied state, the engine change's own
-  /// fields kept, `where: mic_busy`, `action: host_busy` and how long it waited for the microphone.
+  /// fields kept, `where: mic_busy`, `action: host_busy`, how long it waited for the microphone, and `restore_skipped`:
+  /// the session is the app's now, so dictation does not put its own settings back or deactivate it.
   static func hostBusyStop(
     _ fields: [String: JSONValue], waited: Double
   ) -> (message: String, state: [String: JSONValue]) {
-    var state = fields.merging(["where": "mic_busy", "action": "host_busy"]) { _, fixed in fixed }
+    let stop: [String: JSONValue] = ["where": "mic_busy", "action": "host_busy", "restore_skipped": true]
+    var state = fields.merging(stop) { _, fixed in fixed }
     state["mic_wait_ms"] = .int(Int((waited * 1000).rounded()))
     return ("The microphone is in use by this app. Your note is still here.", state)
   }

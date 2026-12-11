@@ -232,12 +232,12 @@ Part of the [BugKit stories](README.md).
     check, still to do.
   - A rebuild giving way when the app holds the microphone (bug-gpw): decided by `DictationRules.recovery`, verified
     on the host by `aRebuildGivesWayWhenTheAppHoldsTheMicrophone`; the stop's message and copied state (`where:
-    mic_busy`, `action: host_busy`, `mic_wait_ms`, the engine change's fields kept) by `DictationRules.hostBusyStop`,
-    verified by `aRebuildThatGaveWayStopsWithTheInUseMessageAndTheEngineChangeFields`; `NoteDictation` handing the
-    capture the app's live check, and that stop shown as a copyable problem with the note kept, by
-    `dictationRecoveryAsksTheHostAndStopsWhenItHoldsTheMicrophone` (Mac host). The capture calling them is verified
-    only by compiling for iOS and as an app extension; a call starting while dictation waits for its microphone is a
-    device check, still to do.
+    mic_busy`, `action: host_busy`, `mic_wait_ms`, `restore_skipped`, the engine change's fields kept) by
+    `DictationRules.hostBusyStop`, verified by `aRebuildThatGaveWayStopsWithTheInUseMessageAndTheEngineChangeFields`;
+    `NoteDictation` handing the capture the app's live check, and that stop shown as a copyable problem with the note
+    kept, by `dictationRecoveryAsksTheHostAndStopsWhenItHoldsTheMicrophone` (Mac host). The capture calling them, and
+    dropping its saved session so the app's is not restored or deactivated, is verified only by compiling for iOS and
+    as an app extension; a call starting while dictation waits for its microphone is a device check, still to do.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
     `DictationRules.backOnPick` and `routeChange`, verified on the host by `backOnThePickNeedsAPickTheTapLeft` and
     `aRouteChangeFollowsTheNewInput`; every route change is logged as `dictation_route_change` (#133), its fields
@@ -325,7 +325,9 @@ Part of the [BugKit stories](README.md).
     its microphone, bead bug-gpw): just before it opens the microphone again, whether at once, after the wait or
     after a recheck, it asks the app, and if the app holds the microphone dictation stops with "The microphone is in
     use by this app. Your note is still here.", the copied error saying `where: mic_busy` with the engine change's
-    fields, and the log's `dictation_engine_config` action is `host_busy`; what I typed or said so far stays.
+    fields, and the log's `dictation_engine_config` action is `host_busy`; what I typed or said so far stays; and the
+    app's audio session is left as the app has it: dictation does not put its own settings back or deactivate it
+    (`restore_skipped: true`).
 
 - **Scenario:** The headset takes the input from the microphone I picked, then gives it back (#139)
 - **Given:** I picked a microphone in the picker (the built-in one, say), and AirPods are connected

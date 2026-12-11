@@ -380,6 +380,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
         if DictationRules.recovery(.rebuild, hostBusy: hostMicrophoneBusy?() ?? false) == .hostBusy {
           settling.rebuildEnded(startedAt: nil)
           let stop = DictationRules.hostBusyStop(fields, waited: waited)
+          saved = nil
           logger("dictation_engine_config", stop.state)
           onFailure?(stop.message, stop.state)
           return
