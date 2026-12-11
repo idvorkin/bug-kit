@@ -10,8 +10,9 @@ import signal
 import subprocess
 import sys
 import termios
+import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -232,9 +233,9 @@ def test_a_helper_that_ignores_term_does_not_hang_shutdown(tmp_path):
                 pass
 
 
-def hang_shape(p, master: int, state: Path) -> str:
+def hang_shape(p, shown_on_terminal: list[bytes], state: Path) -> str:
     """What a monitor that did not end left behind (bug-kit #165): whether bash itself ended, each process of the run
-    with its group, the terminal's foreground group and its state, and what was left unread on the terminal."""
+    with its group, the terminal's foreground group and its state, and what it wrote to the terminal."""
     rows = [r.split(None, 6) for r in subprocess.run(
         ["/bin/ps", "-axo", "pid=,ppid=,pgid=,tpgid=,stat=,wchan=,command="], capture_output=True, text=True
     ).stdout.splitlines()]
@@ -243,14 +244,9 @@ def hang_shape(p, master: int, state: Path) -> str:
         n = len(ids)
         ids |= {r[0] for r in rows if len(r) == 7 and (r[1] in ids or r[2] == str(p.pid))}
     ids |= {r[0] for r in rows if len(r) == 7 and str(state) in r[6]}
-    os.set_blocking(master, False)
-    try:
-        unread = os.read(master, 4096)
-    except OSError as e:
-        unread = repr(e).encode()
     shown = "\n".join("  " + " ".join(r) for r in rows if r[0] in ids)
     return (f"bash {'still running' if p.poll() is None else f'ended with {p.returncode}'}; "
-            f"unread on the terminal: {unread!r}\n  pid ppid pgid tpgid stat wchan command\n{shown}")
+            f"on the terminal: {b''.join(shown_on_terminal)!r}\n  pid ppid pgid tpgid stat wchan command\n{shown}")
 
 
 def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
@@ -270,6 +266,16 @@ def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
                          text=True, env=env, start_new_session=True,
                          preexec_fn=lambda: fcntl.ioctl(2, termios.TIOCSCTTY, 0))
     os.close(slave)
+    # A terminal shows what is written to it. Left unread, a line such as bash's "Terminated" holds the session
+    # leader in exit until it is read, which is the test's fault, not the monitor's (#165).
+    shown_on_terminal: list[bytes] = []
+
+    def show():
+        with suppress(OSError):
+            while data := os.read(master, 4096):
+                shown_on_terminal.append(data)
+
+    threading.Thread(target=show, daemon=True).start()
     try:
         wait_for(started)
         pid = int(started.read_text())
@@ -278,7 +284,7 @@ def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
         try:
             out, _ = p.communicate(timeout=5)
         except subprocess.TimeoutExpired:
-            pytest.fail(f"the monitor did not end within 5 s of Ctrl-C\n{hang_shape(p, master, tmp_path)}")
+            pytest.fail(f"the monitor did not end within 5 s of Ctrl-C\n{hang_shape(p, shown_on_terminal, tmp_path)}")
         assert p.returncode == 0
         assert out == ""
         with pytest.raises(ProcessLookupError):
