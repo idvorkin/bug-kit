@@ -374,7 +374,9 @@
     var fixture: DictationFixture!
     fixture = try DictationFixture(
       hostAcquireMicrophone: floor.take,
-      hostReleaseMicrophone: { floor.release(); fixture.dictation.stop(why: "reentrant") })
+      hostReleaseMicrophone: {
+        floor.release(); fixture.dictation.stop(why: "reentrant")
+      })
     defer { fixture.cleanup() }
     fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
     try await fixture.until { fixture.dictation.listening }
