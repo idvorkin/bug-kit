@@ -202,7 +202,8 @@ Part of the [BugKit stories](README.md).
   microphone changed), #139 (the input coming back to the picked microphone stopped dictation; CG #1264); beads
   bug-9j5, bug-ig8, bug-14f, bug-akc; context-grabber #1592 (a dictation stopped "interrupted" seconds after the app
   came back to the front, with no reason logged); bug-vxw (#142: a device change settles with one rebuild, as
-  context-grabber's call does since its #1698); bug-gpw (a rebuild took the microphone while the app held it)
+  context-grabber's call does since its #1698); bug-gpw (a rebuild took the microphone while the app held it); bug-tk1 (a stop put dictation's session back over
+  the app's call)
 - **Status:**
   - `NoteDictation`, behind `options.dictation` (off by default: it needs the speech and microphone usage strings). Verified by typecheck.
   - `DictationText.merge` is verified on the host by `dictatedWordsGoAfterTheTypedNote`.
@@ -235,9 +236,13 @@ Part of the [BugKit stories](README.md).
     mic_busy`, `action: host_busy`, `mic_wait_ms`, `restore_skipped`, the engine change's fields kept) by
     `DictationRules.hostBusyStop`, verified by `aRebuildThatGaveWayStopsWithTheInUseMessageAndTheEngineChangeFields`;
     `NoteDictation` handing the capture the app's live check, and that stop shown as a copyable problem with the note
-    kept, by `dictationRecoveryAsksTheHostAndStopsWhenItHoldsTheMicrophone` (Mac host). The capture calling them, and
-    dropping its saved session so the app's is not restored or deactivated, is verified only by compiling for iOS and
-    as an app extension; a call starting while dictation waits for its microphone is a device check, still to do.
+    kept, by `dictationRecoveryAsksTheHostAndStopsWhenItHoldsTheMicrophone` (Mac host). The capture calling them, with
+    its one restore leaving the app's session alone (bug-tk1, below), is verified only by compiling for iOS and as an
+    app extension; a call starting while dictation waits for its microphone is a device check, still to do.
+  - Every stop leaving the session to the app that holds the microphone (bug-tk1): decided by
+    `DictationRules.restoresSession`, verified on the host by
+    `aStopRestoresTheSessionOnlyWhenTheAppDoesNotHoldTheMicrophone`; the capture asking it in its one restore compiles
+    for iOS and as an app extension; a stop during the app's call on a device is still to do.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
     `DictationRules.backOnPick` and `routeChange`, verified on the host by `backOnThePickNeedsAPickTheTapLeft` and
     `aRouteChangeFollowsTheNewInput`; every route change is logged as `dictation_route_change` (#133), its fields
@@ -328,6 +333,11 @@ Part of the [BugKit stories](README.md).
     fields, and the log's `dictation_engine_config` action is `host_busy`; what I typed or said so far stays; and the
     app's audio session is left as the app has it: dictation does not put its own settings back or deactivate it
     (`restore_skipped: true`).
+  - whatever ends dictation while this app says it holds the microphone (bead bug-tk1: the microphone never coming
+    back within its two seconds, a route flapping, a rebuild that fails, my tapping Stop or closing the report during
+    the app's call), the app's audio session is left as the app has it: dictation does not put its own settings back
+    or deactivate it, and the log has `dictation_restore_skipped` saying why (`host_busy`); when the app does not
+    hold the microphone, dictation hands the session back as before.
 
 - **Scenario:** The headset takes the input from the microphone I picked, then gives it back (#139)
 - **Given:** I picked a microphone in the picker (the built-in one, say), and AirPods are connected

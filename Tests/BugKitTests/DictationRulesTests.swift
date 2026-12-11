@@ -373,3 +373,11 @@ import Testing
   #expect(stop.state["restore_skipped"] == .bool(true))
   #expect(stop.state.count == 6)
 }
+
+// bug-tk1: whatever ends dictation, its saved session goes back only when the app does not hold the microphone; while
+// the app's call has it, the session is left as the app has it and the skip is logged with why.
+@Test func aStopRestoresTheSessionOnlyWhenTheAppDoesNotHoldTheMicrophone() {
+  #expect(DictationRules.restoresSession(hostBusy: false))
+  #expect(!DictationRules.restoresSession(hostBusy: true))
+  #expect(DictationRules.restoreSkipped == ["why": "host_busy"])
+}

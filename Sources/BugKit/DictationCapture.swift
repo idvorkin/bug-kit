@@ -380,7 +380,6 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
         if DictationRules.recovery(.rebuild, hostBusy: hostMicrophoneBusy?() ?? false) == .hostBusy {
           settling.rebuildEnded(startedAt: nil)
           let stop = DictationRules.hostBusyStop(fields, waited: waited)
-          saved = nil
           logger("dictation_engine_config", stop.state)
           onFailure?(stop.message, stop.state)
           return
@@ -445,9 +444,14 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
       tapInstalled = false
     }
 
+    /// bug-tk1: every stop comes through here, so this is where the app holding the microphone keeps its session.
     func restore() {
       guard let saved else { return }
       self.saved = nil
+      guard DictationRules.restoresSession(hostBusy: hostMicrophoneBusy?() ?? false) else {
+        logger("dictation_restore_skipped", DictationRules.restoreSkipped)
+        return
+      }
       do { try saved.restore(AVAudioSession.sharedInstance(), deactivate: true) } catch {
         logger("error", ["where": "dictation_restore", "message": "Audio session settings could not be restored"])
       }
