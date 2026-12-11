@@ -109,6 +109,7 @@ read_inbox() {
 cleanup() {
   local pid left signal until
   exec 2>/dev/null  # bash announces each helper it sees stopped
+  [ -z "$tick" ] || kill "$tick" 2>/dev/null  # in bash's own group, so not stopped below
   for signal in TERM KILL; do
     until=$((SECONDS + 2))
     while true; do
@@ -129,7 +130,7 @@ INBOX="$STATE/inbox.jsonl"
 MARK="$STATE/monitor${APP:+-$APP}.lines"
 mkdir -p "$STATE" && touch "$INBOX" || exit 2
 scratch=$(mktemp -d "$STATE/.monitor.XXXXXX") || exit 2
-helpers= stopping=
+helpers= stopping= tick=
 trap cleanup EXIT
 # Only noted here, and acted on between commands: exiting inside the handler could land between starting a helper and
 # knowing about it, and a signal just before `wait` would be lost until the helper ended (#165).
@@ -153,7 +154,11 @@ READER=$!
 watch_listener &
 set +m
 while [ -z "$stopping" ] && kill -0 "$READER" 2>/dev/null; do
-  /bin/sleep 0.5
+  # Waits on a background sleep: a TERM or Ctrl-C ends `wait` at once. While it waits for a foreground command, bash
+  # 3.2 on GitHub's macOS 15 runner loses about one SIGINT in 200 (never a TERM) and the monitor runs on (#165).
+  /bin/sleep 0.5 </dev/null >/dev/null 2>&1 &
+  tick=$!
+  wait "$tick" 2>/dev/null
 done
 [ -z "$stopping" ] || exit 0
 wait "$READER" 2>/dev/null

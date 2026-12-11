@@ -298,7 +298,10 @@ way, on a locked Mac, and a newer build always shows a bigger number.
   had the listener-era monitor
 - **Status:** Host tests (`scripts/tests/test_pull_reports.py` for `--roles` and `--dest`,
   `scripts/tests/test_inbox_monitor.py` for the monitor, under `/bin/bash` 3.2 with a fake devicectl and a fake
-  listener state). Each app's switch-over PR is the device check.
+  listener state). Each app's switch-over PR is the device check. Ctrl-C while watching (bug-1tr): the module's Ctrl-C
+  test failed 10 of 2,400 repeats on GitHub's macOS 15 runner before the fix and 0 of 800 after, and the whole module
+  passed 30 of 30 repeats there. On the same runner, a statistical Bash 3.2 reproducer lost 6 of 1,000 Ctrl-C signals
+  while waiting on a foreground sleep and 0 of 1,000 while waiting on a background sleep.
 
 **As** the agent working on any one app, **I want** its `just pull-logs` and its bugs monitor to be BugKit's shared
 scripts, **so that** a fix to pulling or watching reaches every app at once and the paths I read don't change.
@@ -340,6 +343,11 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Given:** a running `inbox-monitor.sh`
 - **When:** it is told to stop (TERM or INT), even just after it started
 - **Then:** it and everything it started are gone within a few seconds, and a helper that ignores TERM is killed (#165)
+
+- **Given:** `inbox-monitor.sh` watching in a terminal
+- **When:** Ctrl-C is pressed at any moment while it waits for new lines
+- **Then:** it stops, with everything it started, within a few seconds; the key press is never lost and the monitor never
+  runs on (#165, bug-1tr)
 
 - **Given:** the listener stops polling, fails its last poll or has no status
 - **When:** the monitor checks it

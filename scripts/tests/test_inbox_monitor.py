@@ -10,8 +10,9 @@ import signal
 import subprocess
 import sys
 import termios
+import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -232,6 +233,26 @@ def test_a_helper_that_ignores_term_does_not_hang_shutdown(tmp_path):
                 pass
 
 
+def hang_shape(p, shown_on_terminal: list[bytes]) -> str:
+    """What a monitor that did not end left behind (bug-kit #165): whether bash itself ended, each process of the run
+    with its group, the terminal's foreground group and its state, and what it wrote to the terminal."""
+    pids = subprocess.run(["/bin/ps", "-axo", "pid="], capture_output=True, text=True).stdout.split()
+    session_pids = []
+    for pid in pids:
+        with suppress(ProcessLookupError, PermissionError):
+            if os.getsid(int(pid)) == p.pid:
+                session_pids.append(pid)
+    shown = ""
+    if session_pids:
+        rows = subprocess.run(
+            ["/bin/ps", "-ww", "-o", "pid=,ppid=,pgid=,tpgid=,stat=,wchan=,command=", "-p", ",".join(session_pids)],
+            capture_output=True, text=True,
+        ).stdout.splitlines()
+        shown = "\n".join("  " + row.lstrip() for row in rows)
+    return (f"bash {'still running' if p.poll() is None else f'ended with {p.returncode}'}; "
+            f"on the terminal: {b''.join(shown_on_terminal)!r}\n  pid ppid pgid tpgid stat wchan command\n{shown}")
+
+
 def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
     status(tmp_path)
     helper = tmp_path / "python3"
@@ -242,6 +263,7 @@ def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
     env = {**os.environ, "BUGS_STATE": str(tmp_path), "BUGS_EVERY": "",
            "PATH": f"{tmp_path}:{os.environ['PATH']}"}
     master, slave = pty.openpty()
+    os.set_blocking(master, False)
     modes = termios.tcgetattr(slave)
     modes[3] &= ~termios.ECHO
     termios.tcsetattr(slave, termios.TCSANOW, modes)
@@ -249,22 +271,47 @@ def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
                          text=True, env=env, start_new_session=True,
                          preexec_fn=lambda: fcntl.ioctl(2, termios.TIOCSCTTY, 0))
     os.close(slave)
+    # A terminal shows what is written to it. Left unread, a line such as bash's "Terminated" holds the session
+    # leader in exit until it is read, which is the test's fault, not the monitor's (#165).
+    shown_on_terminal: list[bytes] = []
+    stop_reader = threading.Event()
+
+    def show():
+        with suppress(OSError):
+            while not stop_reader.is_set():
+                if not select.select([master], [], [], 0.1)[0]:
+                    continue
+                with suppress(BlockingIOError):
+                    data = os.read(master, 4096)
+                    if not data:
+                        return
+                    shown_on_terminal.append(data)
+
+    reader = threading.Thread(target=show)
+    reader.start()
     try:
         wait_for(started)
         pid = int(started.read_text())
         time.sleep(1)
         os.write(master, b"\x03")
-        out, _ = p.communicate(timeout=5)
+        try:
+            out, _ = p.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"the monitor did not end within 5 s of Ctrl-C\n{hang_shape(p, shown_on_terminal)}")
         assert p.returncode == 0
         assert out == ""
         with pytest.raises(ProcessLookupError):
             os.killpg(pid, 0)
     finally:
-        if p.poll() is None:
-            p.send_signal(signal.SIGTERM)
-            p.wait(timeout=5)
-        p.stdout.close()
-        os.close(master)
+        try:
+            if p.poll() is None:
+                p.send_signal(signal.SIGTERM)
+                p.wait(timeout=5)
+        finally:
+            stop_reader.set()
+            reader.join()
+            os.close(master)
+            p.stdout.close()
 
 
 def line(note: str) -> str:
