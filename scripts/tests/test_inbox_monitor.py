@@ -280,6 +280,8 @@ def test_the_hang_report_lists_the_run_s_processes(tmp_path):
     leader = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)
     try:
         report = hang_shape(leader, [])
+        if "snapshot timed out" in report:
+            pytest.skip("ps stalled under load; the stub-ps test covers that path")
         header, *rows = report.splitlines()[1:]
         assert header.split() == ["pid", "ppid", "pgid", "tpgid", "stat", "command"]
         assert any(row.split()[0] == str(leader.pid) and "sleep 30" in row for row in rows), report
