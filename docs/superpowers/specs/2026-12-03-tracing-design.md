@@ -17,9 +17,10 @@ work "keep all of the ones above P90, keep a couple of samples at P50, keep some
 - The address must be `https`, or `http` to this device. Any other address leaves tracing off.
 - **The default collector is `https://<cockpit-host>:8318/v1/traces`** (Igor, 2026-12-04, via Larry).
   For an HTTPS Cockpit URL with a host, BugKit lowercases the host and drops the Cockpit's port, path and query.
+  The host is kept as the URL writes it, so an IPv6 literal keeps its brackets and a trailing dot stays.
   The saved collector setting takes precedence after trimming whitespace and newlines. A cleared setting stays
-  empty. With no `https` Cockpit address, or only a placeholder one (a `.invalid` host), there is no default and
-  tracing stays off. Apps use BugKit's `TraceCollector` to apply this rule.
+  empty. With no `https` Cockpit address, or only a placeholder one (a `.invalid` host, with or without a trailing
+  dot), there is no default and tracing stays off. Apps use BugKit's `TraceCollector` to apply this rule.
 - `http` to this device goes direct, never through a proxy. Where that can't be guaranteed (FoundationNetworking),
   `http` leaves tracing off.
 - Spans go in batches, from a background queue, as OTLP JSON over HTTP. The wait is at most five seconds. Spans that
