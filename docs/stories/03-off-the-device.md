@@ -302,6 +302,12 @@ way, on a locked Mac, and a newer build always shows a bigger number.
   test failed 10 of 2,400 repeats on GitHub's macOS 15 runner before the fix and 0 of 800 after, and the whole module
   passed 30 of 30 repeats there. On the same runner, a statistical Bash 3.2 reproducer lost 6 of 1,000 Ctrl-C signals
   while waiting on a foreground sleep and 0 of 1,000 while waiting on a background sleep.
+  Known limit, not fixed (bug-o52): Apple's Bash 3.2 `wait` raises its "interrupt at once" flag a few instructions
+  before it records where to jump back to, so a TERM or Ctrl-C landing in exactly that window can end Bash without its
+  exit cleanup, leaving the helpers running in their own groups. It applies to the main loop's `wait` on the
+  background sleep and the last `wait` on the reader. It has never been seen (no failure in 3,800 runner tries of the
+  background-sleep version), no test can land a signal in a window that small, and `read -t` uses the same flag. If it
+  is ever seen, the evidence is helpers still running after their monitor is gone.
 
 **As** the agent working on any one app, **I want** its `just pull-logs` and its bugs monitor to be BugKit's shared
 scripts, **so that** a fix to pulling or watching reaches every app at once and the paths I read don't change.
