@@ -233,24 +233,60 @@ def test_a_helper_that_ignores_term_does_not_hang_shutdown(tmp_path):
                 pass
 
 
-def hang_shape(p, shown_on_terminal: list[bytes]) -> str:
+def hang_shape(p, shown_on_terminal: list[bytes], ps: str = "/bin/ps", ps_timeout: float = 10) -> str:
     """What a monitor that did not end left behind (bug-kit #165): whether bash itself ended, each process of the run
-    with its group, the terminal's foreground group and its state, and what it wrote to the terminal."""
-    pids = subprocess.run(["/bin/ps", "-axo", "pid="], capture_output=True, text=True).stdout.split()
-    session_pids = []
-    for pid in pids:
-        with suppress(ProcessLookupError, PermissionError):
-            if os.getsid(int(pid)) == p.pid:
-                session_pids.append(pid)
-    shown = ""
-    if session_pids:
-        rows = subprocess.run(
-            ["/bin/ps", "-ww", "-o", "pid=,ppid=,pgid=,tpgid=,stat=,wchan=,command=", "-p", ",".join(session_pids)],
-            capture_output=True, text=True,
-        ).stdout.splitlines()
-        shown = "\n".join("  " + row.lstrip() for row in rows)
-    return (f"bash {'still running' if p.poll() is None else f'ended with {p.returncode}'}; "
-            f"on the terminal: {b''.join(shown_on_terminal)!r}\n  pid ppid pgid tpgid stat wchan command\n{shown}")
+    with its group, the terminal's foreground group and its state, and what it wrote to the terminal. Each ps is
+    bounded (bug-8gp: Apple's ps can retry a failed process-table read under load), so a stuck one costs the process
+    rows, never bash's status or the terminal output."""
+    ended = f"bash {'still running' if p.poll() is None else f'ended with {p.returncode}'}; "
+    shown_text = f"on the terminal: {b''.join(shown_on_terminal)!r}\n"
+    try:
+        pids = subprocess.run([ps, "-axo", "pid="], capture_output=True, text=True, timeout=ps_timeout).stdout.split()
+        session_pids = []
+        for pid in pids:
+            with suppress(ProcessLookupError, PermissionError):
+                if os.getsid(int(pid)) == p.pid:
+                    session_pids.append(pid)
+        shown = ""
+        if session_pids:
+            rows = subprocess.run(
+                [ps, "-o", "pid=,ppid=,pgid=,tpgid=,stat=,command=", "-p", ",".join(session_pids)],
+                capture_output=True, text=True, timeout=ps_timeout,
+            ).stdout.splitlines()
+            shown = "\n".join("  " + row.lstrip() for row in rows)
+    except subprocess.TimeoutExpired:
+        shown = f"  (the process snapshot timed out after {ps_timeout:g} s)"
+    return f"{ended}{shown_text}  pid ppid pgid tpgid stat command\n{shown}"
+
+
+def test_the_hang_report_survives_a_process_table_read_that_hangs(tmp_path):
+    # bug-8gp: Apple's ps can retry a failed process-table read under load. The report is printed only when the test
+    # already failed, so a hung ps must not hang it too, nor lose what bash did and what the terminal showed.
+    stuck_ps = tmp_path / "ps"
+    stuck_ps.write_text("#!/bin/bash\nexec sleep 30\n")
+    stuck_ps.chmod(0o755)
+    bash = subprocess.Popen(["/bin/bash", "-c", "exit 3"])
+    bash.wait()
+    began = time.monotonic()
+    report = hang_shape(bash, [b"Terminated\r\n"], ps=str(stuck_ps), ps_timeout=0.5)
+    assert time.monotonic() - began < 5
+    assert "bash ended with 3" in report
+    assert "Terminated" in report
+    assert "timed out" in report
+
+
+def test_the_hang_report_lists_the_run_s_processes(tmp_path):
+    # bug-8gp: each process of the session with its group and state; no wchan column, which macOS leaves at "-".
+    leader = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True)
+    try:
+        report = hang_shape(leader, [])
+        header, *rows = report.splitlines()[1:]
+        assert header.split() == ["pid", "ppid", "pgid", "tpgid", "stat", "command"]
+        assert any(row.split()[0] == str(leader.pid) and "sleep 30" in row for row in rows), report
+        assert "bash still running" in report
+    finally:
+        leader.kill()
+        leader.wait()
 
 
 def test_ctrl_c_in_a_terminal_stops_the_monitor_and_its_helpers(tmp_path):
