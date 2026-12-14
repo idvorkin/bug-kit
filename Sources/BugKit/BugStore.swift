@@ -3,6 +3,7 @@ import Foundation
 /// Reports share one relative layout under the storage root on every platform:
 ///
 ///     bugs.jsonl          one line per report, newest last
+///     bugs.jsonl.lock     empty; every process that writes the index holds a file lock on it while it does (bug-3zg)
 ///     bugs/<stamp>/       the report's screenshot and any extra files
 ///
 /// The default root is app-container Documents on iOS/watchOS, and app-specific Application Support on macOS.
@@ -16,6 +17,13 @@ public final class BugStore: @unchecked Sendable {
 
   public init(documents: URL) { self.documents = documents }
 
+  /// The lock file beside the index (bug-3zg).
+  var lockFile: URL { documents.appendingPathComponent("bugs.jsonl.lock") }
+  /// Test seams (bug-3zg): called when the lock is held by someone else and this store is about to wait for it, and
+  /// when a rewrite has read the index and not yet replaced it. Nil in apps.
+  var onLockWait: (() -> Void)?
+  var onRewriteRead: (() -> Void)?
+
   /// Application Support/<app identity> on macOS; the app's Documents folder on iOS/watchOS.
   public convenience init() {
     self.init(documents: BugStorage.defaultDirectory)
@@ -25,14 +33,38 @@ public final class BugStore: @unchecked Sendable {
   /// reports saved together each sought to the same end and wrote, so the later overwrote the earlier).
   private static let indexLock = NSLock()
 
-  /// Appends the report's line to bugs.jsonl, creating it if needed. Serialized by a lock, and written with
-  /// O_APPEND so even another process appends after the end rather than at an end it read earlier.
-  public func append(_ report: BugReport) throws {
-    var line = try report.jsonLine()
-    line.append(0x0A)
+  /// Runs `body` holding the index lock: this process's, then the file lock other processes take (bug-3zg: an app
+  /// extension appending while the app's prune rewrote the index lost its report). The lock is on a file of its own
+  /// that is never replaced; a rewrite replaces the index, and a lock on the old index would guard a file no longer
+  /// there.
+  private func withIndexLock<T>(_ body: () throws -> T) throws -> T {
     Self.indexLock.lock()
     defer { Self.indexLock.unlock() }
     try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+    let fd = open(lockFile.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+    guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    defer { close(fd) }
+    if flock(fd, LOCK_EX | LOCK_NB) != 0 {
+      guard errno == EWOULDBLOCK else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+      onLockWait?()
+      while flock(fd, LOCK_EX) != 0 {
+        guard errno == EINTR else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+      }
+    }
+    defer { flock(fd, LOCK_UN) }
+    return try body()
+  }
+
+  /// Appends the report's line to bugs.jsonl, creating it if needed. Under the index lock, so a rewrite in this or
+  /// another process never replaces the file between this append's open and its write; written with O_APPEND.
+  public func append(_ report: BugReport) throws {
+    var line = try report.jsonLine()
+    line.append(0x0A)
+    try withIndexLock { try appendLocked(line) }
+  }
+
+  private func appendLocked(_ line: Data) throws {
+    var line = line
     let fd = open(index.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
     guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     defer { close(fd) }
@@ -78,15 +110,18 @@ public final class BugStore: @unchecked Sendable {
   }
 
   /// Removes the index lines of these reports (bug-4w0), keeping every other line as it is, lines it cannot read
-  /// included. Under the index lock, so a report appended meanwhile in this process is never lost; the file is
-  /// replaced whole. Returns how many lines went. The reports' folders are the caller's to delete.
+  /// included. Under the index lock, so a report appended meanwhile, in this process or another (bug-3zg), is never
+  /// lost; the file is replaced whole. Returns how many lines went. The reports' folders are the caller's to delete.
   @discardableResult
   public func removeReports(_ ids: Set<UUID>) throws -> Int {
-    guard !ids.isEmpty else { return 0 }
-    Self.indexLock.lock()
-    defer { Self.indexLock.unlock() }
+    guard !ids.isEmpty, FileManager.default.fileExists(atPath: index.path) else { return 0 }
+    return try withIndexLock { try removeLocked(ids) }
+  }
+
+  private func removeLocked(_ ids: Set<UUID>) throws -> Int {
     guard FileManager.default.fileExists(atPath: index.path) else { return 0 }
     let data = try Data(contentsOf: index)
+    onRewriteRead?()
     let dec = JSONDecoder()
     var kept = Data()
     var removed = 0
