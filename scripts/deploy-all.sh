@@ -8,7 +8,8 @@
 #   <app>        a name in ~/.config/bug-kit/apps.json whose entry has a "build" object (see listener/apps.example.json)
 #   --only       just these devices, by the model folder names the listener uses (iphone-17-pro, ipad-air-11-inch-m3)
 #   --register   build with this device as the destination (with -allowProvisioningDeviceRegistration), for a
-#                device not yet in the provisioning profile; needs the Xcode account signed in
+#                device not yet in the provisioning profile; a key whose role can register devices, or else the Xcode
+#                account signed in and the key turned off: BUGKIT_ASC_KEY=0 deploy-all.sh <app> --register <dev>
 #   --watch      also install the embedded watch app ("watch_app" in the build object) on each paired watch
 #   --dry-run    print the commands; build and install nothing
 #
@@ -130,10 +131,8 @@ else
   build_status=$?
   echo "$out" | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | sort -u | head -40
   # The guard decides account loss (78): a keyed build that succeeds logs "Failed to load credentials" as noise.
-  if [ "$build_status" -eq 78 ]; then
-    echo "Xcode account access failed: stop, do not retry; ask the person to unlock and check Xcode Settings > Accounts, or set up the App Store Connect key (docs/ops/signing.md)" >&2
-    exit 78
-  fi
+  # The guard already said why and what to do on stderr.
+  [ "$build_status" -eq 78 ] && exit 78
   # The guard already said why on stderr: the Mac stayed locked, so the build turn was given up (#77).
   [ "$build_status" -eq 80 ] && exit 80
   if [ "$build_status" -ne 0 ] && grep -q 'Timed out waiting for all destinations' <<<"$out" \

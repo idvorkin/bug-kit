@@ -53,6 +53,8 @@ for _ in range(100):
     if (root / 'caffeinate.json').exists(): break
     time.sleep(.01)
 with (root / 'builds.jsonl').open('a') as f: f.write(json.dumps(sys.argv[1:]) + '\\n')
+if os.environ.get('GUARD_TEST_ECHO_ARGS'):  # like Xcode's "Command line invocation"
+    print('Command line invocation:\\n    xcodebuild ' + ' '.join(sys.argv[1:]), file=sys.stderr, flush=True)
 print(os.environ.get('GUARD_TEST_OUTPUT', '** BUILD SUCCEEDED **'))
 sys.exit(int(os.environ.get('GUARD_TEST_EXIT', '0')))
 ''')
@@ -343,3 +345,25 @@ def test_a_keyed_build_that_loses_the_account_names_the_keys_role(tmp_path):
     assert result.returncode == 78
     assert "role" in result.stderr
     assert "MACKEYID01" not in result.stderr
+
+
+@pytest.mark.parametrize("source", ["injected", "caller"])
+def test_the_keys_values_never_reach_the_builds_output(tmp_path, source):
+    env = fake_tools(tmp_path, ['"CGSSessionScreenIsLocked" = No'])
+    env.update(GUARD_TEST_ECHO_ARGS="1")
+    if source == "injected":
+        key = mac_key(tmp_path)
+        secrets = ["MACKEYID01", "mac-issuer-01", str(key), str(key.resolve())]
+        result = guarded(env, "-allowProvisioningUpdates", "build")
+    else:
+        key = tmp_path / "own/AuthKey_OWN.p8"
+        key.parent.mkdir()
+        key.write_text("not a real key\n")
+        secrets = ["OWNKEYID", "own-issuer", str(key), str(key.resolve())]
+        result = guarded(env, "-allowProvisioningUpdates", *key_args(tmp_path, path=key, key_id="OWNKEYID",
+                                                                     issuer="own-issuer"), "build")
+    assert result.returncode == 0, result.stderr
+    assert "-authenticationKeyID" in builds(tmp_path)[0]
+    assert "Command line invocation" in result.stdout and "-authenticationKeyID <redacted>" in result.stdout
+    for secret in secrets:
+        assert secret not in result.stdout + result.stderr

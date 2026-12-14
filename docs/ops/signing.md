@@ -45,7 +45,9 @@ The apps hit each of these:
    guarded build then signs without the account, and the steps below are only for what the key's role can't do.
 1. Have the person sign in at **Xcode › Settings › Accounts**. There is no command-line sign-in.
 2. Unlock the Mac, then run the build that needs the portal, **first and alone**, under the lock and
-   `scripts/signing-guard.sh`. It registers the device or adds the capability, and Xcode caches the new profile.
+   `scripts/signing-guard.sh`, with `BUGKIT_ASC_KEY=0` so the guard doesn't swap the account for the key again
+   (`BUGKIT_ASC_KEY=0 scripts/deploy-all.sh <app> --register <device>`). It registers the device or adds the
+   capability, and Xcode caches the new profile.
 3. From then on, builds that need no new portal change keep working even if the account drops again. The iCloud capability is the usual case: one signing build after sign-in, then cached-profile builds work.
 
 The driver analysis in [BugKit #53](https://github.com/idvorkin/bug-kit/issues/53) attributes the repeated
@@ -154,7 +156,7 @@ keychain set to `no-timeout` stays unlocked while the person is logged in.
 ## A new device
 
 1. Find it in `xcrun devicectl list devices`. Keep its id out of the repo: use a gitignored file or none at all, because the scripts here find devices by model.
-2. With the account signed in and no other signing build running, build once with that device as the destination and `-allowProvisioningDeviceRegistration`: `scripts/deploy-all.sh <app> --register <device>`.
+2. With no other signing build running, build once with that device as the destination and `-allowProvisioningDeviceRegistration`: `scripts/deploy-all.sh <app> --register <device>`. That uses the key; if its role can't register a device, sign the account in and turn the key off for this one build: `BUGKIT_ASC_KEY=0 scripts/deploy-all.sh <app> --register <device>`.
 3. From then on, normal builds and installs cover it.
 
 ## Simulator builds

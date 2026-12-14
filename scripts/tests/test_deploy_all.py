@@ -131,7 +131,7 @@ def test_the_uploader_is_told_whether_the_build_was_dirty(tmp_path):
 
 # Story 029: a real (not dry) run with a fake guard, devicectl, pgrep and sleep; nothing is built or installed.
 
-def real_run(tmp_path: Path, guard_output: str, guard_exit: int, other_build: str = ""):
+def real_run(tmp_path: Path, guard_output: str, guard_exit: int, other_build: str = "", guard_stderr: str = ""):
     env, _ = setup(tmp_path, dirty=False)
     bin_dir = tmp_path / "bin"
     (bin_dir / "xcrun").write_text(
@@ -139,7 +139,7 @@ def real_run(tmp_path: Path, guard_output: str, guard_exit: int, other_build: st
         f'*) echo "$*" >>"{tmp_path}/xcrun.log" ;; esac\n'
     )
     guard = tmp_path / "fake-guard.sh"
-    guard.write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >"{tmp_path}/guard.args"\nprintf "%b\\n" {guard_output!r}\nexit {guard_exit}\n')
+    guard.write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >"{tmp_path}/guard.args"\nprintf "%b\\n" {guard_output!r}\nprintf "%b" {guard_stderr!r} >&2\nexit {guard_exit}\n')
     guard.chmod(0o755)
     # pgrep: the other signing build once (its command line carries a key), then none.
     seen = tmp_path / "pgrep.seen"
@@ -163,9 +163,10 @@ def test_a_keyed_build_that_succeeds_despite_the_credentials_line_installs(tmp_p
 
 
 def test_the_guards_account_stop_stops_the_deploy(tmp_path):
-    out = real_run(tmp_path, "error: No Accounts", 78)
+    stop = "signing_guard: Xcode account access failed. Stop: do not retry or install.\\n"
+    out = real_run(tmp_path, "error: No Accounts", 78, guard_stderr=stop)
     assert out.returncode == 78
-    assert "do not retry" in out.stderr
+    assert out.stderr.count("do not retry") == 1  # the guard's advice, passed through once
     assert not (tmp_path / "xcrun.log").exists()
 
 
