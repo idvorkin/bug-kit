@@ -102,13 +102,16 @@
         forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: nil
       ) { _ in restyled.raise() }
       defer { NotificationCenter.default.removeObserver(watch) }
-      let deadline = Date().addingTimeInterval(20)
+      // Timed on a clock that stops while the Mac sleeps: a laptop in clamshell sleep dark-wakes every minute or so,
+      // and a wall-clock deadline expired across one such sleep with the test only 17 s in (bug-ia4).
+      let clock = SuspendingClock()
+      let deadline = clock.now.advanced(by: .seconds(20))
       // One pass's reading; nil inside when there is no scroll view.
       struct Pass: Equatable { var reading: Reading? }
       var last: Pass?
-      var since = Date()
+      var since = clock.now
       var settled: Pass?
-      while Date() < deadline {
+      while clock.now < deadline {
         host.layoutSubtreeIfNeeded()
         let scroll = scroll(in: host)
         let now: Reading? = scroll.flatMap { scroll in
@@ -121,8 +124,8 @@
         // Held for 0.2 s, the wait bug-100's fix gave a late rewrap, before it counts as settled.
         if last != Pass(reading: now) {
           last = Pass(reading: now)
-          since = Date()
-        } else if now?.atEnd ?? true, Date().timeIntervalSince(since) >= 0.2 {
+          since = clock.now
+        } else if now?.atEnd ?? true, since.duration(to: clock.now) >= .milliseconds(200) {
           settled = last
           break
         }
