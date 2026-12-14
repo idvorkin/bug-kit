@@ -12,6 +12,8 @@ struct BugKitStartTests {
     func prepare(documents: URL) async throws { prepared.append(documents) }
     func enqueue(_ report: BugReport, documents: URL) async throws {}
     func start() async { starts += 1 }
+    var pruneAges: [Double] = []
+    func pruneDelivered(olderThanDays days: Double) async -> Int { pruneAges.append(days); return 0 }
     func counts() -> (prepared: Int, starts: Int) { (prepared.count, starts) }
   }
 
@@ -61,6 +63,7 @@ struct BugKitStartTests {
     #expect(crashes.folders.map(\.path) == [store.documents.appendingPathComponent("crashes").path])
     #expect(!FileManager.default.fileExists(atPath: old.path), "a 40-day-old log nobody reported is pruned")
     try await until { await delivery.counts() == (1, 1) }
+    try await until { await delivery.pruneAges == [30] }  // bug-4w0: confirmed reports go after 30 days
     #expect(await delivery.prepared == [store.documents])
     center.post(name: foreground, object: nil)
     try await until { await delivery.starts == 2 }
