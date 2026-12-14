@@ -15,6 +15,9 @@ let package = Package(
     .library(name: "VoiceKit", targets: ["VoiceKit"]),
     // Traces to an OTLP collector, off until given one; links nothing else, so only apps that import it pay.
     .library(name: "BugKitTracing", targets: ["BugKitTracing"]),
+    // The camera feed the Mac apps share (story 080): capture, a clip in its place, the quality setting, the meters.
+    // Links nothing else of BugKit; the capture half is macOS and iOS, the quality and meters build anywhere.
+    .library(name: "BugKitCamera", targets: ["BugKitCamera"]),
   ],
   targets: [
     .target(name: "BugKitKeychain"),
@@ -23,8 +26,11 @@ let package = Package(
     // Header only: atomics for the frame path (Swift's own need iOS 18).
     .target(name: "CBugKitTracing"),
     .target(name: "BugKitTracing", dependencies: ["CBugKitTracing"]),
+    .target(name: "BugKitCameraCore"),
+    .target(name: "BugKitCamera", dependencies: ["BugKitCameraCore"]),
     .testTarget(name: "BugKitTests", dependencies: ["BugKit", "BugKitKeychain"]),
     .testTarget(name: "VoiceKitTests", dependencies: ["VoiceKit"]),
     .testTarget(name: "BugKitTracingTests", dependencies: ["BugKitTracing"]),
+    .testTarget(name: "BugKitCameraTests", dependencies: ["BugKitCamera", "BugKitCameraCore"]),
   ]
 )

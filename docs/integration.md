@@ -377,6 +377,33 @@ try await Tracing.shared.trace("chat.send", kind: .client) { span in
 - For camera frames, make one `FrameSampler(window: "camera.window", budgetMs: nil)` per stage (any window name), so
   camera windows stay apart from the screen's and keep no frame only for being over 16.7 ms (story 075).
 
+## BugKitCamera: the camera feed
+
+BugKitCamera (`.product(name: "BugKitCamera", package: "bug-kit")`) is the camera feed Magic Monitor and Hand Control
+share (stories 080–081). It links nothing else of BugKit. `CaptureQuality`, `chooseFormat`, `chooseFrameRate` and
+`RateMeter` are platform-free; `CameraSource` and `VideoFileSource` are macOS and iOS.
+
+```swift
+import BugKitCamera
+
+let camera = CameraSource(
+  queue: pipelineQueue,
+  options: .init(
+    label: "com.example.app.session", event: { SessionLog.shared.event($0, $1) }, logger: Log.camera,
+    dropped: { /* on pipelineQueue */ }, interrupted: { why in /* on main */ })
+) { pixelBuffer, hostTime, cameraID in /* on pipelineQueue */ }
+camera.use(CameraSource.devices(hiding: ["OBSBOT Camera Extension"])[0], quality: .standard)
+
+let clip = VideoFileSource(url: clipURL, queue: pipelineQueue, event: { SessionLog.shared.event($0, $1) }) {
+  pixelBuffer, hostTime, cameraID in /* cameraID == VideoFileSource.cameraID */
+}
+clip.start()
+```
+
+- Frames are BGRA and IOSurface-backed, timed on the host clock, on the queue you pass.
+- `event` receives the `camera.*` session-log lines; pass the app's own log so they land beside its other events.
+- An app's own camera rules (which camera opens first, a USB check, a bit rate for its recorder) stay in the app.
+
 ## VoiceKit: speech to words in an app or a keyboard
 
 VoiceKit is the package's second library (`.product(name: "VoiceKit", package: "bug-kit")`), with no UI and nothing
