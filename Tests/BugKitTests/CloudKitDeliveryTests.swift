@@ -10,8 +10,15 @@ private actor FakeCloudTransport: CloudReportTransport {
   var failing = false
   var uploads: [UUID: Data] = [:]
   var accountChecks = 0
+  /// bug-5mr: reports the service refuses for good (a rejected record), and an error that stops the whole queue.
+  var rejecting: Set<UUID> = []
+  var stopping: (any Error)?
+  var attempts: [UUID] = []
   func accountID() -> String { accountChecks += 1; return account }
   func upload(_ report: BugReport, payload: URL) throws {
+    attempts.append(report.id)
+    if rejecting.contains(report.id) { throw FakeRejection.thisRecord }
+    if let stopping { throw stopping }
     if failing { throw CloudDeliveryError.accountUnavailable }
     uploads[report.id] = try Data(contentsOf: payload)
   }
@@ -20,7 +27,13 @@ private actor FakeCloudTransport: CloudReportTransport {
   func count() -> Int { uploads.count }
   func data(_ id: UUID) -> Data? { uploads[id] }
   func checks() -> Int { accountChecks }
+  func reject(_ id: UUID) { rejecting.insert(id) }
+  func stopWith(_ error: (any Error)?) { stopping = error }
+  func tried() -> [UUID] { attempts }
+  nonisolated func rejectsOnlyThisReport(_ error: any Error) -> Bool { error as? FakeRejection == .thisRecord }
 }
+
+private enum FakeRejection: Error, Equatable { case thisRecord }
 
 private struct CloudFixture {
   let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -739,4 +752,63 @@ private extension CloudFixture {
     #expect(try f.store.readAll().reports == [report])
   }
 
+#endif
+
+// bug-5mr: the outbox goes in name order, so a report the service refuses for good used to stop every one after it.
+@Test func aReportTheServiceRejectsForGoodIsSkippedAndTheNextOnesStillGo() async throws {
+  let f = CloudFixture(); defer { f.clean() }
+  let transport = FakeCloudTransport()
+  let events = CloudEvents()
+  let queue = CloudReportOutbox(store: f.store, root: f.outboxRoot, transport: transport, logger: events.logger)
+  #expect(try await queue.flush() == 0)  // opted in before the reports
+  var first = try f.report(); first.id = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+  var second = try f.report(); second.id = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+  try f.store.append(first); try f.store.append(second)
+  await transport.reject(first.id)
+  #expect(try await queue.flush() == 1)
+  #expect(await transport.data(second.id) != nil)
+  let marker = f.outboxRoot.appendingPathComponent("skipped/\(first.id.uuidString).json")
+  #expect(FileManager.default.fileExists(atPath: marker.path))
+  let skip = events.all.first { $0.0 == "bug_delivery_skipped" }?.1
+  #expect(skip?["id"] == .string(first.id.uuidString) && skip?["reason"] == .string("rejected"))
+  // A later launch does not send the rejected one again, and the report itself stays on the device.
+  let tried = await transport.tried().count
+  #expect(try await f.outbox(transport).flush() == 0)
+  #expect(await transport.tried().count == tried)
+  #expect(try f.store.readAll().reports.map(\.id) == [first.id, second.id])
+}
+
+@Test func anAccountQuotaOrEntitlementErrorStillStopsTheQueue() async throws {
+  let f = CloudFixture(); defer { f.clean() }
+  let transport = FakeCloudTransport()
+  let queue = try await f.optedIn(transport)
+  var first = try f.report(); first.id = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+  var second = try f.report(); second.id = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+  try f.store.append(first); try f.store.append(second)
+  await transport.stopWith(CloudDeliveryError.notEntitled)
+  await #expect(throws: CloudDeliveryError.notEntitled) { try await queue.flush() }
+  #expect(await transport.tried() == [first.id])  // nothing after it is tried, and nothing is marked skipped
+  #expect(!FileManager.default.fileExists(atPath: f.outboxRoot.appendingPathComponent("skipped").path))
+  await transport.stopWith(nil)
+  #expect(try await queue.flush() == 2)
+}
+
+#if canImport(CloudKit)
+  @Test func nativeTransportStopsTheQueueOnlyForAccountQuotaEntitlementOrConfiguration() {
+    let transport = NativeCloudReportTransport(containerIdentifier: "iCloud.com.example.BugKitReports")
+    for code: CKError.Code in [
+      .assetFileNotFound, .assetFileModified, .limitExceeded, .invalidArguments,
+      .constraintViolation, .serverRecordChanged, .unknownItem,
+    ] {
+      #expect(transport.rejectsOnlyThisReport(CKError(code)), "\(code) is about this record")
+    }
+    for code: CKError.Code in [
+      .notAuthenticated, .quotaExceeded, .missingEntitlement, .permissionFailure,
+      .badContainer, .managedAccountRestricted, .accountTemporarilyUnavailable, .networkFailure, .operationCancelled,
+    ] {
+      #expect(!transport.rejectsOnlyThisReport(CKError(code)), "\(code) stops the queue or is retried")
+    }
+    #expect(!transport.rejectsOnlyThisReport(CloudDeliveryError.invalidAcknowledgement))
+    #expect(!transport.rejectsOnlyThisReport(CloudDeliveryError.notEntitled))
+  }
 #endif

@@ -358,3 +358,38 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Given:** the listener stops polling, fails its last poll or has no status
 - **When:** the monitor checks it
 - **Then:** it prints `listener_stale`, `listener_error` or `listener_missing` once, and `listener_ok` when it is back
+
+---
+
+### Cloud delivery: one refused report never holds up the rest
+
+- **Summary:** The iCloud outbox skips a report the service refuses for good and sends the ones after it (technical)
+- **From:** the bug-kit review of 2026-12-14, finding 8 (the outbox stopped at its first permanent upload error and
+  met the same report first at every later start)
+- **Issues:** bug-5mr
+- **Status:** `CloudReportOutbox` and `NativeCloudReportTransport.rejectsOnlyThisReport`, verified on the host by
+  `aReportTheServiceRejectsForGoodIsSkippedAndTheNextOnesStillGo`, `anAccountQuotaOrEntitlementErrorStillStopsTheQueue`
+  and `nativeTransportStopsTheQueueOnlyForAccountQuotaEntitlementOrConfiguration`. A real CloudKit rejection on a
+  device has not been seen yet.
+
+#### Use Case:
+- **As the** agent who fixes what the person reports
+- **I want** every report the person saves to reach the Mac over iCloud, even when one of them cannot
+- **so that** one bad report does not silently stop delivery for the app until someone notices
+
+#### Acceptance Criteria:
+- **Scenario:** CloudKit refuses one report for good
+- **Given:** two reports wait in the outbox, and the service refuses the first for a reason about that record (its
+  evidence file is gone or changed, the record is over CloudKit's limits, a value is rejected)
+- **When:** the outbox sends
+- **Then:**
+  - the first is marked skipped (`skipped/<id>.json` with `reason: rejected` and the error's code), logged as
+    `bug_delivery_skipped` with that reason and code, and not sent again at later launches;
+  - the second is sent in the same pass;
+  - both reports stay on the device for the cable pull.
+
+- **Scenario:** The account, its quota or the entitlement is the problem
+- **Given:** the upload fails because iCloud is signed out or restricted, its storage is full, the build is not
+  entitled for the container, or the container is misconfigured
+- **Then:** the queue stops as before (`bug_delivery_stopped`, or a retry for the errors CloudKit says to retry),
+  nothing is marked skipped, and every report is sent once the problem is fixed.

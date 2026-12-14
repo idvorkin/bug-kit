@@ -139,6 +139,10 @@ protocol CloudReportTransport: Sendable {
   func accountID() async throws -> String
   func upload(_ report: BugReport, payload: URL) async throws
   func retryDelay(for error: any Error, attempt: Int) -> TimeInterval?
+  /// bug-5mr: the service refused this one report for good (its record or evidence), not the account, quota,
+  /// entitlement or configuration. The outbox then marks the report skipped and goes on with the next; any other
+  /// error that is not retried stops the queue.
+  func rejectsOnlyThisReport(_ error: any Error) -> Bool
 }
 
 func cloudRetryBackoff(attempt: Int) -> TimeInterval { min(300, 5 * pow(2, Double(min(attempt, 6)))) }
@@ -148,6 +152,7 @@ extension CloudReportTransport {
     guard error as? CloudDeliveryError == .accountUnavailable else { return nil }
     return cloudRetryBackoff(attempt: attempt)
   }
+  func rejectsOnlyThisReport(_ error: any Error) -> Bool { false }
 }
 
 /// Durable outbox shared by the native adapter and fake-backed host tests.
@@ -247,7 +252,7 @@ actor CloudReportOutbox: BugReportDelivery {
   private var pending: URL { root.appendingPathComponent("pending") }
   private var sent: URL { root.appendingPathComponent("sent") }
   /// Give-up markers: `skipped/<id>.json` for a report whose evidence can never be staged (over the limits, or a
-  /// path outside the store). The report stays local; without the marker every launch and foreground would ask
+  /// path outside the store), or that the service refused for good (`reason: rejected` with the error's code). The report stays local; without the marker every launch and foreground would ask
   /// CloudKit for the account again just to fail staging it.
   private var skipped: URL { root.appendingPathComponent("skipped") }
   private func isSkipped(_ id: UUID) -> Bool {
@@ -361,7 +366,24 @@ actor CloudReportOutbox: BugReportDelivery {
       }
       guard try await transport.accountID() == account else { throw CloudDeliveryError.accountChanged }
       logger("bug_delivery_uploading", ["id": .string(payload.report.id.uuidString), "transport": "cloudkit"])
-      do { try await transport.upload(payload.report, payload: url) } catch {
+      do { try await transport.upload(payload.report, payload: url) } catch
+        where transport.retryDelay(for: error, attempt: 0) == nil && transport.rejectsOnlyThisReport(error)
+      {
+        // bug-5mr: refused for good, by record: mark it skipped and go on, so one report never holds the rest back.
+        let ns = error as NSError
+        let code = "\(ns.domain) \(ns.code)"
+        try? FileManager.default.createDirectory(at: skipped, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(["reason": "rejected", "code": code, "at": BugReport.formatDate(Date())])
+          .write(to: skipped.appendingPathComponent(url.lastPathComponent), options: .atomic)
+        try? FileManager.default.removeItem(at: url)
+        logger(
+          "bug_delivery_skipped",
+          [
+            "id": .string(payload.report.id.uuidString), "transport": "cloudkit", "reason": "rejected",
+            "code": .string(code),
+          ])
+        continue
+      } catch {
         var fields: [String: JSONValue] = ["id": .string(payload.report.id.uuidString), "transport": "cloudkit"]
         if error as? CloudDeliveryError == .invalidAcknowledgement {
           fields["reason"] = "server acknowledgment missing or invalid"

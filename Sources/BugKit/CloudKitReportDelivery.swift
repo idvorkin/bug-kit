@@ -179,6 +179,25 @@
       default: return nil
       }
     }
+
+    /// bug-5mr: what stops the whole queue is the account, its quota, the entitlement or the container's
+    /// configuration, and what is retried; every other CloudKit refusal is about this one record (a missing or
+    /// changed asset, a record over the limits, a rejected value) and only that report is skipped.
+    func rejectsOnlyThisReport(_ error: any Error) -> Bool {
+      guard let error = error as? CKError, retryDelay(for: error, attempt: 0) == nil else { return false }
+      if error.code == .partialFailure, let errors = error.partialErrorsByItemID, !errors.isEmpty {
+        return errors.values.allSatisfy { rejectsOnlyThisReport($0) }
+      }
+      switch error.code {
+      case .notAuthenticated, .accountTemporarilyUnavailable, .managedAccountRestricted, .quotaExceeded,
+        .missingEntitlement, .permissionFailure, .badContainer, .badDatabase, .incompatibleVersion,
+        .serverRejectedRequest, .zoneNotFound, .userDeletedZone, .operationCancelled, .internalError,
+        .partialFailure, .networkFailure, .networkUnavailable, .serviceUnavailable, .requestRateLimited,
+        .zoneBusy, .serverResponseLost:
+        return false
+      default: return true
+      }
+    }
   }
 
   /// Downloads private reports to an atomic local inbox for the Mac listener. Requires the same iCloud account
