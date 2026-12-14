@@ -21,8 +21,13 @@ def deploy(tmp_path, dry_run=False, account_error=None, ioreg_script=UNLOCKED, x
     calls = tmp_path / "calls.jsonl"
     xcrun = tools / "xcrun"
     xcrun.write_text(f"#!{sys.executable}\n" + """
-import json, os, pathlib, sys
+import json, os, pathlib, sys, time
 args = sys.argv[1:]
+hang = os.environ.get('TEST_XCRUN_HANG')
+if hang and hang in ' '.join(args):
+    with open(os.environ['TEST_DEPLOY_CALLS'], 'a') as f:
+        f.write(json.dumps(['hung'] + args) + '\\n')
+    time.sleep(60)
 if args[:3] == ['devicectl', 'list', 'devices']:
     pathlib.Path(args[args.index('--json-output') + 1]).write_text(json.dumps({'result': {'devices': [
         {'identifier': 'device-id', 'hardwareProperties': {'reality': 'physical', 'udid': 'hardware-id',
@@ -145,3 +150,29 @@ def test_a_mac_that_stays_locked_gives_up_without_reading_as_a_build_failure(tmp
     assert "Mac locked, gave up the build turn" in result.stderr
     assert "build failed" not in result.stderr
     assert not calls.exists()
+
+
+# bug-44r: devicectl runs inside the Mac-wide signing lock; a stalled call must end at its limit, not hold the lock.
+def test_an_install_that_hangs_stops_at_its_limit_and_the_deploy_says_so(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_XCRUN_HANG", "device install")
+    monkeypatch.setenv("BUG_KIT_INSTALL_TIMEOUT", "1")
+    result, calls = deploy(tmp_path)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "test-phone: install did not finish within 1 s" in result.stdout
+    assert not any("launch" in line for line in calls.read_text().splitlines())
+
+
+def test_a_launch_that_hangs_stops_at_its_limit_and_the_app_stays_installed(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_XCRUN_HANG", "process launch")
+    monkeypatch.setenv("BUG_KIT_DEVICECTL_TIMEOUT", "1")
+    result, _ = deploy(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "test-phone: installed; launch did not finish within 1 s" in result.stdout
+
+
+def test_a_device_list_that_hangs_stops_at_its_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_XCRUN_HANG", "list devices")
+    monkeypatch.setenv("BUG_KIT_DEVICECTL_TIMEOUT", "1")
+    result, _ = deploy(tmp_path)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "listing devices did not finish within 1 s" in result.stderr
