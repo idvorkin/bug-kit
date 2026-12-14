@@ -463,6 +463,11 @@ Part of the [BugKit stories](README.md).
     simulator, a cap on the booted count, idle ones reclaimed and held ones never touched. Verified on the host by
     `scripts/tests/test_with_simulator.py` with a fake simctl; a live check beside Context Grabber's lanes comes with
     the apps' bumps.
+  - bug-44r: each simctl call it makes has a time limit (`scripts/bounded.sh`), so a stalled boot, list or shutdown
+    never holds the gate or the name's lock for good. Verified on the host by `test_a_boot_that_hangs_*`,
+    `test_a_simulator_list_that_hangs_*`, `test_a_booted_list_that_hangs_*` and `test_a_shutdown_that_hangs_*` (fake
+    simctl that sleeps) and
+    `scripts/tests/test_bounded.py`.
 
 #### Use Case:
 - **As an** agent verifying a change on the simulator
@@ -490,6 +495,13 @@ Part of the [BugKit stories](README.md).
   - it boots beside them while the booted count is under the Mac's cap;
   - at the cap it shuts down only idle simulators to make room, and waits while every booted one is held;
   - a busy simulator of another repo is never shut down, and the app's own is shut down when the check ends.
+
+- **Scenario:** simctl stalls while a lock is held
+- **Given:** a boot, a list of the available or booted simulators, or a shutdown that never returns
+- **When:** its time limit passes (600 s for the boot, 120 s for the others; `BUG_KIT_SIM_BOOT_TIMEOUT`,
+  `BUG_KIT_SIMCTL_TIMEOUT`)
+- **Then:** the call is stopped and says which call did not finish within how long; a stalled boot is a failed boot
+  (exit 1), a stalled list of simulators (available or booted) fails closed (69), and the gate and the name's lock are let go for the next run.
 
 ### Remove a screenshot before saving
 

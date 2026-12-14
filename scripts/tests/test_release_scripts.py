@@ -299,6 +299,9 @@ with open(os.path.join(os.environ["HOME"], "tmp/agent/locks/xcode-signing.lock")
         pass
 settings = dict(x.split("=", 1) for x in a if "=" in x and not x.startswith("-"))
 if "-resolvePackageDependencies" in a:
+    if os.environ.get("FAKE_RESOLVE_HANG"):
+        import time
+        time.sleep(60)
     guard = Path(opt("-clonedSourcePackagesDirPath")) / "checkouts" / "bug-kit" / "scripts" / "signing-guard.sh"
     guard.parent.mkdir(parents=True, exist_ok=True)
     guard.write_text('#!/bin/bash\necho "guard: $*" >>"$FAKE_CALLS.guard"\nexec "$@"\n')
@@ -537,3 +540,25 @@ def test_ota_build_bad_arguments_exit_64(tmp_path):
     out = subprocess.run([BASH, str(SCRIPTS / "ota-build.sh"), "--scheme", "Demo", "--name", "demo"],
                          cwd=repo, capture_output=True, text=True, env=env)
     assert out.returncode == 64
+
+
+# bug-44r: package resolution and --before run while the build and signing locks are held: each stops at a limit.
+@needs_mac
+def test_ota_build_a_hanging_package_resolution_stops_at_its_limit(tmp_path):
+    repo, builds, env, calls = ota_setup(tmp_path)
+    env.update(FAKE_RESOLVE_HANG="1", BUG_KIT_RESOLVE_TIMEOUT="1")
+    out = ota(repo, env)
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "resolving packages did not finish within 1 s" in out.stderr
+    assert not [line for line in calls.read_text().splitlines() if line.endswith("archive")]
+    assert list(builds.iterdir()) == []
+
+
+@needs_mac
+def test_ota_build_a_hanging_before_step_stops_at_its_limit(tmp_path):
+    repo, builds, env, calls = ota_setup(tmp_path)
+    env["BUG_KIT_BEFORE_TIMEOUT"] = "1"
+    out = ota(repo, env, "--before", "sleep 20")
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "--before did not finish within 1 s" in out.stderr
+    assert not calls.exists()

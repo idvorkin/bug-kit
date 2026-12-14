@@ -17,6 +17,9 @@ import os, sys
 args = sys.argv[1:]
 with open(os.environ['TEST_SIMCTL_CALLS'], 'a') as f:
     f.write(' '.join(args) + '\\n')
+if os.environ.get('TEST_SIMCTL_HANG') and ' '.join(args).startswith(os.environ['TEST_SIMCTL_HANG']):
+    import time
+    time.sleep(60)
 if args[:3] == ['list', 'devices', 'available']:
     print('-- iOS 27.0 --')
     print('    test-sim ({UDID}) (Shutdown)')
@@ -182,3 +185,42 @@ def test_a_failing_command_keeps_its_status_when_shutdown_fails(tmp_path):
     result = run(tmp_path, "test-sim", "--", "sh", "-c", "exit 3", env=env(tmp_path, booted="stuck"))
     assert result.returncode == 3, result.stderr
     assert "could not shut down" in result.stderr
+
+
+# bug-44r: simctl stalls under the shared gate lock would hold every other lane's simulator back for good.
+def test_a_boot_that_hangs_stops_at_its_limit_and_lets_the_gate_go(tmp_path):
+    e = {**env(tmp_path), "TEST_SIMCTL_HANG": "bootstatus", "BUG_KIT_SIM_BOOT_TIMEOUT": "1"}
+    result = run(tmp_path, "test-sim", "--", "touch", str(tmp_path / "ran"), env=e)
+    assert result.returncode == 1, result.stderr
+    assert "booting test-sim" in result.stderr and "did not finish within 1 s" in result.stderr
+    assert not (tmp_path / "ran").exists()
+    # The gate is free again: the next run on the name gets it at once.
+    ok = run(tmp_path, "test-sim", "--wait", "5", "--", "true")
+    assert ok.returncode == 0, ok.stderr
+
+
+def test_a_booted_list_that_hangs_fails_closed_at_its_limit(tmp_path):
+    e = {**env(tmp_path), "TEST_SIMCTL_HANG": "list devices booted", "BUG_KIT_SIMCTL_TIMEOUT": "1"}
+    result = run(tmp_path, "test-sim", "--", "touch", str(tmp_path / "ran"), env=e)
+    assert result.returncode == 69, result.stderr
+    assert "did not finish within 1 s" in result.stderr
+    assert not (tmp_path / "ran").exists()
+
+
+def test_a_simulator_list_that_hangs_fails_closed_not_as_an_unknown_name(tmp_path):
+    e = {**env(tmp_path), "TEST_SIMCTL_HANG": "list devices available", "BUG_KIT_SIMCTL_TIMEOUT": "1"}
+    result = run(tmp_path, "test-sim", "--", "touch", str(tmp_path / "ran"), env=e)
+    assert result.returncode == 69, result.stderr
+    assert "listing simulators did not finish within 1 s" in result.stderr
+    assert "no simulator named" not in result.stderr
+    assert not (tmp_path / "ran").exists()
+
+
+def test_a_shutdown_that_hangs_is_bounded_and_reported(tmp_path):
+    import time
+    e = {**env(tmp_path, booted="stuck"), "TEST_SIMCTL_HANG": "shutdown", "BUG_KIT_SIMCTL_TIMEOUT": "1"}
+    t0 = time.monotonic()
+    result = run(tmp_path, "test-sim", "--", "true", env=e)
+    assert result.returncode == 70, result.stderr
+    assert "could not shut down test-sim" in result.stderr
+    assert time.monotonic() - t0 < 20  # three tries of one second each, not three of sixty

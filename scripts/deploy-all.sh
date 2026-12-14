@@ -30,6 +30,11 @@ set -uo pipefail
 CONFIG=${BUG_KIT_CONFIG:-$HOME/.config/bug-kit/apps.json}
 SIGNING_GUARD=${BUG_KIT_SIGNING_GUARD:-$(cd "$(dirname "$0")" && pwd)/signing-guard.sh}  # the override is for tests
 OTA_UPLOADER=$(cd "$(dirname "$0")" && pwd)/ota-upload.sh
+# Every devicectl call runs inside the signing lock, so each has a time limit (bug-44r): a stalled device must not
+# hold the Mac's signing lane for good. BUG_KIT_INSTALL_TIMEOUT bounds each install (default 900 s, above a large
+# app over the network); BUG_KIT_DEVICECTL_TIMEOUT the device list and each launch (default 120 s).
+BOUNDED=$(cd "$(dirname "$0")" && pwd)/bounded.sh
+install_limit=${BUG_KIT_INSTALL_TIMEOUT:-900} call_limit=${BUG_KIT_DEVICECTL_TIMEOUT:-120}
 LOCK=${BUG_KIT_SIGNING_LOCK:-$HOME/tmp/agent/locks/xcode-signing.lock}
 app=${1:?usage: deploy-all.sh <app> [--only devs] [--register dev] [--watch] [--dry-run]}
 shift
@@ -86,7 +91,8 @@ done < <(jq -r '.build.settings // [] | .[]' <<<"$cfg")
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-xcrun devicectl list devices --json-output "$tmp/devices.json" >/dev/null 2>&1 || { echo "devicectl list devices failed" >&2; exit 1; }
+"$BOUNDED" "$call_limit" "listing devices" -- xcrun devicectl list devices --json-output "$tmp/devices.json" \
+  >/dev/null 2>"$tmp/list.err" || { cat "$tmp/list.err" >&2; echo "devicectl list devices failed" >&2; exit 1; }
 jq -r '[.result.devices[] | select(.hardwareProperties.reality == "physical")]
        | map({id: .identifier, udid: .hardwareProperties.udid, type: .hardwareProperties.deviceType,
               dir: ((.hardwareProperties.marketingName // .hardwareProperties.productType)
@@ -146,8 +152,11 @@ fi
 
 status=0 installed=0
 while read -r name id udid type; do
-  if ! run xcrun devicectl device install app --device "$id" "$product" >"$tmp/install" 2>&1; then
-    if grep -q -i -E 'profile|0xe8008012|not.*(included|registered)' "$tmp/install"; then
+  if ! run "$BOUNDED" "$install_limit" install -- xcrun devicectl device install app --device "$id" "$product" \
+    >"$tmp/install" 2>&1; then
+    if grep -q 'did not finish within' "$tmp/install"; then
+      echo "== $name: $(grep -m1 'did not finish within' "$tmp/install" | sed 's/;.*//') (device asleep or unreachable?)"
+    elif grep -q -i -E 'profile|0xe8008012|not.*(included|registered)' "$tmp/install"; then
       echo "== $name: not in the provisioning profile; run: scripts/deploy-all.sh $app --register $name"
     else
       echo "== $name: install failed: $(grep -m1 -i error "$tmp/install" | cut -c1-140)"
@@ -156,8 +165,11 @@ while read -r name id udid type; do
     continue
   fi
   installed=$((installed + 1))
-  if run xcrun devicectl device process launch --device "$id" "$bundle" >"$tmp/launch" 2>&1; then
+  if run "$BOUNDED" "$call_limit" launch -- xcrun devicectl device process launch --device "$id" "$bundle" \
+    >"$tmp/launch" 2>&1; then
     echo "== $name: installed and launched$([ "$dry" = 1 ] && echo " (dry run: nothing was)")"
+  elif grep -q 'did not finish within' "$tmp/launch"; then
+    echo "== $name: installed; $(grep -m1 'did not finish within' "$tmp/launch" | sed 's/;.*//'), open it by hand"
   elif grep -q -E '10002|could not be, unlocked|locked' "$tmp/launch"; then
     echo "== $name: installed; launch refused while locked (10002), it opens when unlocked"
   else
@@ -186,8 +198,12 @@ fi
 if [ "$watch" = 1 ]; then
   [ -n "$watch_app" ] || { echo "--watch: no \"watch_app\" in the build object" >&2; exit 2; }
   while read -r name id udid type; do
-    if run xcrun devicectl device install app --device "$id" "$watch_app" >"$tmp/watch" 2>&1; then
+    if run "$BOUNDED" "$install_limit" "watch install" -- xcrun devicectl device install app --device "$id" \
+      "$watch_app" >"$tmp/watch" 2>&1; then
       echo "== $name: watch app installed"
+    elif grep -q 'did not finish within' "$tmp/watch"; then
+      echo "== $name: $(grep -m1 'did not finish within' "$tmp/watch" | sed 's/;.*//') (watch asleep or unreachable?)"
+      status=1
     elif grep -q -E '1011|4000|usage assertion|timed out|Timeout' "$tmp/watch"; then
       echo "== $name: the watch is asleep (not on the wrist and awake); install again when it is"
     else

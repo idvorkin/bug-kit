@@ -22,7 +22,10 @@
   gate lock `~/tmp/agent/locks/sim-gate.lock`, it counts the booted simulators, shuts down idle ones while the count is
   at the cap, and boots this one, so two runs on different names cannot both take the last room. It waits (polling
   every 5 s) while the booted simulators are all held at the cap, or while this simulator is booted by a caller outside
-  its lock. It fails with 69 if `simctl` cannot list booted simulators, runs the command with `SIM_UDID` set and shuts
+  its lock. It fails with 69 if `simctl` cannot list the simulators or the booted ones. Each simctl call has a time limit
+  (`BUG_KIT_SIM_BOOT_TIMEOUT`, default 600 s, for the boot; `BUG_KIT_SIMCTL_TIMEOUT`, default 120 s, for the others),
+  so a stalled one never holds the gate or the name's lock: a stalled boot fails (1), a stalled list fails closed (69).
+  It runs the command with `SIM_UDID` set and shuts
   the simulator down on exit, pass or fail. The shutdown is retried three times and checked against the booted list;
   if the simulator stays booted, the script prints the `xcrun simctl shutdown <udid>` to run by hand and turns a
   passing run into exit 70 (a failing command keeps its own status). It exits 75 when the name stayed held, or there

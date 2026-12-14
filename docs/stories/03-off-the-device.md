@@ -329,6 +329,10 @@ never stops on a missing account.
 - **Status:** Host tests (`scripts/tests/test_release_scripts.py`, under `/bin/bash` 3.2 with fake xcodebuild, lockf,
   ssh and scp; `test_ota_upload.py` for the bounded copy). Not yet run against a real app: each app's switch-over PR
   is the device check.
+  - bug-44r: `ota-build.sh`'s `--before` and package resolution, and `deploy-all.sh`'s devicectl list, installs and
+    launches, each have a time limit (`scripts/bounded.sh`), because they run while the Mac-wide build or signing lock
+    is held. Verified on the host by `test_ota_build_a_hanging_*` and `Tests/scripts/test_deploy_all.py`'s
+    `test_*_that_hangs_*` (fakes that sleep). Not yet seen on a real stalled device.
 
 **As** the person who installs every app from the builds page, **I want** each app's `just ota` to be the same
 shared script and every build to carry the commit count as its build number, **so that** any app publishes the same
@@ -351,6 +355,16 @@ way, on a locked Mac, and a newer build always shows a bigger number.
 - **When:** the time limit passes
 - **Then:** it reports that publication is unconfirmed, prints the path to the retained export, and exits 75.
   `ota-upload.sh` also reports the timeout and exits 75, then removes its temporary package.
+
+- **Given:** a step that runs while the build or signing lock is held stalls: `ota-build.sh`'s `--before` (limit
+  1800 s, `BUG_KIT_BEFORE_TIMEOUT`) or package resolution (900 s, `BUG_KIT_RESOLVE_TIMEOUT`); `deploy-all.sh`'s
+  device list or a launch (120 s, `BUG_KIT_DEVICECTL_TIMEOUT`) or a phone or watch install (900 s, `BUG_KIT_INSTALL_TIMEOUT`)
+- **When:** its limit passes
+- **Then:** the step and everything it started are stopped, the output says which step did not finish within how long,
+  and the lock is let go: `ota-build.sh` stops (1) before archiving; `deploy-all.sh` stops (1) at a stalled device
+  list, counts a stalled install as that device's failure and goes on to the next, and reports a stalled launch as
+  installed but not opened (one exception: `--before` run by a person at a terminal stays in the
+  terminal's process group so it can prompt, and only the step itself is stopped)
 
 - **Given:** a build where the commits can't be counted (a shallow clone, no git)
 - **When:** the stamp build phase runs

@@ -119,6 +119,7 @@ What happens on each device:
 - **Device locked at build time:** the build's destination device (the first one, or `--register`'s) must be unlocked while `xcodebuild` waits for it, or it times out with "The device needs to be unlocked to continue". The script then exits 79 with "<device> is locked: unlock it and deploy again" instead of reporting a build failure. Nothing was built; unlock the device and run it again.
 - **New device:** a device not yet in the provisioning profile fails to install a build made for another device. Run one build with that device as the destination: `deploy-all.sh <app> --register <device>`. It signs with the App Store Connect key; if the key's role can't register a device, sign the Xcode account in and turn the key off for that build: `BUGKIT_ASC_KEY=0 deploy-all.sh <app> --register <device>`. After that the cached profile lists it. CG registered an iPad this way on 2026-10-07. See [signing.md](signing.md).
 - **The watch:** the watch app is embedded in the phone build (`App.app/Watch/AppWatch.app`), so `--watch` installs it from the same product. The watch takes an install only when it is on the wrist and awake. Errors 1011 or 4000, a "usage assertion" failure, or a timeout mean it is asleep, not that the build is bad. Say so instead of retrying.
+- **Stalled device:** every devicectl call runs inside the signing lock, so each has a time limit (`scripts/bounded.sh`): the device list and each launch `BUG_KIT_DEVICECTL_TIMEOUT` (default 120 s), each phone or watch install `BUG_KIT_INSTALL_TIMEOUT` (default 900 s). A stalled device list stops the run (1); a stalled install counts as that device's failure and the loop goes on; a stalled launch reports the app installed but not opened. The output says which call did not finish within how long, and the lock is let go.
 - **Unverified:** that one `Debug-iphoneos` product installs on every device already in the profile. It follows from how automatic signing embeds the team profile, but no repo had done it in a script before `deploy-all.sh`, and `deploy-all.sh` has only been dry-run.
 
 ## Over the air: the builds folder is never behind the devices
@@ -173,6 +174,8 @@ Connect key may not use cloud distribution signing, so there is no App Store exp
 within `OTA_REMOTE_TIMEOUT` (exit 75 leaves the exported package on disk). The checkout must stay clean, including
 untracked files. Ignore generated files such as the derived-data directory in Git. Repeat `--inputs PATHSPEC` to scope
 the untracked check explicitly. A caller already holding the standard build lock passes `--build-lock-held`.
+`--before` and package resolution run while the build and signing locks are held, so each has a time limit
+(`BUG_KIT_BEFORE_TIMEOUT`, default 1800 s; `BUG_KIT_RESOLVE_TIMEOUT`, default 900 s); past it the run stops (1).
 
 - `scripts/asc-key.sh`, sourced: `asc_key_load <app's local file>; asc_key_flags` fills `ASC_AUTH` with the three
   `-authenticationKey*` flags. Values come from the environment, the app's gitignored `KEY=value` file, the main

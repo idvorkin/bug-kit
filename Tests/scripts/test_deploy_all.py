@@ -15,18 +15,25 @@ UNLOCKED = '#!/bin/bash\necho \'"CGSSessionScreenIsLocked" = No\'\n'
 
 
 def deploy(tmp_path, dry_run=False, account_error=None, ioreg_script=UNLOCKED, xcodebuild_fail=None,
-           xcodebuild_note=None):
+           xcodebuild_note=None, watch=False):
     tools = tmp_path / "bin"
     tools.mkdir(exist_ok=True)
     calls = tmp_path / "calls.jsonl"
     xcrun = tools / "xcrun"
     xcrun.write_text(f"#!{sys.executable}\n" + """
-import json, os, pathlib, sys
+import json, os, pathlib, sys, time
 args = sys.argv[1:]
+hang = os.environ.get('TEST_XCRUN_HANG')
+if hang and hang in ' '.join(args):
+    with open(os.environ['TEST_DEPLOY_CALLS'], 'a') as f:
+        f.write(json.dumps(['hung'] + args) + '\\n')
+    time.sleep(60)
 if args[:3] == ['devicectl', 'list', 'devices']:
     pathlib.Path(args[args.index('--json-output') + 1]).write_text(json.dumps({'result': {'devices': [
         {'identifier': 'device-id', 'hardwareProperties': {'reality': 'physical', 'udid': 'hardware-id',
-         'deviceType': 'iPhone', 'marketingName': 'Test Phone'}}]}}))
+         'deviceType': 'iPhone', 'marketingName': 'Test Phone'}}] + ([
+        {'identifier': 'watch-id', 'hardwareProperties': {'reality': 'physical', 'udid': 'watch-hardware-id',
+         'deviceType': 'appleWatch', 'marketingName': 'Test Watch'}}] if os.environ.get('TEST_WATCH') else [])}}))
 else:
     with open(os.environ['TEST_DEPLOY_CALLS'], 'a') as f:
         f.write(json.dumps(args) + '\\n')
@@ -52,14 +59,15 @@ else:
     devicectl.chmod(0o755)
     config = tmp_path / "apps.json"
     config.write_text(json.dumps({"apps": [{"name": "app", "bundle": "app.bundle", "repo": str(tmp_path),
-        "build": {"scheme": "App", "project": "App.xcodeproj", "app": "Build/My App.app"}}]}))
+        "build": {"scheme": "App", "project": "App.xcodeproj", "app": "Build/My App.app",
+                  "watch_app": "Build/My App.app/Watch/Watch.app"}}]}))
     # A temporary HOME and no ASC_* values: the guard never finds the real Mac's App Store Connect key (story 029).
     env = {**{k: v for k, v in os.environ.items() if not k.startswith("ASC_")}, "HOME": str(tmp_path),
            "PATH": f"{tools}:{os.environ['PATH']}", "BUG_KIT_CONFIG": str(config),
            "BUG_KIT_LOCKED": "1", "TEST_DEPLOY_CALLS": str(calls), "TEST_ACCOUNT_ERROR": account_error or "",
            "TEST_XCODEBUILD_FAIL": xcodebuild_fail or "",
-           "TEST_XCODEBUILD_NOTE": xcodebuild_note or ""}
-    args = ["/bin/bash", str(SCRIPT), "app"] + (["--dry-run"] if dry_run else [])
+           "TEST_XCODEBUILD_NOTE": xcodebuild_note or "", "TEST_WATCH": "1" if watch else ""}
+    args = ["/bin/bash", str(SCRIPT), "app"] + (["--dry-run"] if dry_run else []) + (["--watch"] if watch else [])
     return subprocess.run(args, env=env, capture_output=True, text=True, timeout=10), calls
 
 
@@ -145,3 +153,38 @@ def test_a_mac_that_stays_locked_gives_up_without_reading_as_a_build_failure(tmp
     assert "Mac locked, gave up the build turn" in result.stderr
     assert "build failed" not in result.stderr
     assert not calls.exists()
+
+
+# bug-44r: devicectl runs inside the Mac-wide signing lock; a stalled call must end at its limit, not hold the lock.
+def test_an_install_that_hangs_stops_at_its_limit_and_the_deploy_says_so(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_XCRUN_HANG", "device install")
+    monkeypatch.setenv("BUG_KIT_INSTALL_TIMEOUT", "1")
+    result, calls = deploy(tmp_path)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "test-phone: install did not finish within 1 s" in result.stdout
+    assert not any("launch" in line for line in calls.read_text().splitlines())
+
+
+def test_a_launch_that_hangs_stops_at_its_limit_and_the_app_stays_installed(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_XCRUN_HANG", "process launch")
+    monkeypatch.setenv("BUG_KIT_DEVICECTL_TIMEOUT", "1")
+    result, _ = deploy(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "test-phone: installed; launch did not finish within 1 s" in result.stdout
+
+
+def test_a_device_list_that_hangs_stops_at_its_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_XCRUN_HANG", "list devices")
+    monkeypatch.setenv("BUG_KIT_DEVICECTL_TIMEOUT", "1")
+    result, _ = deploy(tmp_path)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "listing devices did not finish within 1 s" in result.stderr
+
+
+def test_a_watch_install_that_hangs_stops_at_its_limit_and_the_deploy_says_so(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_XCRUN_HANG", "watch-id")
+    monkeypatch.setenv("BUG_KIT_INSTALL_TIMEOUT", "1")
+    result, _ = deploy(tmp_path, watch=True)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "test-phone: installed and launched" in result.stdout
+    assert "test-watch: watch install did not finish within 1 s" in result.stdout

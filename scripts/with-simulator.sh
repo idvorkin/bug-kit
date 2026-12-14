@@ -16,9 +16,12 @@
 #   <name>   the simulator's name in `xcrun simctl list devices available`; the newest runtime's wins. Give each repo its
 #            own (`xcrun simctl create <repo>-iphone <device-type>`), never a name another repo uses.
 #   --wait   how long to wait for the name's lock, and then for room (default 1200)
+#   Each simctl call has a time limit (scripts/bounded.sh), so a stalled one never holds the gate or the name's lock
+#   for good: BUG_KIT_SIM_BOOT_TIMEOUT for the boot (default 600 s), BUG_KIT_SIMCTL_TIMEOUT for each list and shutdown
+#   (default 120 s). A boot past its limit is a failed boot (exit 1); a list past its limit fails closed (69).
 #   The command runs with SIM_UDID set. Exits 75 when another run held <name>, or there was no room, for the whole
-#   wait; 2 when no simulator has that name; 69 when simctl cannot list booted simulators; 70 when the command passed
-#   but the simulator would not shut down.
+#   wait; 2 when no simulator has that name; 69 when simctl cannot list the simulators or the booted ones; 70 when the
+#   command passed but the simulator would not shut down.
 set -uo pipefail
 usage() { echo "usage: with-simulator.sh <name> [--wait <seconds>] -- <command…>" >&2; exit 2; }
 name=${1:-}; [ -n "$name" ] || usage; shift
@@ -27,6 +30,12 @@ if [ "${1:-}" = --wait ]; then wait=${2:-}; shift 2 || usage; fi
 [ "${1:-}" = -- ] || usage; shift
 [ $# -gt 0 ] || usage
 SIMCTL=${BUG_KIT_SIMCTL:-xcrun simctl}
+BOUNDED=$(cd "$(dirname "$0")" && pwd)/bounded.sh
+boot_limit=${BUG_KIT_SIM_BOOT_TIMEOUT:-600} call_limit=${BUG_KIT_SIMCTL_TIMEOUT:-120}
+simctl() {  # simctl <what> <seconds> <args…>: one bounded simctl call
+  local what=$1 secs=$2; shift 2
+  "$BOUNDED" "$secs" "$what" -- $SIMCTL "$@"
+}
 
 locks=${BUG_KIT_SIM_LOCKS:-$HOME/tmp/agent/locks}
 sim_lock() { printf '%s/sim-%s.lock' "$locks" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')"; }
@@ -50,7 +59,8 @@ sim_cap() {
 # 1 the boot failed.
 if [ -n "${BUG_KIT_SIM_ROOM:-}" ]; then
   udid=$BUG_KIT_SIM_ROOM
-  listed=$($SIMCTL list devices booted) || { echo "cannot list booted simulators; nothing ran" >&2; exit 69; }
+  listed=$(simctl "listing booted simulators" "$call_limit" list devices booted) ||
+    { echo "cannot list booted simulators; nothing ran" >&2; exit 69; }
   if grep -qF "($udid)" <<<"$listed"; then
     echo "$name is booted by a caller outside its lock" >"$BUG_KIT_SIM_WHY"; exit 75
   fi
@@ -62,7 +72,8 @@ if [ -n "${BUG_KIT_SIM_ROOM:-}" ]; then
   for entry in ${booted[@]+"${booted[@]}"}; do
     [ "$count" -ge "$cap" ] || break
     other=${entry%% *} other_name=${entry#* }
-    if lockf -k -t 0 "$(sim_lock "$other_name")" $SIMCTL shutdown "$other" >/dev/null 2>&1; then
+    if lockf -k -t 0 "$(sim_lock "$other_name")" "$BOUNDED" "$call_limit" "shutting down $other_name" -- \
+      $SIMCTL shutdown "$other" >/dev/null 2>&1; then
       echo "with-simulator: shut down $other_name, which no run held, to make room ($cap at most)" >&2
       count=$((count - 1))
     fi
@@ -70,7 +81,8 @@ if [ -n "${BUG_KIT_SIM_ROOM:-}" ]; then
   if [ "$count" -ge "$cap" ]; then
     echo "$count of $cap simulators booted and held" >"$BUG_KIT_SIM_WHY"; exit 75
   fi
-  $SIMCTL bootstatus "$udid" -b >/dev/null || { echo "could not boot $name ($udid)" >&2; exit 1; }
+  simctl "booting $name ($udid)" "$boot_limit" bootstatus "$udid" -b >/dev/null ||
+    { echo "could not boot $name ($udid)" >&2; exit 1; }
   exit 0
 fi
 
@@ -90,7 +102,9 @@ fi
 echo held >"$BUG_KIT_SIM_HELD"
 unset BUG_KIT_SIM_HELD
 
-udid=$($SIMCTL list devices available | grep -F -- "    $name (" | tail -1 | grep -oE '[0-9A-F-]{36}')
+available=$(simctl "listing simulators" "$call_limit" list devices available) ||
+  { echo "cannot list simulators; nothing ran" >&2; exit 69; }
+udid=$(grep -F -- "    $name (" <<<"$available" | tail -1 | grep -oE '[0-9A-F-]{36}')
 [ -n "$udid" ] || { echo "no simulator named $name" >&2; exit 2; }
 deadline=$((SECONDS + wait))
 why=$(mktemp)
@@ -111,8 +125,9 @@ rm -f "$why"
 shutdown_sim() {
   local tries
   for tries in 1 2 3; do
-    $SIMCTL shutdown "$udid" >/dev/null 2>&1
-    listed=$($SIMCTL list devices booted 2>/dev/null) && ! grep -qF "$udid" <<<"$listed" && return 0
+    simctl "shutting down $name" "$call_limit" shutdown "$udid" >/dev/null 2>&1
+    listed=$(simctl "listing booted simulators" "$call_limit" list devices booted 2>/dev/null) &&
+      ! grep -qF "$udid" <<<"$listed" && return 0
     sleep 1
   done
   echo "could not shut down $name ($udid); shut it down by hand: xcrun simctl shutdown $udid" >&2

@@ -120,11 +120,17 @@ check_checkout() {
 }
 
 check_checkout
+# Both run while the build and signing locks are held, so each has a time limit (bug-44r): a stalled fetch must not
+# hold the Mac's build and signing lanes for good. BUG_KIT_BEFORE_TIMEOUT (default 1800 s) and
+# BUG_KIT_RESOLVE_TIMEOUT (default 900 s).
+bounded=$kit/bounded.sh
 if [ -n "$before" ]; then
-  /bin/bash -c "$before" || { echo "ota-build: --before failed" >&2; exit 1; }
+  "$bounded" --tty "${BUG_KIT_BEFORE_TIMEOUT:-1800}" "ota-build: --before" -- /bin/bash -c "$before" ||
+    { echo "ota-build: --before failed" >&2; exit 1; }
 fi
 mkdir -p "$derived/Archives" "$derived/logs" || exit 1
-xcodebuild -resolvePackageDependencies "${where[@]}" -scheme "$scheme" -derivedDataPath "$derived" \
+"$bounded" "${BUG_KIT_RESOLVE_TIMEOUT:-900}" "ota-build: resolving packages" -- \
+  xcodebuild -resolvePackageDependencies "${where[@]}" -scheme "$scheme" -derivedDataPath "$derived" \
   -clonedSourcePackagesDirPath "$packages" -quiet ||
   { echo "ota-build: resolving packages failed" >&2; exit 1; }
 guard=$packages/checkouts/bug-kit/scripts/signing-guard.sh
