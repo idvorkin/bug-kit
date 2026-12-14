@@ -23,8 +23,9 @@ public struct CockpitBuild: Codable, Equatable, Sendable, Identifiable {
   public var manifest: String?
   /// The What's new feed the build bundled, verbatim.
   public var changes: WhatsNewFeed?
-  /// "main" for a build of the repository's main; anything else is a branch's (bug-e2b). Nil from a Cockpit that
-  /// names none: then the file name says (`isMain`).
+  /// "main" for a build of the repository's main; anything else is a branch's (bug-e2b). The Cockpit's index sends it
+  /// since cockpit 399d18f (Larry's cockpit-l7dp: keep and prune per channel); nil from an older Cockpit, and then the
+  /// file name says (`isMain`).
   public var channel: String?
 
   public var id: String { name }

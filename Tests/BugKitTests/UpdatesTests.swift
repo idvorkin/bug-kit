@@ -242,3 +242,18 @@ private let index = CockpitBuildIndex(builds: [
     BugKitUpdates.indexURL(cockpit: cockpit, bundleID: bundle)?.absoluteString
       == "https://cockpit.example/builds/index.json?bundle=com.example.app")
 }
+
+@Test func theCockpitsChannelDecodes() throws {
+  // A row as cockpit 399d18f writes it (bug-e2b): index.json stays newest-file-first, so the client filters and orders.
+  let json = """
+    {"builds": [{"name": "app-dddd4444", "bundle_id": "com.example.app", "build": "999", "sha": "dddd4444",
+      "channel": "branch", "built_at": "2026-12-14T12:00:00Z"},
+      {"name": "app-cccc3333", "bundle_id": "com.example.app", "build": "120", "sha": "cccc3333",
+      "channel": "main", "built_at": "2026-12-13T12:00:00Z"}]}
+    """
+  let decoded = try BugKitUpdates.decodeIndex(Data(json.utf8))
+  #expect(decoded.builds.map(\.channel) == ["branch", "main"])
+  #expect(decoded.builds.map(\.isMain) == [false, true])
+  let running = BugKitRunningBuild(bundleID: bundle, build: "100", commit: "aaaa1111")
+  #expect(BugKitUpdates.builds(for: running, in: decoded).map(\.name) == ["app-cccc3333"])
+}

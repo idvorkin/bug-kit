@@ -12,7 +12,8 @@
 #              when the bundle names no commit (BugKitCommit, GitSha or BUGKIT_COMMIT in its Info.plist)
 #   --built-dirty  whether the tree had uncommitted changes when it was built, for a bundle whose commit carries no
 #              -dirty marker (GitSha); without it, --repo's checkout is asked at upload time
-#   --channel  main or branch, when the caller knows; otherwise main only when --repo's origin/main holds the commit
+#   --channel  main or branch, for a caller that knows (an app recipe that built origin/main, a test); otherwise main
+#              only when --repo's origin/main holds the commit
 #   --force    copy even when the folder already has that file (otherwise it is only touched, so it sorts newest)
 #   --dry-run  say what it would publish; copy nothing
 #
@@ -41,7 +42,7 @@ while [ $# -gt 0 ]; do
     --channel) [ $# -ge 2 ] && [[ "$2" =~ ^(main|branch)$ ]] || usage; channel_opt=$2; shift 2 ;;
     --force) force=1; shift ;;
     --dry-run) dry=1; shift ;;
-    -h | --help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "ota-upload: unknown option $1" >&2; exit 64 ;;
     *) app=$1; shift ;;
   esac
