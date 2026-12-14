@@ -384,6 +384,35 @@
   }
 
   @MainActor
+  @Test func aDictationStartedAsTheLastOneEndsFinishesItsOwnWords() async throws {
+    // bug-7pv: the CI flake of the test above, forced. A dictation that ends by itself (here another app taking the
+    // microphone) is over before its finish returns; resuming in that gap, as the test's tap could under load, must
+    // not leave the old finish behind for the new dictation's Log it to return without stopping anything. The release
+    // hook runs as the old dictation ends and before its finish returns, so starting from it is that gap, every run.
+    let floor = HostFloor()
+    var fixture: DictationFixture!
+    var resumed = false
+    fixture = try DictationFixture(
+      hostAcquireMicrophone: floor.take,
+      hostReleaseMicrophone: {
+        floor.release()
+        guard !resumed else { return }
+        resumed = true
+        fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+      })
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.capture.interrupt(type: 1, reason: 0, wasSuspended: false)
+    try await fixture.until { resumed && fixture.dictation.listening }
+    #expect(floor.takes == 2)
+    #expect(await fixture.dictation.finish(why: "log_it"))
+    #expect(!fixture.dictation.busy)
+    #expect(floor.releases == 2)
+    #expect(fixture.events.all.filter { $0.0 == "dictation_stop" }.count == 2)
+  }
+
+  @MainActor
   @Test func aTakenFloorIsHandedBackOnceWhenTheFinishFails() async throws {
     // bug-9s9 (adversarial): a finish error ends the dictation through a failure; the floor goes back once.
     let floor = HostFloor()
