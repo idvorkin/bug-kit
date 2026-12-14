@@ -235,7 +235,8 @@ def test_keyed_build_that_succeeds_ignores_the_credentials_noise(tmp_path):
 
 def test_keyed_build_that_fails_with_credentials_message_stops(tmp_path):
     env = fake_tools(tmp_path, [LOCKED])
-    env.update(GUARD_TEST_OUTPUT="DVTDeveloperAccountManager:critical Failed to load credentials", GUARD_TEST_EXIT="65")
+    env.update(GUARD_TEST_OUTPUT="DVTDeveloperAccountManager:critical Failed to load credentials\n"
+               "error: No profiles for 'com.example.app' were found", GUARD_TEST_EXIT="65")
     result = guarded(env, "-allowProvisioningUpdates", *key_args(tmp_path))
     assert result.returncode == 78
     assert "do not retry or install" in result.stderr
@@ -367,3 +368,35 @@ def test_the_keys_values_never_reach_the_builds_output(tmp_path, source):
     assert "Command line invocation" in result.stdout and "-authenticationKeyID <redacted>" in result.stdout
     for secret in secrets:
         assert secret not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("injected", [False, True])
+def test_a_keyed_compile_error_on_a_locked_mac_is_a_build_failure_not_account_loss(tmp_path, injected):
+    # A locked Mac makes xcodebuild log "Failed to load credentials" in every keyed build, so that line in a build
+    # that failed to compile is not account loss: the build's own status comes back and it may be fixed and retried.
+    env = fake_tools(tmp_path, [LOCKED])
+    env.update(GUARD_TEST_OUTPUT="DVTDeveloperAccountManager:critical Failed to load credentials\n"
+               "Foo.swift:3:5: error: cannot find 'bar' in scope\n** BUILD FAILED **", GUARD_TEST_EXIT="65")
+    if injected:
+        mac_key(tmp_path)
+        args = ["-allowProvisioningUpdates", "build"]
+    else:
+        args = ["-allowProvisioningUpdates", *key_args(tmp_path), "build"]
+    result = guarded(env, *args)
+    assert result.returncode == 65, result.stderr
+    assert "account access failed" not in result.stderr
+    assert not (tmp_path / "waited").exists()
+
+
+@pytest.mark.parametrize("line", ["error: No profiles for 'com.example.app' were found",
+                                  'error: No signing certificate "iOS Development" found',
+                                  'error: Provisioning profile "iOS Team Provisioning Profile: com.example.app" '
+                                  "doesn't include the iCloud capability.",
+                                  'error: Signing for "App" requires a development team.'])
+def test_a_keyed_build_that_fails_on_signing_with_the_credentials_line_stops(tmp_path, line):
+    env = fake_tools(tmp_path, [LOCKED])
+    env.update(GUARD_TEST_OUTPUT="DVTDeveloperAccountManager:critical Failed to load credentials\n" + line,
+               GUARD_TEST_EXIT="65")
+    result = guarded(env, "-allowProvisioningUpdates", *key_args(tmp_path), "build")
+    assert result.returncode == 78
+    assert "do not retry or install" in result.stderr

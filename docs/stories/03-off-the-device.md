@@ -245,8 +245,12 @@ Part of the [BugKit stories](README.md).
 - **Then:** it says the key is incomplete and waits for an unlock exactly as an unkeyed build does (up to 2 minutes, then exit 80)
 
 - **Given:** any build, keyed or not
-- **When:** its output says "No Accounts", or an unkeyed or failed build says "Failed to load credentials"
+- **When:** its output says "No Accounts", or an unkeyed build, or a keyed build that failed on signing (a profile, a signing certificate, a development team, an account), says "Failed to load credentials"
 - **Then:** the guard exits 78 and nothing is installed or retried; a keyed build that succeeded despite "Failed to load credentials" (xcodebuild logs it on a locked Mac) goes on
+
+- **Given:** the Mac is locked and a keyed build fails to compile (xcodebuild also logs "Failed to load credentials")
+- **When:** the signing guard runs it
+- **Then:** it exits with the build's own status, not 78, and says nothing about the account, so the compile error can be fixed and the build run again
 
 ### User Story 029:
 

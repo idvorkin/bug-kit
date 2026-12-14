@@ -84,7 +84,7 @@ lock if the caller already holds it. `scripts/deploy-all.sh` and the signed
 calling recipes must not add a second signing lock around them. The unsigned reader path needs no guard.
 
 If build output contains **No Accounts** or **Failed to load credentials**, the guard returns 78 even if
-the command reports success (one exception: "Failed to load credentials" in a keyed build that succeeded, [below](#signing-on-a-locked-mac-with-a-key)). Stop, tell the person, and never retry or install automatically. The person
+the command reports success (for a keyed build, "Failed to load credentials" counts only alongside a signing error, [below](#signing-on-a-locked-mac-with-a-key)). Stop, tell the person, and never retry or install automatically. The person
 must unlock and check **Xcode › Settings › Accounts**; sign in again only if needed, then explicitly
 request a new guarded attempt. The guard's message also says what to change: an unkeyed build should sign with the
 App Store Connect key ([below](#every-signing-build-uses-the-key-story-029)); a keyed build should check the key's role.
@@ -109,8 +109,10 @@ Xcode-Username` during the keyed run; for a keyed build that succeeds, the guard
 `-authenticationKeyPath <file>` (readable), `-authenticationKeyID <id>` and `-authenticationKeyIssuerID <id>`,
 the flags `xcodebuild -allowProvisioningUpdates` accepts in place of an Xcode account. A partial key or an
 unreadable file is reported and treated as unkeyed: it waits for an unlock as before. Exit 78 still applies to
-every build on "No Accounts"; "Failed to load credentials" stops an unkeyed build, or a keyed build that failed, but
-not a keyed build that succeeded.
+every build on "No Accounts"; "Failed to load credentials" stops an unkeyed build, and a keyed build only when it
+failed with an `error:` line about signing (a provisioning profile, "No profiles for", a signing certificate, a
+development team, an account). A keyed build that succeeded, or failed to compile, logs the credentials line on a
+locked Mac too: it keeps its own exit status, so a compile error is reported as one and can be fixed and retried.
 
 **The key.** A **team** key: Apple's docs say individual keys can't use the provisioning API. Only an Admin
 account creates team keys; give it the smallest role that lets `xcodebuild` update profiles. The `.p8`

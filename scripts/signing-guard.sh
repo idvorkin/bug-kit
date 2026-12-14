@@ -109,12 +109,19 @@ statuses=("${PIPESTATUS[@]}")
 # Account loss. An unkeyed build stops on either message. A keyed build reads no Apple ID, but xcodebuild still logs
 # "Failed to load credentials" on a locked Mac while the key does the work (proved 2026-12-01: a locked keyed export
 # succeeded and the account was still there after the unlock), so for a keyed build that message alone is noise: only
-# "No Accounts", or "Failed to load credentials" in a build that failed, stops it.
+# "No Accounts", or "Failed to load credentials" in a build that failed on signing (an error line about a profile, a
+# signing certificate, a development team or an account), stops it. A keyed build that failed to compile on a locked
+# Mac also logs the credentials line; it keeps its own exit status, since it can be fixed and built again.
 account_lost=0
+signing_error='error:.*(provisioning profile|no profiles for|signing certificate|signing for|development team|account|credential|authenticat)'
 if grep -qi 'No Accounts' "$build_log"; then
   account_lost=1
 elif grep -qi 'Failed to load credentials' "$build_log"; then
-  if [ "$keyed" -eq 0 ] || [ "${statuses[0]}" -ne 0 ]; then account_lost=1; fi
+  if [ "$keyed" -eq 0 ]; then
+    account_lost=1
+  elif [ "${statuses[0]}" -ne 0 ] && grep -qiE "$signing_error" "$build_log"; then
+    account_lost=1
+  fi
 fi
 if [ "$account_lost" -eq 1 ]; then
   echo "signing_guard: Xcode account access failed. Stop: do not retry or install. Unlock the Mac and ask the person to check Xcode Settings > Accounts (docs/ops/signing.md)." >&2
