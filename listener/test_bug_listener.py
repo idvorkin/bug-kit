@@ -13,6 +13,7 @@ loader = importlib.machinery.SourceFileLoader("bug_listener", str(HERE / "bug-li
 spec = importlib.util.spec_from_loader("bug_listener", loader)
 bl = importlib.util.module_from_spec(spec)
 loader.exec_module(bl)
+REAL_FILER = bl.Filer
 
 
 def cloud_fixture(tmp_path):
@@ -1634,7 +1635,7 @@ def test_beads_first_contact_baselines_without_running_bd(mac_fixture, monkeypat
     cfg["apps"][0]["repo"] = str(root)
     write_mac_report(root)
     write_mac_report(root, note="another")
-    monkeypatch.setattr(bl, "Filer", bl.Filer)
+    monkeypatch.setattr(bl, "Filer", REAL_FILER)
     bd_calls = []
     real_run = bl.run
 
