@@ -107,6 +107,44 @@ private func sample(
   #expect(reports.count == 2 && skipped == 1)
 }
 
+// bug-r53: one line with bytes that are not UTF-8 (a write cut inside a character) costs that line, not the file.
+@Test func readAllSkipsALineThatIsNotUTF8AndLogsTheCount() throws {
+  let docs = try tempDocuments()
+  defer { try? FileManager.default.removeItem(at: docs) }
+  let store = BugStore(documents: docs)
+  try store.append(sample())
+  let handle = try FileHandle(forWritingTo: store.index)
+  try handle.seekToEnd()
+  // "café" cut after the first byte of "é" (0xC3 0xA9), then a byte that never appears in UTF-8.
+  try handle.write(contentsOf: Data(#"{"note":"caf"#.utf8) + Data([0xC3, 0xFF]) + Data("\n".utf8))
+  try handle.close()
+  try store.append(sample())
+  let lock = NSLock()
+  var events: [(String, [String: JSONValue])] = []
+  let (reports, skipped) = try store.readAll { e, f in
+    lock.lock(); events.append((e, f)); lock.unlock()
+  }
+  #expect(reports.count == 2 && skipped == 1)
+  #expect(events.filter { $0.0 == "bug_index_lines_skipped" }.map { $0.1["count"] } == [.int(1)])
+}
+
+// bug-r53: a torn last line has no newline; the next report starts on a line of its own instead of being glued on.
+@Test func appendAfterATornLastLineStartsANewLine() throws {
+  let docs = try tempDocuments()
+  defer { try? FileManager.default.removeItem(at: docs) }
+  let store = BugStore(documents: docs)
+  try store.append(sample())
+  let handle = try FileHandle(forWritingTo: store.index)
+  try handle.seekToEnd()
+  try handle.write(contentsOf: Data(#"{"note":"caf"#.utf8) + Data([0xC3]))  // cut mid-character, no newline
+  try handle.close()
+  let kept = sample(note: "after the tear")
+  try store.append(kept)
+  let (reports, skipped) = try store.readAll()
+  #expect(reports.map(\.id).last == kept.id)
+  #expect(reports.count == 2 && skipped == 1)
+}
+
 // MM story 061: two reports in one second each get their own folder.
 @Test func folderNamesAreUniqueWithinOneSecond() throws {
   let docs = try tempDocuments()

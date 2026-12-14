@@ -36,6 +36,9 @@ public final class BugStore: @unchecked Sendable {
     let fd = open(index.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
     guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     defer { close(fd) }
+    // A write cut short (disk full) leaves a last line with no newline; this report starts a line of its own rather
+    // than being glued onto the torn one and skipped with it (bug-r53).
+    if !Self.endsInNewline(index) { line.insert(0x0A, at: 0) }
     try line.withUnsafeBytes { raw in
       var offset = 0
       while offset < raw.count {
@@ -49,18 +52,29 @@ public final class BugStore: @unchecked Sendable {
     }
   }
 
-  /// Every report in bugs.jsonl that decodes as a BugKit report. Lines that do not (older formats, a torn line) are
-  /// counted in `skipped`, not dropped silently.
-  public func readAll() throws -> (reports: [BugReport], skipped: Int) {
+  /// Every report in bugs.jsonl that decodes as a BugKit report. Lines that do not (older formats, a torn line, bytes
+  /// that are not UTF-8) are counted in `skipped`, and logged as `bug_index_lines_skipped` with that `count`, not
+  /// dropped silently. Each line is decoded on its own, so one bad line never costs the others (bug-r53).
+  public func readAll(logger: BugLogger? = nil) throws -> (reports: [BugReport], skipped: Int) {
     guard FileManager.default.fileExists(atPath: index.path) else { return ([], 0) }
-    let text = try String(contentsOf: index, encoding: .utf8)
+    let data = try Data(contentsOf: index)
     var reports: [BugReport] = []
     var skipped = 0
     let dec = JSONDecoder()
-    for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-      if let r = try? dec.decode(BugReport.self, from: Data(line.utf8)) { reports.append(r) } else { skipped += 1 }
+    for line in data.split(separator: 0x0A, omittingEmptySubsequences: true) {
+      if let r = try? dec.decode(BugReport.self, from: Data(line)) { reports.append(r) } else { skipped += 1 }
     }
+    if skipped > 0 { logger?("bug_index_lines_skipped", ["count": .int(skipped)]) }
     return (reports, skipped)
+  }
+
+  /// True when the file is empty, missing or ends in a newline.
+  private static func endsInNewline(_ url: URL) -> Bool {
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return true }
+    defer { try? handle.close() }
+    guard let end = try? handle.seekToEnd(), end > 0 else { return true }
+    guard (try? handle.seek(toOffset: end - 1)) != nil, let last = try? handle.read(upToCount: 1) else { return true }
+    return last.first == 0x0A
   }
 
   /// Creates the report's folder and returns its root-relative path (`bugs/20261010-153000`) and its URL.

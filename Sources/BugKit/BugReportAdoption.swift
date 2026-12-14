@@ -52,7 +52,7 @@ extension BugReportWriter {
     }
     // Without this store's index nothing tells a report already taken, so every aside waits for the next take.
     var held: Set<UUID>
-    do { held = Set(try store.readAll().reports.map(\.id)) } catch {
+    do { held = Set(try store.readAll(logger: logger).reports.map(\.id)) } catch {
       logger("error", ["where": "bug_adopt_held", "message": .string("\(error)")])
       return []
     }
@@ -60,7 +60,7 @@ extension BugReportWriter {
     for folder in staged {
       let from = BugStore(documents: folder)
       let reports: [BugReport]
-      do { reports = try from.readAll().reports } catch {
+      do { reports = try from.readAll(logger: logger).reports } catch {
         logger("error", ["where": "bug_adopt_read", "message": .string("\(error)")])
         continue
       }

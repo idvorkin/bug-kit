@@ -45,11 +45,12 @@ extension BugStore {
     let dir = logs ?? documents.appendingPathComponent("logs", isDirectory: true)
     var referenced = Set<String>()
     if FileManager.default.fileExists(atPath: index.path) {
-      guard let text = try? String(contentsOf: index, encoding: .utf8) else {
+      // Read as bytes: a line that is not UTF-8 is replaced, not fatal, so one torn report never stops pruning.
+      guard let data = try? Data(contentsOf: index) else {
         logger("error", ["where": "logs_prune", "message": "bugs.jsonl unreadable; nothing pruned"])
         return []
       }
-      referenced = LogRetention.referencedLogs(bugsJsonl: text)
+      referenced = LogRetention.referencedLogs(bugsJsonl: String(decoding: data, as: UTF8.self))
     }
     let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
     let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys)) ?? [])
