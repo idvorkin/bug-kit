@@ -89,6 +89,7 @@ final class BugKitLaunch: @unchecked Sendable {
   /// What `BugKit.start` set up: the launch's log, the reporter to attach with `.bugReporting`, and cloud delivery
   /// when a container was given.
   @MainActor
+  @available(iOSApplicationExtension, unavailable)
   public final class BugKitSession {
     public let log: SessionLog
     public let reporter: BugReporter
@@ -98,6 +99,7 @@ final class BugKitLaunch: @unchecked Sendable {
     }
   }
 
+  @available(iOSApplicationExtension, unavailable)
   public enum BugKit {
     @MainActor private static var session: BugKitSession?
 
