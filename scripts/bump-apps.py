@@ -48,6 +48,8 @@ def tag_revision(version: str) -> str:
 
 
 YAML_KEYS = ("exactVersion", "minorVersion", "majorVersion", "from")
+YAML_VERSION = re.compile(r"(?<![^\s,{])(exactVersion|minorVersion|majorVersion|from)(\s*:\s*)"
+                          r"(['\"]?)[^'\",}\s#]+(['\"]?)")
 
 
 def _indent(line: str) -> int:
@@ -59,18 +61,20 @@ def _is_body(line: str) -> bool:
     return bool(stripped) and not stripped.startswith("#")
 
 
-def bump_yaml(text: str, version: str, pin: str | None) -> str:
-    """The BugKit package's version key in an XcodeGen project.yml. The `packages:` map is read entry by entry, so a
-    key order (version before or after `url:`), an inline `{ … }` map or a quoted version never reaches another
-    package (bug-0fs)."""
+def bump_yaml(text: str, version: str, pin: str | None) -> tuple[str, bool]:
+    """The BugKit package's version key in an XcodeGen project.yml, and whether BugKit's requirement was found. The
+    `packages:` map is read entry by entry, so a key order (version before or after `url:`), an inline `{ … }` map or
+    a quoted version never reaches another package (bug-0fs). Only the key and the version token change: quotes,
+    spacing and comments stay, so a pin already on the version is left byte for byte."""
 
-    def key_for(old: str) -> str:
-        return {"minor": "minorVersion", "exact": "exactVersion"}.get(pin or "", old)
+    def swap(m: re.Match) -> str:
+        key = {"minor": "minorVersion", "exact": "exactVersion"}.get(pin or "", m.group(1))
+        return f"{key}{m.group(2)}{m.group(3)}{version}{m.group(4)}"
 
     lines = text.splitlines(keepends=True)
     top = next((i for i, line in enumerate(lines) if re.match(r"^packages:\s*(#.*)?$", line)), None)
     if top is None:
-        return text
+        return text, False
     entries: list[int] = []
     child = None
     end = len(lines)
@@ -83,44 +87,51 @@ def bump_yaml(text: str, version: str, pin: str | None) -> str:
         child = child or _indent(lines[i])
         if _indent(lines[i]) == child:
             entries.append(i)
+    found = False
     for n, start in enumerate(entries):
         stop = entries[n + 1] if n + 1 < len(entries) else end
         header = lines[start]
-        inline = re.match(r"^(\s*[^:#]+:\s*)\{(.*)\}(\s*(#.*)?\n?)$", header)
+        inline = re.match(r"^(\s*[^:#]+:\s*\{)(.*)(\}\s*(#.*)?\n?)$", header)
         if inline:
             pairs = [part.split(":", 1) for part in inline.group(2).split(",") if ":" in part]
-            mapping = [(k.strip(), v.strip()) for k, v in pairs]
-            if not any(k == "url" and URL in v for k, v in mapping):
+            if not any(k.strip() == "url" and URL in v for k, v in pairs):
                 continue
-            mapping = [(key_for(k), version) if k in YAML_KEYS else (k, v) for k, v in mapping]
-            body = ", ".join(f"{k}: {v}" for k, v in mapping)
-            lines[start] = f"{inline.group(1)}{{ {body} }}{inline.group(3)}"
+            body, count = YAML_VERSION.subn(swap, inline.group(2))
+            found = found or count > 0
+            lines[start] = inline.group(1) + body + inline.group(3)
             continue
         body = [i for i in range(start + 1, stop) if _is_body(lines[i]) and _indent(lines[i]) > _indent(header)]
         fields = {}
         for i in body:
-            match = re.match(r"^(\s*)([A-Za-z]+):\s*(.*?)\s*(#.*)?$", lines[i].rstrip("\n"))
+            match = re.match(r"^\s*([A-Za-z]+):\s*(.*?)\s*(#.*)?$", lines[i].rstrip("\n"))
             if match:
                 fields[i] = match
-        if not any(m.group(2) == "url" and URL in m.group(3) for m in fields.values()):
+        if not any(m.group(1) == "url" and URL in m.group(2) for m in fields.values()):
             continue
         for i, m in fields.items():
-            if m.group(2) in YAML_KEYS:
-                newline = "\n" if lines[i].endswith("\n") else ""
-                lines[i] = f"{m.group(1)}{key_for(m.group(2))}: {version}{newline}"
-    return "".join(lines)
+            if m.group(1) in YAML_KEYS:
+                lines[i], count = YAML_VERSION.subn(swap, lines[i], count=1)
+                found = found or count > 0
+    return "".join(lines), found
 
 
-def bump_package_swift(text: str, version: str, pin: str | None) -> str:
+SWIFT_FORMS = {"minor": '.upToNextMinor(from: "{v}")', "exact": 'exact: "{v}"', "from": 'from: "{v}"'}
+
+
+def bump_package_swift(text: str, version: str, pin: str | None) -> tuple[str, bool]:
+    """BugKit's requirement in a Package.swift, and whether it was found. Unless `pin` changes its form, only the
+    version inside the quotes changes."""
     pattern = re.compile(r'(\.package\(\s*(?:name:\s*"[^"]*",\s*)?url:\s*"[^"]*' + re.escape(URL) + r'[^"]*",\s*)'
                          r'(exact:\s*"[^"]*"|from:\s*"[^"]*"|\.upToNextMinor\(from:\s*"[^"]*"\)|\.exact\("[^"]*"\))')
 
     def requirement(old: str) -> str:
-        form = pin or ("minor" if old.startswith(".upToNextMinor") else "exact" if "exact" in old else "from")
-        return {"minor": f'.upToNextMinor(from: "{version}")', "exact": f'exact: "{version}"',
-                "from": f'from: "{version}"'}[form]
+        form = "minor" if old.startswith(".upToNextMinor") else "exact" if "exact" in old else "from"
+        if pin is None or pin == form:
+            return re.sub(r'"[^"]*"', f'"{version}"', old)
+        return SWIFT_FORMS[pin].format(v=version)
 
-    return pattern.sub(lambda m: m.group(1) + requirement(m.group(2)), text)
+    new, count = pattern.subn(lambda m: m.group(1) + requirement(m.group(2)), text)
+    return new, count > 0
 
 
 def bump_resolved(text: str, version: str, revision: str) -> str:
@@ -160,12 +171,15 @@ def xcodegen_lockfiles(repo: Path, commit: str, project: str, tracked: set[str])
     return [c for c in candidates if c in tracked]
 
 
-def plan(repo: Path, commit: str, version: str, revision: str, pin: str | None) -> tuple[dict[str, str], list[str]]:
-    """New contents of each pin and hand-edited lockfile at `commit` the bump changes, by path in the repo, and the
-    tracked lockfiles `swift package resolve` rewrites beside each changed Package.swift."""
+def plan(repo: Path, commit: str, version: str, revision: str,
+         pin: str | None) -> tuple[dict[str, str], list[str], bool]:
+    """New contents of each pin and hand-edited lockfile at `commit` the bump changes, by path in the repo, the
+    tracked lockfiles `swift package resolve` rewrites beside each changed Package.swift, and whether any BugKit
+    requirement was recognised."""
     tracked = set(git(repo, "ls-tree", "-r", "--name-only", commit).splitlines())
     changes: dict[str, str] = {}
     resolved_by_swift: list[str] = []
+    found = False
     for name in sorted(tracked):
         base = Path(name).name
         if base not in ("project.yml", "Package.swift"):
@@ -173,7 +187,9 @@ def plan(repo: Path, commit: str, version: str, revision: str, pin: str | None) 
         text = show(repo, commit, name)
         if URL not in text:
             continue
-        new = bump_yaml(text, version, pin) if base == "project.yml" else bump_package_swift(text, version, pin)
+        new, matched = bump_yaml(text, version, pin) if base == "project.yml" else \
+            bump_package_swift(text, version, pin)
+        found = found or matched
         if new == text:
             continue
         changes[name] = new
@@ -186,17 +202,7 @@ def plan(repo: Path, commit: str, version: str, revision: str, pin: str | None) 
             beside = str(Path(name).with_name("Package.resolved"))
             if beside in tracked:
                 resolved_by_swift.append(beside)
-    return changes, resolved_by_swift
-
-
-def already_on(repo: Path, commit: str, version: str) -> bool:
-    """A tracked project.yml or Package.swift that names BugKit and this version, which the bump leaves as it is."""
-    for name in git(repo, "ls-tree", "-r", "--name-only", commit).splitlines():
-        if Path(name).name in ("project.yml", "Package.swift"):
-            text = show(repo, commit, name)
-            if URL in text and version in text:
-                return True
-    return False
+    return changes, resolved_by_swift, found
 
 
 def resolved_version(path: Path) -> str | None:
@@ -281,14 +287,13 @@ def main() -> int:
             # One commit for the plan and the worktree, so a fetch meanwhile cannot mix two trees (bug-n78).
             commit = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
             at = f"{ref} at {commit[:8]}" + ("" if args.apply else ", as last fetched")
-            changes, resolved_by_swift = plan(repo, commit, args.version, revision, args.pin)
-            if not any(Path(p).name in ("project.yml", "Package.swift") for p in changes) and \
-                    already_on(repo, commit, args.version):
+            changes, resolved_by_swift, found = plan(repo, commit, args.version, revision, args.pin)
+            if not changes and found:
                 print(f"== {app['name']}: {at} is already on {args.version}")
                 continue
-            if not any(Path(p).name in ("project.yml", "Package.swift") for p in changes):
-                print(f"== {app['name']}: no BugKit pin found to move in {at} (already on {args.version}, or the pin"
-                      " is in a form or file this does not edit)")
+            if not changes:
+                print(f"== {app['name']}: no BugKit pin found to move in {at} (the pin is in a form or file this does"
+                      " not edit)")
                 failed = True
                 continue
             listed = sorted(changes) + [f"{p} (swift package resolve)" for p in resolved_by_swift]

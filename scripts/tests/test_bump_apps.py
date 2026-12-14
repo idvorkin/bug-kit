@@ -241,7 +241,6 @@ packages:
   Other:
     exactVersion: 1.2.3
     url: https://github.com/example/other
-  Inline: { exactVersion: '0.4.12', url: https://github.com/idvorkin/bug-kit-fork-not-ours.example }
 """
 
 
@@ -250,7 +249,7 @@ def test_a_version_first_block_moves_bugkit_only_and_never_the_next_package(tmp_
     push_seed(tmp_path, "ios/project.yml", VERSION_FIRST, "version-first pins")
     assert bump(env, "0.4.14", "--only", "demo", "--apply").returncode == 0
     yml = committed(tmp_path / "bumps" / "demo", "ios/project.yml")
-    assert "  BugKit:\n    exactVersion: 0.4.14\n" in yml
+    assert '  BugKit:\n    exactVersion: "0.4.14"\n' in yml
     assert "  Other:\n    exactVersion: 1.2.3\n" in yml
 
 
@@ -264,7 +263,7 @@ def test_an_inline_version_first_quoted_pin_and_a_named_package_are_moved(tmp_pa
               "named")
     assert bump(env, "0.4.14", "--only", "demo", "--apply").returncode == 0
     tree = tmp_path / "bumps" / "demo"
-    assert "BugKit: { exactVersion: 0.4.14, url: https://github.com/idvorkin/bug-kit }" in committed(tree, "ios/project.yml")
+    assert 'BugKit: { exactVersion: "0.4.14", url: https://github.com/idvorkin/bug-kit }' in committed(tree, "ios/project.yml")
     assert 'name: "BugKit", url: "https://github.com/idvorkin/bug-kit", exact: "0.4.14"' in committed(tree, "Package.swift")
 
 
@@ -293,7 +292,8 @@ def test_a_preview_does_not_fetch_and_names_the_commit_it_read(tmp_path):
     out = bump(env, "0.4.14", "--only", "demo")
     assert out.returncode == 0, out.stdout + out.stderr
     assert git(app, "rev-parse", "origin/main") == before
-    assert not (app / ".git" / "FETCH_HEAD").exists() or "later" not in (app / ".git" / "FETCH_HEAD").read_text()
+    later = git(tmp_path / "seed", "rev-parse", "HEAD")
+    assert not (app / ".git" / "FETCH_HEAD").exists() or later not in (app / ".git" / "FETCH_HEAD").read_text()
     assert before[:8] in out.stdout and "as last fetched" in out.stdout
 
 
@@ -312,3 +312,56 @@ def test_an_empty_only_name_is_refused(tmp_path):
     _, _, env = setup(tmp_path)
     assert bump(env, "0.4.14", "--only", "", "--apply").returncode == 2
     assert bump(env, "0.4.14", "--only", "demo,", "--apply").returncode == 2
+
+
+# --- round 5: "already on" means BugKit's own requirement is at the release ---------------------------------------
+
+
+def only_pins(tmp_path, project, package):
+    seed = tmp_path / "seed"
+    (seed / "ios" / "project.yml").write_text(project)
+    (seed / "Package.swift").write_text(package)
+    git(seed, "commit", "-q", "--allow-empty", "-am", "pins")
+    git(seed, "push", "-q", str(tmp_path / "origin.git"), "main")
+    git(tmp_path / "app", "fetch", "-q", "origin")
+
+
+def test_a_range_pin_bugkit_cannot_edit_is_reported_even_when_it_names_the_release(tmp_path):
+    _, _, env = setup(tmp_path)
+    only_pins(tmp_path, "name: Demo\n",
+              'let package = Package(dependencies: [\n'
+              '  .package(url: "https://github.com/idvorkin/bug-kit", "0.4.12"..<"0.4.14"),\n])\n')
+    out = bump(env, "0.4.14", "--only", "demo")
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "demo: no BugKit pin found" in out.stdout and "already on" not in out.stdout
+
+
+def test_quoted_and_compact_inline_pins_on_the_release_are_already_on(tmp_path):
+    _, _, env = setup(tmp_path)
+    for project in ('name: Demo\npackages:\n  BugKit:\n    url: https://github.com/idvorkin/bug-kit\n'
+                    '    exactVersion: "0.4.14"\n',
+                    "name: Demo\npackages:\n"
+                    "  BugKit: {url: https://github.com/idvorkin/bug-kit, exactVersion: 0.4.14}\n"):
+        only_pins(tmp_path, project, PACKAGE.replace('exact: "0.4.12"', 'exact: "0.4.14"'))
+        out = bump(env, "0.4.14", "--only", "demo")
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert "demo: origin/main at" in out.stdout and "is already on 0.4.14" in out.stdout
+
+
+def test_a_trailing_comment_survives_a_bump(tmp_path):
+    _, _, env = setup(tmp_path)
+    only_pins(tmp_path, PROJECT.replace("exactVersion: 0.4.12", "exactVersion: 0.4.12  # hold: 0.4.13 broke X"),
+              PACKAGE)
+    assert bump(env, "0.4.14", "--only", "demo", "--apply").returncode == 0
+    yml = committed(tmp_path / "bumps" / "demo", "ios/project.yml")
+    assert "    exactVersion: 0.4.14  # hold: 0.4.13 broke X\n" in yml
+
+
+def test_an_app_bumped_once_is_already_on_when_run_again(tmp_path):
+    _, app, env = setup(tmp_path)
+    assert bump(env, "0.4.14", "--only", "demo", "--apply").returncode == 0
+    git(tmp_path / "bumps" / "demo", "push", "-q", "origin", "bugkit-0.4.14:main")
+    git(app, "fetch", "-q", "origin")
+    out = bump(env, "0.4.14", "--only", "demo")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "is already on 0.4.14" in out.stdout

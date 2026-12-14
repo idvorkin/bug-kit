@@ -49,7 +49,9 @@ checks that the lockfile then names that version, else it commits nothing for th
 it edits only the lockfile of the project that file generates (`<name>.xcodeproj` or `<name>.xcworkspace`): BugKit's
 version and revision, and it drops the stale `originHash`; the app's first build rewrites that lockfile, to commit in
 the same PR. No other lockfile is touched (a sibling plain Xcode project keeps its own), and a lockfile is never
-bumped alone: an app where no pin moves is reported as "no BugKit pin found" and the run exits 1.
+bumped alone. An app whose BugKit requirement is already at the version is reported "already on" (exit 0, so a rerun
+is quiet); only the version token is edited, so quotes, spacing and comments stay. An app where no BugKit requirement
+is recognised (a range, a `.pbxproj` pin) is reported as "no BugKit pin found" and the run exits 1.
 
 ## Scripts from one place
 
