@@ -3,6 +3,12 @@ import Foundation
 /// Delivery that `BugKit.start` prepares at launch and starts again on every foreground (CloudKit's).
 protocol BugKitStartableDelivery: BugReportDelivery {
   func start() async
+  /// bug-4w0: delete what the service confirmed more than `days` ago; returns the count.
+  func pruneDelivered(olderThanDays days: Double) async -> Int
+}
+
+extension BugKitStartableDelivery {
+  func pruneDelivered(olderThanDays days: Double) async -> Int { 0 }
 }
 
 #if canImport(CloudKit)
@@ -72,6 +78,8 @@ final class BugKitLaunch: @unchecked Sendable {
           logger("error", ["where": "bugkit_start_delivery", "message": .string("\(error)")])
         }
         await delivery.start()
+        // Reports iCloud confirmed more than 30 days ago leave the device (bug-4w0); unconfirmed ones stay.
+        _ = await delivery.pruneDelivered(olderThanDays: 30)
       }
       launch.observer = center.addObserver(forName: foreground, object: nil, queue: nil) { _ in
         logger("bugkit_delivery_restart", ["reason": "foreground"])

@@ -77,6 +77,32 @@ public final class BugStore: @unchecked Sendable {
     return last.first == 0x0A
   }
 
+  /// Removes the index lines of these reports (bug-4w0), keeping every other line as it is, lines it cannot read
+  /// included. Under the index lock, so a report appended meanwhile in this process is never lost; the file is
+  /// replaced whole. Returns how many lines went. The reports' folders are the caller's to delete.
+  @discardableResult
+  public func removeReports(_ ids: Set<UUID>) throws -> Int {
+    guard !ids.isEmpty else { return 0 }
+    Self.indexLock.lock()
+    defer { Self.indexLock.unlock() }
+    guard FileManager.default.fileExists(atPath: index.path) else { return 0 }
+    let data = try Data(contentsOf: index)
+    let dec = JSONDecoder()
+    var kept = Data()
+    var removed = 0
+    for line in data.split(separator: 0x0A, omittingEmptySubsequences: true) {
+      if let r = try? dec.decode(BugReport.self, from: Data(line)), ids.contains(r.id) {
+        removed += 1
+        continue
+      }
+      kept.append(contentsOf: line)
+      kept.append(0x0A)
+    }
+    guard removed > 0 else { return 0 }
+    try kept.write(to: index, options: .atomic)
+    return removed
+  }
+
   /// Creates the report's folder and returns its root-relative path (`bugs/20261010-153000`) and its URL.
   /// The create itself is the test for "taken" (no `withIntermediateDirectories` on the last step), so two
   /// reports in one second, from two threads or two processes, never share a folder.

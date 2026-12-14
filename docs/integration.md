@@ -19,11 +19,12 @@
    `build.settings`. Without a supplied value, reports say "unknown".
 
 3. At launch, call `BugKit.start` once and attach its reporter to the root view (bead bug-buu). `BugKit.start` is
-   available from the next release (after 0.4.15); on 0.3.18, use the hand-wired example below until then. In that one
+   available from 0.4.17; on earlier releases, use the hand-wired example below until then. In that one
    call it opens the session log (or takes the app's own, `log:`), installs crash capture, prunes logs older than
    30 days except reported ones, makes iCloud delivery for `cloudKitContainer:` and records its opt-in boundary
    before any report can be saved, makes the reporter, and starts delivery at launch and again at every foreground.
-   Everything lives under `store.documents` (pass `store:` for an App Group): the log in its `logs`, crash files in
+   After delivery's first start it prunes reports iCloud confirmed more than 30 days ago (see
+   [private CloudKit delivery](#private-cloudkit-delivery)). Everything lives under `store.documents` (pass `store:` for an App Group): the log in its `logs`, crash files in
    its `crashes`. An app's own `log:` must be in that `logs` folder; a log anywhere else gets an `error` line
    (`where: "bugkit_start_log"`) and a new log is opened in the store instead. If recording the opt-in boundary
    fails, `bugkit_start` logs an `error` (`where: "bugkit_start_delivery"`) and, while it keeps failing, reports
@@ -584,7 +585,7 @@ UDIDs, emails or account identifiers.
 1. **Pin BugKit up to the next minor from 0.4.13, and commit `Package.resolved`**
    ([releasing](ops/releasing.md#pins-and-lockfiles)): `prepare(documents:)` below (uploading only reports saved
    after opt-in) and `BugKitAboutLink` are new in 0.3.3; 0.3.5 makes shake-to-report work over sheets and alerts.
-   `BugKit.start(cloudKitContainer:)` below needs the next release (after 0.4.15); on 0.3.18 use the hand-wired form.
+   `BugKit.start(cloudKitContainer:)` below needs 0.4.17 or later; on earlier releases use the hand-wired form.
    - Xcode: **File › Add Package Dependencies** → `https://github.com/idvorkin/bug-kit` → **Dependency Rule:
      Up to Next Minor Version** → `0.4.13`. For an existing dependency, use the project's **Package Dependencies** tab.
    - XcodeGen: `packages: { BugKit: { url: https://github.com/idvorkin/bug-kit, minorVersion: 0.4.13 } }`.
@@ -661,6 +662,12 @@ respecting CloudKit's retry-after delay. Call `start()` at launch/foreground to 
 retries still need a later app execution opportunity. A failed save that never submitted an operation is not
 guaranteed to reach the Mac while the app remains suspended. Test that case on the device; do not infer it from
 a local success message.
+
+Reports iCloud confirmed are pruned on the device after 30 days: `BugKit.start` does it at launch, after delivery
+starts; a hand-wired app calls `await delivery.pruneDelivered()` at launch (`olderThanDays:` changes the age). Each one's folder, index line and `sent/` marker go, and the launch logs one
+`bug_reports_pruned` line (count, bytes), also when nothing went. A report not confirmed (pending, failed, skipped,
+saved before opt-in) is kept at any age; the log retention then frees the session logs no remaining report names
+(bead bug-4w0).
 
 Missing evidence stays local and logs `bug_delivery_pending`, without keeping retries alive; the next `start()`
 or save tries again. Evidence that can never be staged (over the limits below, or a path outside the store) is
@@ -755,7 +762,11 @@ existing local folders.
 
 Reports use private `BugKitReport` records keyed by UUID, with `bundle` (String), `reportedAt` (Date), `payload`
 (Asset). The reader paginates, skips complete local folders, and atomically installs report/evidence/length
-manifests. Cloud records are retained. Download folders and local receipt files are retained too; do not delete
+manifests. Each poll asks only for records created since the last poll that finished without a failure, less an
+hour (`listed-through.txt` in the inbox; bead bug-4w0); the first poll asks for all. That needs a **queryable index
+on the record type's creation time** (`___createTime`, set in the CloudKit Console for each environment); without
+it CloudKit refuses the query, and the reader lists every record as before and logs
+`cloudkit_query_by_date_unavailable` once per poll. Cloud records are retained. Download folders and local receipt files are retained too; do not delete
 them as routine cleanup or old reports will download again. The same seen-store delivery ledger deduplicates
 CloudKit and device pulls by app bundle + report UUID; existing inbox history also recovers receipts after a
 lost seen-store write. An inbox-write failure retries that handoff without creating another tracker issue.

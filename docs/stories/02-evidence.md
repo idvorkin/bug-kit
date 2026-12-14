@@ -355,3 +355,39 @@ Part of the [BugKit stories](README.md).
 **Issues:** #18
 
 Given a MetricKit hang whose termination reason contains LF or CRLF, symbolication prints the full reason on one `cause:` line and emits frame lines only for the attributed call stack. Host regression: `test_multiline_watchdog_reason_does_not_become_frames`, with a generated real arm64 dSYM.
+
+---
+
+### Reports iCloud confirmed do not pile up on the device
+
+- **Summary:** A report goes from the device 30 days after iCloud confirmed it; the Mac lists only new uploads (technical)
+- **From:** the bug-kit review of 2026-12-14, finding 9 (nothing but unreferenced logs was ever pruned, and the Mac's
+  reader listed every record ever uploaded every five minutes), approved by Igor the same day. Spec:
+  [2026-12-14-report-retention-design.md](../superpowers/specs/2026-12-14-report-retention-design.md).
+- **Issues:** bug-4w0
+- **Status:** `CloudKitReportDelivery.pruneDelivered`, `BugStore.removeReports` and the reader's dated listing,
+  verified on the host by `ReportRetentionTests` (fake transport and source). The real query by creation time needs the
+  index in the CloudKit Console; until it exists the reader lists everything, as before. A device and the real
+  container have not run it yet.
+
+#### Use Case:
+- **As the** person whose phone files a report by itself for every error on screen
+- **I want** reports that already reached the Mac to leave the phone after a month
+- **so that** screenshots and clips do not fill the phone, while nothing that has not reached the Mac is lost
+
+#### Acceptance Criteria:
+- **Scenario:** A month-old confirmed report
+- **Given:** a report iCloud confirmed 31 days after it was saved, and one confirmed and saved 29 days ago
+- **When:** the app launches and prunes
+- **Then:** the first one's folder and index line are gone, the second's stay, and the log has one
+  `bug_reports_pruned` line with the count and bytes
+
+- **Scenario:** A report that never left
+- **Given:** a report saved 90 days ago whose upload never succeeded, or an index line the app cannot read
+- **Then:** it is kept
+
+- **Scenario:** The Mac's reader
+- **Given:** the reader finished a good poll at 10:00
+- **When:** it polls at 10:05
+- **Then:** it asks only for records uploaded since 09:00; a poll that fails on one report leaves that point where it
+  was; a container that cannot answer by upload time is listed whole, logged once per poll
