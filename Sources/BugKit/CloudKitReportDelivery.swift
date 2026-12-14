@@ -179,6 +179,21 @@
       default: return nil
       }
     }
+
+    /// bug-5mr: only a refusal CloudKit names as about this one record (a missing or changed asset, a record over the
+    /// limits, a constraint or a changed server record) skips the report; a partial failure counts only when every
+    /// item error does. Everything else, a schema mismatch (invalidArguments) or unknownItem included, stops the queue.
+    func rejectsOnlyThisReport(_ error: any Error) -> Bool {
+      guard let error = error as? CKError, retryDelay(for: error, attempt: 0) == nil else { return false }
+      switch error.code {
+      case .assetFileNotFound, .assetFileModified, .limitExceeded, .constraintViolation, .serverRecordChanged:
+        return true
+      case .partialFailure:
+        guard let errors = error.partialErrorsByItemID, !errors.isEmpty else { return false }
+        return errors.values.allSatisfy { rejectsOnlyThisReport($0) }
+      default: return false
+      }
+    }
   }
 
   /// Downloads private reports to an atomic local inbox for the Mac listener. Requires the same iCloud account
