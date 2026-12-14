@@ -147,3 +147,65 @@ private actor DatedSource: CloudReportSource {
   #expect(await source.questions() == [nil, nil])
   #expect(events.all.filter { $0.0 == "cloudkit_query_by_date_unavailable" }.count == 1)
 }
+
+@Test func aConfirmedReportWhoseFolderIsOutsideBugsLosesItsLineButNoDirectory() async throws {
+  let root = try temporaryRoot()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let documents = root.appendingPathComponent("documents")
+  let store = BugStore(documents: documents)
+  let now = Date()
+  let delivery = documents.appendingPathComponent("delivery")
+  let outbox = CloudReportOutbox(
+    store: store, root: delivery, transport: SendingTransport(), logger: RetentionEvents().logger)
+  let sent = delivery.appendingPathComponent("sent")
+  try FileManager.default.createDirectory(at: sent, withIntermediateDirectories: true)
+  var ids: [UUID] = []
+  for folder in ["logs", "../outside", "bugs/../logs"] {
+    try FileManager.default.createDirectory(
+      at: documents.appendingPathComponent(folder), withIntermediateDirectories: true)
+    let report = BugReport(
+      reportedAt: now.addingTimeInterval(-31 * 86_400), app: "fixture", bundle: "local.fixture", build: "1",
+      commit: "fixture", device: "synthetic", screen: "home", note: folder, screenshot: "", folder: folder)
+    try store.append(report)
+    try Data().write(to: sent.appendingPathComponent(report.id.uuidString + ".json"))
+    ids.append(report.id)
+  }
+
+  #expect(await outbox.pruneDelivered(olderThan: 30 * 86_400, now: now) == 3)
+  #expect(try store.readAll().reports.isEmpty)
+  for id in ids {
+    #expect(!FileManager.default.fileExists(atPath: sent.appendingPathComponent(id.uuidString + ".json").path))
+  }
+  #expect(FileManager.default.fileExists(atPath: documents.appendingPathComponent("logs").path))
+  #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("outside").path))
+}
+
+@Test func aFailedIndexRewriteKeepsTheSentMarkerSoTheNextPruneFinishes() async throws {
+  let root = try temporaryRoot()
+  defer {
+    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+    try? FileManager.default.removeItem(at: root)
+  }
+  let store = BugStore(documents: root)
+  let now = Date()
+  let delivery = try temporaryRoot()
+  defer { try? FileManager.default.removeItem(at: delivery) }
+  let events = RetentionEvents()
+  let outbox = CloudReportOutbox(store: store, root: delivery, transport: SendingTransport(), logger: events.logger)
+  #expect(try await outbox.flush() == 0)
+  let old = try saved(store, daysAgo: 31, now: now)
+  #expect(try await outbox.flush() == 1)
+  let marker = delivery.appendingPathComponent("sent/\(old.id.uuidString).json")
+  #expect(FileManager.default.fileExists(atPath: marker.path))
+
+  try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+  #expect(await outbox.pruneDelivered(olderThan: 30 * 86_400, now: now) == 0)
+  #expect(try store.readAll().reports.map(\.id) == [old.id])
+  #expect(FileManager.default.fileExists(atPath: marker.path))
+  #expect(try await outbox.flush() == 0)
+
+  try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+  #expect(await outbox.pruneDelivered(olderThan: 30 * 86_400, now: now) == 1)
+  #expect(try store.readAll().reports.isEmpty)
+  #expect(!FileManager.default.fileExists(atPath: marker.path))
+}

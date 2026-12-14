@@ -269,21 +269,24 @@ actor CloudReportOutbox: BugReportDelivery {
     for report in old {
       if !report.folder.isEmpty, !report.folder.contains(".."), report.folder.hasPrefix("bugs/") {
         let folder = store.documents.appendingPathComponent(report.folder, isDirectory: true)
-        bytes += Self.size(of: folder)
         if fm.fileExists(atPath: folder.path) {
+          let size = Self.size(of: folder)
           do { try fm.removeItem(at: folder) } catch {
             logger("error", ["where": "bug_reports_prune", "message": .string("\(error)")])
             continue
           }
+          bytes += size
         }
       }
       gone.insert(report.id)
     }
     var count = 0
-    do { count = try store.removeReports(gone) } catch {
+    do {
+      count = try store.removeReports(gone)
+      for id in gone { try? fm.removeItem(at: sent.appendingPathComponent(id.uuidString + ".json")) }
+    } catch {
       logger("error", ["where": "bug_reports_prune", "message": .string("\(error)")])
     }
-    for id in gone { try? fm.removeItem(at: sent.appendingPathComponent(id.uuidString + ".json")) }
     logger("bug_reports_pruned", ["count": .int(count), "bytes": .int(bytes), "transport": "cloudkit"])
     return count
   }
