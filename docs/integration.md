@@ -911,6 +911,57 @@ What it needs, all of which an app that already has About and What's new has:
 `BugKitUpdates.check(cockpit:running:load:)` is the same comparison without the view, for a test or a status line.
 Host tests: `UpdatesTests`.
 
+### The automatic check: a banner when a newer build is served
+
+Stories 036–037 (spec `docs/superpowers/specs/2026-12-14-automatic-update-check-design.md`). One line on the app's
+root view, beside `.bugReporting(…)`:
+
+```swift
+ContentView()
+  .bugKitUpdates(logger: log.logger)  // reads BugKitCockpitURL; no usable key, no check
+// or, when the Cockpit address is the app's own setting:
+  .bugKitUpdates(cockpit: cockpitURL, logger: log.logger)  // nil: no check
+```
+
+On launch and each return to the foreground, at most every 30 minutes (shared by every window, kept across launches
+in UserDefaults), it reads the same `/builds/index.json` as Updates. When a newer build of this bundle id is served,
+a small banner at the top says "Build N is ready" with *What's new* (opens `BugKitUpdatesView` in a sheet),
+*Install* (the build's `itms-services://` link: iOS asks, then installs over the web) and a close button. Closing it
+hides that build (by commit) for good; a later build shows again.
+
+- **Newer** means a higher build number when both are whole numbers (the highest is offered), so a re-published older
+  build that sorts first, or a cable build ahead of the Cockpit, gets no banner, and a build too old to be listed is
+  offered the newest. Without whole numbers, only a build Updates lists as newer than this one. This is why every
+  target should stamp its build number (`scripts/stamp-build-number.sh`).
+- **Logged** as `updates` events: `auto_check` with `trigger` (launch, foreground, background), `status`
+  (`up_to_date`, `behind` and `behind: N`, `not_listed`, `cant_compare`, `no_builds`, `unreachable`) and `offer`;
+  a failure carries `error: "Can't reach the Cockpit"`, `context`, `reason` and `url` (the copyable error Updates
+  shows when opened), and puts nothing on screen. `show_update`, `open_whats_new`, `install_update` and
+  `dismiss_update` follow the banner.
+- It compiles on every platform and does nothing off the iPhone and iPad (Mac Catalyst included), so the line needs no
+  `#if`.
+
+**Optional: a notification when a build lands while the app is in the background** (story 037, off by default). It
+needs background refresh, so three pieces rather than one line:
+
+```swift
+WindowGroup {
+  ContentView().bugKitUpdates(logger: log.logger, backgroundRefresh: "com.example.app.bugkit-updates")
+}
+.bugKitUpdateNotifications("com.example.app.bugkit-updates", logger: log.logger)  // `cockpit:` when it's a setting
+```
+
+```xml
+<key>BGTaskSchedulerPermittedIdentifiers</key><array><string>com.example.app.bugkit-updates</string></array>
+<key>UIBackgroundModes</key><array><string>fetch</string></array>
+```
+
+The first time the app goes to the background it asks to notify and asks iOS for refresh time; each refresh checks
+(same 30 minutes) and posts "Build N of <app> is ready" once per build, never for a dismissed one.
+
+`BugKitUpdateMonitor` and `BugKitUpdates.offer(running:index:)` are the same logic without the view. Host tests:
+`UpdateMonitorTests`.
+
 ### A Keychain item of your own (`BugKitKeychain`)
 
 For any other key (a cloud key, a ledger key), use `KeychainItem` from the `BugKitKeychain` product rather than raw

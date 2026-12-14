@@ -1,0 +1,188 @@
+//  The automatic update check (stories 036, 037; spec docs/superpowers/specs/2026-12-14-automatic-update-check-design.md):
+//  on launch and each return to the foreground, at most every 30 minutes, the app reads the Cockpit's build list
+//  (story 035's `BugKitUpdates.check`) and remembers the newest build it may offer. The banner (`.bugKitUpdates(…)`,
+//  UpdatesBanner.swift) shows it until the person installs it or closes it. Foundation only, so the throttle, the
+//  offer rule and dismissal are tested on the host.
+
+import Foundation
+
+/// What started a check, for the log.
+public enum BugKitUpdateTrigger: String, Sendable {
+  case launch, foreground, background
+}
+
+extension BugKitUpdates {
+  /// The least time between two automatic checks, whatever the last one's outcome.
+  public static let checkInterval: TimeInterval = 30 * 60
+
+  /// The build the banner may offer (story 036), or nil. A listed build of this app with an install link and a commit
+  /// that isn't this build's:
+  /// - when its build number and this build's are both whole numbers, only one whose number is higher (the highest);
+  /// - otherwise, the newest one Updates lists as newer than this build (`status` reads `.behind`).
+  /// A build with the same or a lower number is never offered, so a re-published older build (which sorts first) or a
+  /// build installed by cable ahead of the Cockpit gets no offer.
+  public static func offer(running: BugKitRunningBuild, index: CockpitBuildIndex) -> CockpitBuild? {
+    let candidates = builds(for: running, in: index).filter { isOfferable($0, running: running) }
+    let mine = buildNumber(running.build)
+    let numbered = candidates.compactMap { build -> (CockpitBuild, Int)? in
+      guard mine != nil, let number = buildNumber(build.build) else { return nil }
+      return (build, number)
+    }
+    // The highest number; of equal numbers the first, and `candidates` is newest first.
+    var best: (CockpitBuild, Int)?
+    for entry in numbered where entry.1 > (best?.1 ?? Int.min) { best = entry }
+    if let best { return best.0 }
+    guard case .behind(let newer) = status(running: running, index: index) else { return nil }
+    // Builds whose numbers compare were decided above; the rest go by the commit order.
+    return newer.map(\.build).first { build in
+      isOfferable(build, running: running) && (mine == nil || buildNumber(build.build) == nil)
+    }
+  }
+
+  /// A build may be offered to `running` at all: it installs over the air, names a commit that isn't this build's,
+  /// and, when both build numbers are whole numbers, has the higher one.
+  static func isOfferable(_ build: CockpitBuild, running: BugKitRunningBuild) -> Bool {
+    guard build.installURL != nil, let sha = commit(of: build), !sameCommit(sha, running.commit) else { return false }
+    if let mine = buildNumber(running.build), let theirs = buildNumber(build.build) { return theirs > mine }
+    return true
+  }
+
+  /// A build number that can be compared: a whole number other than 1, the Xcode template's placeholder that an
+  /// unstamped build keeps (`scripts/stamp-build-number.sh`), which says nothing about its age.
+  static func buildNumber(_ text: String?) -> Int? {
+    guard let text, let number = Int(text.trimmingCharacters(in: .whitespaces)), number > 1 else { return nil }
+    return number
+  }
+
+  /// "Build 5204" — the banner's and the notification's name for a build.
+  public static func label(_ build: CockpitBuild) -> String {
+    if let number = build.build, !number.isEmpty { return "Build \(number)" }
+    if let version = build.version, !version.isEmpty { return "Build \(version)" }
+    return "Build \(build.name)"
+  }
+}
+
+/// The automatic check's state and steps, shared by every window of the app through `defaults` (stories 036, 037).
+/// The SwiftUI banner drives it; tests drive it with a stub `load`, a clock and a private `UserDefaults`.
+@MainActor
+public final class BugKitUpdateMonitor {
+  public let cockpit: URL?
+  public let running: BugKitRunningBuild
+  private let logger: BugLogger?
+  private let load: @Sendable (URL) async throws -> Data
+  private let defaults: UserDefaults
+  private let now: () -> Date
+  private let interval: TimeInterval
+
+  /// Posted (on the main actor) when the offer or its dismissal changes, so every window's banner follows.
+  public static let changed = Notification.Name("BugKitUpdateMonitorChanged")
+
+  static let lastCheckKey = "bugkit.updates.lastCheck"
+  static let offerKey = "bugkit.updates.offer"
+  static let dismissedKey = "bugkit.updates.dismissedCommit"
+  static let announcedKey = "bugkit.updates.announcedCommit"
+
+  public init(
+    cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
+    load: @escaping @Sendable (URL) async throws -> Data = BugKitUpdates.urlSessionLoad,
+    defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init,
+    interval: TimeInterval = BugKitUpdates.checkInterval
+  ) {
+    self.cockpit = cockpit; self.running = running; self.logger = logger; self.load = load
+    self.defaults = defaults; self.now = now; self.interval = interval
+  }
+
+  /// The build the banner shows now: the remembered offer, while it is still newer than this build and not dismissed.
+  public var offer: CockpitBuild? {
+    guard cockpit != nil, let data = defaults.data(forKey: Self.offerKey),
+      let build = try? JSONDecoder().decode(CockpitBuild.self, from: data),
+      BugKitUpdates.isOfferable(build, running: running), !isDismissed(build)
+    else { return nil }
+    return build
+  }
+
+  /// Whether a check is due: the app names a Cockpit and none ran in the last `interval` (or the clock went back).
+  public var isDue: Bool {
+    guard cockpit != nil else { return false }
+    guard let last = defaults.object(forKey: Self.lastCheckKey) as? Date else { return true }
+    let since = now().timeIntervalSince(last)
+    return since >= interval || since < 0
+  }
+
+  /// Check the Cockpit if due; otherwise do nothing. Returns the offer to show afterwards. A failed check counts
+  /// toward the interval and leaves the remembered offer alone.
+  @discardableResult
+  public func checkIfDue(_ trigger: BugKitUpdateTrigger) async -> CockpitBuild? {
+    guard isDue else { return offer }
+    // Stamped before the read, so another window's check in the meantime sees it and waits.
+    defaults.set(now(), forKey: Self.lastCheckKey)
+    let outcome = await BugKitUpdates.fetchIndex(cockpit: cockpit, running: running, load: load)
+    var fields: [String: JSONValue] = [
+      "action": .string("auto_check"), "trigger": .string(trigger.rawValue), "build": .string(running.buildLine),
+    ]
+    switch outcome {
+    case .success(let index):
+      fields.merge(Self.fields(BugKitUpdates.status(running: running, index: index)), uniquingKeysWith: { $1 })
+      if let found = BugKitUpdates.offer(running: running, index: index),
+        let data = try? JSONEncoder().encode(found)
+      {
+        defaults.set(data, forKey: Self.offerKey)
+        fields["offer"] = .string(found.name)
+        fields["dismissed"] = .bool(isDismissed(found))
+      } else {
+        defaults.removeObject(forKey: Self.offerKey)
+      }
+    case .failure(let failure):
+      // The copyable error Updates shows, in the session log: a background check never shows one on screen.
+      let problem = failure.problem(build: running.buildLine)
+      fields["status"] = .string("unreachable")
+      fields["error"] = .string(problem.message)
+      fields["context"] = .string(problem.context)
+      fields["reason"] = .string(failure.reason)
+      if let url = failure.url { fields["url"] = .string(url) }
+    }
+    logger?("updates", fields)
+    NotificationCenter.default.post(name: Self.changed, object: nil)
+    return offer
+  }
+
+  /// Close the banner for this build only; a later build shows again.
+  public func dismiss() {
+    guard let build = offer, let sha = BugKitUpdates.commit(of: build) else { return }
+    defaults.set(sha, forKey: Self.dismissedKey)
+    logger?("updates", ["action": .string("dismiss_update"), "offer": .string(build.name)])
+    NotificationCenter.default.post(name: Self.changed, object: nil)
+  }
+
+  /// Story 037: check if due, then return the offer to announce in a notification, once per build (never a dismissed
+  /// one). Marks it announced.
+  public func backgroundCheck() async -> CockpitBuild? {
+    guard let build = await checkIfDue(.background), let sha = BugKitUpdates.commit(of: build) else { return nil }
+    if let announced = defaults.string(forKey: Self.announcedKey), BugKitUpdates.sameCommit(announced, sha) {
+      return nil
+    }
+    defaults.set(sha, forKey: Self.announcedKey)
+    logger?("updates", ["action": .string("announce_update"), "offer": .string(build.name)])
+    return build
+  }
+
+  /// Log a banner action ("show_update", "open_whats_new", "install_update").
+  public func log(_ action: String, _ build: CockpitBuild) {
+    logger?("updates", ["action": .string(action), "offer": .string(build.name)])
+  }
+
+  private func isDismissed(_ build: CockpitBuild) -> Bool {
+    guard let dismissed = defaults.string(forKey: Self.dismissedKey) else { return false }
+    return BugKitUpdates.sameCommit(dismissed, BugKitUpdates.commit(of: build))
+  }
+
+  static func fields(_ status: BugKitUpdateStatus) -> [String: JSONValue] {
+    switch status {
+    case .upToDate: return ["status": .string("up_to_date")]
+    case .behind(let newer): return ["status": .string("behind"), "behind": .int(newer.count)]
+    case .notListed: return ["status": .string("not_listed")]
+    case .cantCompare: return ["status": .string("cant_compare")]
+    case .noBuilds: return ["status": .string("no_builds")]
+    }
+  }
+}

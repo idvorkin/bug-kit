@@ -181,6 +181,81 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** this build's commit ends in -dirty, or the Cockpit lists a build as `dirty: true` (it strips the "-dirty" from `sha`)
 - **Then:** a listed build of the same commit, clean or dirty, counts as this build; Updates notes that this build includes local changes, and a dirty listed build shows its commit with "-dirty"
 
+### User Story 036:
+
+- **Summary:** The app checks the Cockpit by itself and a small banner offers a newer build: "Build N is ready: What's new · Install"
+- **From:** Igor, 2026-12-14 ("every app should check the Cockpit for a newer build and offer to install it … that one, I can install over the web"); spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
+- **Status:**
+  - `BugKitUpdateMonitor` (Foundation: the throttle, the offer rule, dismissal, the log) and `.bugKitUpdates(…)` (the banner, iOS; nothing elsewhere). Verified on the host by `UpdateMonitorTests` (macOS, so the modifier's no-op off iOS compiles); the banner by typecheck (generic iOS, watchOS and Mac Catalyst builds). Still to do: a device check once an app with two published builds adopts it.
+
+#### Use Case:
+- **As someone** who installs my own apps' builds over the air from the Cockpit
+- **I want** each app to notice by itself that a newer build is on the Cockpit and offer it in one tap
+- **so that** I run the newest build without remembering to open Updates
+
+#### Acceptance Criteria:
+- **Scenario:** A newer build is offered
+- **Given:** an app that names its Cockpit, and the Cockpit lists a build of this app's bundle id with a higher build number than this one
+- **When:** the app launches, or comes back to the foreground
+- **Then:** a banner at the top says "Build N is ready" with What's new (opens Updates), Install (opens the build's install link, so iOS asks and installs over the web) and a close button
+
+- **Scenario:** Checked at most every 30 minutes
+- **Given:** a check ran, whatever its outcome, less than 30 minutes ago
+- **When:** the app comes back to the foreground, or another window opens
+- **Then:** it doesn't check again, and the banner it last found (if any) still shows, across a relaunch too
+
+- **Scenario:** Dismissed per build
+- **Given:** I closed the banner for build N
+- **When:** a later check finds build N again, or the app relaunches
+- **Then:** no banner; once a build with another commit and a higher number is listed, the banner offers it
+
+- **Scenario:** Only a truly newer build
+- **Given:** the newest-sorting build on the Cockpit is an older build re-published later, or this build was installed by cable and is ahead of every listed build
+- **Then:** no banner; a build whose number is not above this one's is never offered, and this build's own commit never is
+- **And given:** this build has aged off the Cockpit (not listed) and the listed builds have higher numbers
+- **Then:** the highest-numbered listed build is offered
+
+- **Scenario:** Build numbers that can't be compared
+- **Given:** this build or the listed ones have no whole-number build number
+- **Then:** only a build Updates lists as newer than this one (its commit is listed) is offered, the newest
+
+- **Scenario:** No Cockpit, or it can't be reached
+- **Given:** the app names no Cockpit
+- **Then:** no check, no banner, nothing logged
+- **And given:** the check fails or the answer is unreadable
+- **Then:** nothing on screen; the session log has one event with the reason and the address (the copyable error Updates shows when opened)
+
+- **Scenario:** Every check is logged
+- **When:** a check runs
+- **Then:** one `updates` event names its trigger (launch, foreground, background), its outcome and the build offered; showing, opening What's new, Install and closing the banner are logged too
+
+- **Scenario:** One line to adopt
+- **Given:** an app with BugKit
+- **When:** it adds `.bugKitUpdates(logger:)` (Cockpit from `BugKitCockpitURL`) or `.bugKitUpdates(cockpit:logger:)` to its root view
+- **Then:** it compiles for iOS, macOS and watchOS and checks on iOS only
+
+### User Story 037:
+
+- **Summary:** Optionally, a notification when a newer build lands while the app is in the background
+- **From:** Igor, 2026-12-14 (same request); spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
+- **Status:**
+  - `BugKitUpdateMonitor.backgroundCheck` (which build to announce, once) verified on the host by `UpdateMonitorTests`; the refresh scheduling and the notification by typecheck. Still to do: a device check (background refresh time is iOS's to give).
+
+#### Use Case:
+- **As someone** who leaves an app in the background for days
+- **I want** an optional notification when a newer build of it reaches the Cockpit
+- **so that** I can pick it up without opening the app first
+
+#### Acceptance Criteria:
+- **Scenario:** Off by default
+- **Given:** an app that adopted story 036 and didn't turn notifications on
+- **Then:** it never asks for notification permission and never schedules background work
+
+- **Scenario:** Announced once
+- **Given:** the app turned them on and added its background-refresh setting, and iOS gives it background time
+- **When:** the Cockpit lists a newer build (story 036's rule) that I haven't dismissed and that wasn't announced before
+- **Then:** one local notification, "Build N of <app> is ready"; tapping it opens the app, where the banner offers it; the same build is never announced twice
+
 ### Reset dismissal for a test launch
 
 **Issues:** #16

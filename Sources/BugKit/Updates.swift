@@ -257,6 +257,15 @@ public enum BugKitUpdates {
     cockpit: URL?, running: BugKitRunningBuild,
     load: @Sendable (URL) async throws -> Data = BugKitUpdates.urlSessionLoad
   ) async -> Result<BugKitUpdateStatus, BugKitUpdatesFailure> {
+    await fetchIndex(cockpit: cockpit, running: running, load: load).map { status(running: running, index: $0) }
+  }
+
+  /// Read the Cockpit's list of this app's builds, undecided: `check` compares it, the automatic check (story 036)
+  /// also picks the build to offer from it.
+  public static func fetchIndex(
+    cockpit: URL?, running: BugKitRunningBuild,
+    load: @Sendable (URL) async throws -> Data = BugKitUpdates.urlSessionLoad
+  ) async -> Result<CockpitBuildIndex, BugKitUpdatesFailure> {
     guard let cockpit else {
       return .failure(BugKitUpdatesFailure(reason: "This app has no Cockpit address.", url: nil))
     }
@@ -268,7 +277,7 @@ public enum BugKitUpdates {
       return .failure(BugKitUpdatesFailure(reason: error.localizedDescription, url: url.absoluteString))
     }
     do {
-      return .success(status(running: running, index: try decodeIndex(data)))
+      return .success(try decodeIndex(data))
     } catch {
       return .failure(
         BugKitUpdatesFailure(reason: "The Cockpit's build list is unreadable: \(error)", url: url.absoluteString))
