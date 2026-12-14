@@ -7,7 +7,7 @@
 
    ```yaml
    packages:
-     BugKit: { url: https://github.com/idvorkin/bug-kit, exactVersion: 0.3.18 }
+     BugKit: { url: https://github.com/idvorkin/bug-kit, minorVersion: 0.4.13 }
    targets:
      MyApp:
        dependencies: [{ package: BugKit }]
@@ -155,6 +155,9 @@ For Apple dictation, add `NSSpeechRecognitionUsageDescription` and `NSMicrophone
        script: '"$BUILD_DIR/../../SourcePackages/checkouts/bug-kit/scripts/whats-new.sh" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/whats-new.json" --repo "$SRCROOT" --base-url "https://github.com/<owner>/<repo>/blob/main/docs/stories/"'
        basedOnDependencyAnalysis: false
    ```
+
+   Script fixes are merged without a tag, so the package checkout can hold old scripts; to run the current ones,
+   find them with `scripts/bugkit-scripts.sh` ([scripts from one place](ops/releasing.md#scripts-from-one-place)).
 
    - It reads the last 30 days of `git log` and the stories in `docs/stories/`, in the "### User Story NNN:" and
      "- **Summary:**" form.
@@ -578,13 +581,14 @@ UDIDs, emails or account identifiers.
 
 ### Each app's agent
 
-1. **Pin BugKit 0.3.18 exactly for new adoption**: `prepare(documents:)` below (uploading only reports saved
+1. **Pin BugKit up to the next minor from 0.4.13, and commit `Package.resolved`**
+   ([releasing](ops/releasing.md#pins-and-lockfiles)): `prepare(documents:)` below (uploading only reports saved
    after opt-in) and `BugKitAboutLink` are new in 0.3.3; 0.3.5 makes shake-to-report work over sheets and alerts.
    `BugKit.start(cloudKitContainer:)` below needs the next release (after 0.4.15); on 0.3.18 use the hand-wired form.
    - Xcode: **File › Add Package Dependencies** → `https://github.com/idvorkin/bug-kit` → **Dependency Rule:
-     Exact Version** → `0.3.18`. For an existing dependency, use the project's **Package Dependencies** tab.
-   - XcodeGen: `packages: { BugKit: { url: https://github.com/idvorkin/bug-kit, exactVersion: 0.3.18 } }`.
-   - SwiftPM: `.package(url: "https://github.com/idvorkin/bug-kit", exact: "0.3.18")`.
+     Up to Next Minor Version** → `0.4.13`. For an existing dependency, use the project's **Package Dependencies** tab.
+   - XcodeGen: `packages: { BugKit: { url: https://github.com/idvorkin/bug-kit, minorVersion: 0.4.13 } }`.
+   - SwiftPM: `.package(url: "https://github.com/idvorkin/bug-kit", .upToNextMinor(from: "0.4.13"))`.
 
    Existing senders on 0.3.0–0.3.2 stay compatible: their CloudKit report format works with the updated reader,
    and they do not call `prepare`. lcd-timer and Magic Monitor's Mac side need 0.3.1 or later for the Mac
@@ -903,7 +907,7 @@ app's old watch reporter until it passes.
 
 ## About / version in Settings
 
-Requires BugKit 0.3.3 or later (pin 0.3.18 exactly, as in [CloudKit adoption](#each-apps-agent)). Place `BugKitAboutLink()`
+Requires BugKit 0.3.3 or later (pin up to the next minor from 0.4.13, as in [CloudKit adoption](#each-apps-agent)). Place `BugKitAboutLink()`
 in a Settings `List` or `Form` inside the app's `NavigationStack`. It opens the
 shared `BugKitAboutView`: app name, version (build), short commit linked to GitHub, and repository link.
 The same view supports iOS, macOS and watchOS. For a custom navigation label or a sheet, present

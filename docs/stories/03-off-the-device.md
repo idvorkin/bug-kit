@@ -482,3 +482,47 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
   any other error not in the per-record list
 - **Then:** the queue stops as before (`bug_delivery_stopped`, or a retry for the errors CloudKit says to retry),
   nothing is marked skipped, and every report is sent once the problem is fixed.
+
+---
+
+### Fewer releases, and one move for every app
+
+- **Summary:** Scripts run from one place, tags come at most daily and only for library changes, and one command moves
+  every app onto a release (technical)
+- **From:** the bug-kit review of 2026-12-14, finding 7 (fifteen tags in nine days, four with no library change;
+  seven apps on five pins), approved by Igor the same day. Spec:
+  [2026-12-14-release-churn-design.md](../superpowers/specs/2026-12-14-release-churn-design.md); the policy is in
+  [docs/ops/releasing.md](../ops/releasing.md).
+- **Issues:** bug-unc
+- **Status:** `scripts/bump-apps.py`, verified on the host by `scripts/tests/test_bump_apps.py` (throwaway app repos
+  and tag), and `scripts/bugkit-scripts.sh` with `scripts/VERSION`, by `scripts/tests/test_bugkit_scripts.py`. No app
+  has switched its build phases or pins yet: that is each app's follow-up.
+
+#### Use Case:
+- **As the** agent who keeps seven apps on BugKit
+- **I want** a script fix to reach every app without a release, and a release to reach every app with one command
+- **so that** BugKit is not tagged for nothing and the apps stop drifting onto different pins
+
+#### Acceptance Criteria:
+- **Scenario:** A script change
+- **Given:** a fix to a shared script merges, and an app's build phase finds its scripts through `bugkit-scripts.sh`
+- **Then:** the app's next build on the Mac runs the fixed script, with no tag and no pin bump; a clone older than the
+  script version the app asks for fails the build saying to pull.
+
+- **Scenario:** A release
+- **Given:** a tag `v0.4.14`
+- **When:** `scripts/bump-apps.py 0.4.14` runs
+- **Then:** it lists the pin and lockfile files it would change on each app's default branch and writes nothing; with
+  `--apply` each app gets a fresh worktree from its default branch with a `bugkit-0.4.14` branch whose pin and lockfile
+  name that tag, other packages untouched, nothing pushed, and the app's own checkout untouched even when dirty or on a
+  feature branch; an app whose branch already exists or whose commit fails is named, the rest still run, and the run
+  exits 1. An unknown or empty `--only` name exits 2.
+
+- **Scenario:** Pins and lockfiles it must not get wrong (bug-n78, 0fs, ubi, rvk, 0ok, 9s1, iv5)
+- **Given:** a project.yml whose BugKit entry puts its version before `url:` (also inline and quoted), a following
+  package in the same order, a sibling plain Xcode project with its own lockfile, and a `Package.swift` whose resolve
+  could land on a newer patch
+- **When:** the bump runs
+- **Then:** only BugKit's entry moves; only the generated project's lockfile is edited; a resolve that does not land on
+  the release commits nothing for that app; the plan and the worktree come from one commit, named in the output; a
+  preview does not fetch.
