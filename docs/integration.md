@@ -658,6 +658,12 @@ retries still need a later app execution opportunity. A failed save that never s
 guaranteed to reach the Mac while the app remains suspended. Test that case on the device; do not infer it from
 a local success message.
 
+Reports iCloud confirmed are pruned on the device after 30 days: call `await delivery.pruneDelivered()` at launch
+(`olderThanDays:` changes the age). Each one's folder, index line and `sent/` marker go, and the launch logs one
+`bug_reports_pruned` line (count, bytes), also when nothing went. A report not confirmed (pending, failed, skipped,
+saved before opt-in) is kept at any age; the log retention then frees the session logs no remaining report names
+(bead bug-4w0).
+
 Missing evidence stays local and logs `bug_delivery_pending`, without keeping retries alive; the next `start()`
 or save tries again. Evidence that can never be staged (over the limits below, or a path outside the store) is
 given up on once: the outbox writes `skipped/<id>.json` with the reason, logs `bug_delivery_skipped`, and no
@@ -751,7 +757,11 @@ existing local folders.
 
 Reports use private `BugKitReport` records keyed by UUID, with `bundle` (String), `reportedAt` (Date), `payload`
 (Asset). The reader paginates, skips complete local folders, and atomically installs report/evidence/length
-manifests. Cloud records are retained. Download folders and local receipt files are retained too; do not delete
+manifests. Each poll asks only for records created since the last poll that finished without a failure, less an
+hour (`listed-through.txt` in the inbox; bead bug-4w0); the first poll asks for all. That needs a **queryable index
+on the record type's creation time** (`___createTime`, set in the CloudKit Console for each environment); without
+it CloudKit refuses the query, and the reader lists every record as before and logs
+`cloudkit_query_by_date_unavailable` once per poll. Cloud records are retained. Download folders and local receipt files are retained too; do not delete
 them as routine cleanup or old reports will download again. The same seen-store delivery ledger deduplicates
 CloudKit and device pulls by app bundle + report UUID; existing inbox history also recovers receipts after a
 lost seen-store write. An inbox-write failure retries that handoff without creating another tracker issue.

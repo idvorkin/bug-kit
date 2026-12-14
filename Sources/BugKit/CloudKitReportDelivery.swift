@@ -32,6 +32,12 @@
 
     /// One upload pass; start() also handles retries after transient failures. Returns uploads this pass.
     @discardableResult public func flush() async throws -> Int { try await outbox.flush() }
+
+    /// Deletes the folders and index lines of reports iCloud confirmed and that were saved more than `days` ago;
+    /// unconfirmed reports stay at any age (bug-4w0). Logs `bug_reports_pruned`. Call at launch.
+    @discardableResult public func pruneDelivered(olderThanDays days: Double = 30) async -> Int {
+      await outbox.pruneDelivered(olderThan: days * 86_400)
+    }
   }
 
   /// Require the specific server save acknowledgment, not just successful operation completion.
@@ -227,8 +233,18 @@
     }
 
     func reports() async throws -> [CloudReportRecord] {
+      try await reports(matching: NSPredicate(value: true))
+    }
+
+    /// bug-4w0: needs a queryable index on the record type's creation time; without one CloudKit refuses the query,
+    /// and the inbox lists everything instead.
+    func reports(uploadedSince since: Date) async throws -> [CloudReportRecord] {
+      try await reports(matching: NSPredicate(format: "creationDate > %@", since as NSDate))
+    }
+
+    private func reports(matching predicate: NSPredicate) async throws -> [CloudReportRecord] {
       let database = container.privateCloudDatabase
-      let query = CKQuery(recordType: "BugKitReport", predicate: NSPredicate(value: true))
+      let query = CKQuery(recordType: "BugKitReport", predicate: predicate)
       guard
         var page = try await initialCloudReportPage({
           try await database.records(matching: query, desiredKeys: ["bundle"], resultsLimit: 100)

@@ -249,6 +249,53 @@ actor CloudReportOutbox: BugReportDelivery {
     return ids
   }
 
+  /// bug-4w0: reports whose upload the server confirmed (`sent/<id>.json`) and that were saved more than `age` ago
+  /// lose their folder, their index line and their marker. Nothing unconfirmed goes, at any age. Logs one
+  /// `bug_reports_pruned` line (count, bytes), also when nothing went. Returns the count.
+  @discardableResult
+  func pruneDelivered(olderThan age: TimeInterval, now: Date = Date()) -> Int {
+    let fm = FileManager.default
+    let reports: [BugReport]
+    do { reports = try store.readAll().reports } catch {
+      logger("error", ["where": "bug_reports_prune", "message": .string("\(error)")])
+      return 0
+    }
+    var old: [BugReport] = []
+    for report in reports where now.timeIntervalSince(report.reportedAt) > age {
+      if fm.fileExists(atPath: sent.appendingPathComponent(report.id.uuidString + ".json").path) { old.append(report) }
+    }
+    var bytes = 0
+    var gone = Set<UUID>()
+    for report in old {
+      if !report.folder.isEmpty, !report.folder.contains(".."), report.folder.hasPrefix("bugs/") {
+        let folder = store.documents.appendingPathComponent(report.folder, isDirectory: true)
+        bytes += Self.size(of: folder)
+        if fm.fileExists(atPath: folder.path) {
+          do { try fm.removeItem(at: folder) } catch {
+            logger("error", ["where": "bug_reports_prune", "message": .string("\(error)")])
+            continue
+          }
+        }
+      }
+      gone.insert(report.id)
+    }
+    var count = 0
+    do { count = try store.removeReports(gone) } catch {
+      logger("error", ["where": "bug_reports_prune", "message": .string("\(error)")])
+    }
+    for id in gone { try? fm.removeItem(at: sent.appendingPathComponent(id.uuidString + ".json")) }
+    logger("bug_reports_pruned", ["count": .int(count), "bytes": .int(bytes), "transport": "cloudkit"])
+    return count
+  }
+
+  private static func size(of folder: URL) -> Int {
+    let keys: [URLResourceKey] = [.fileSizeKey]
+    guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { return 0 }
+    var total = 0
+    for case let url as URL in walk { total += (try? url.resourceValues(forKeys: Set(keys)).fileSize) ?? 0 }
+    return total
+  }
+
   private var pending: URL { root.appendingPathComponent("pending") }
   private var sent: URL { root.appendingPathComponent("sent") }
   /// Give-up markers: `skipped/<id>.json` for a report whose evidence can never be staged (over the limits, or a
@@ -417,14 +464,38 @@ struct CloudReportAsset: Sendable {
 protocol CloudReportSource: Sendable {
   func accountID() async throws -> String
   func reports() async throws -> [CloudReportRecord]
+  /// bug-4w0: only the records uploaded after `since`. Throws when the container cannot answer by upload time.
+  func reports(uploadedSince since: Date) async throws -> [CloudReportRecord]
   func asset(for id: UUID) async throws -> CloudReportAsset
+}
+
+extension CloudReportSource {
+  func reports(uploadedSince since: Date) async throws -> [CloudReportRecord] { try await reports() }
 }
 
 /// Shared receiver engine; a successful query alone is not delivery. Complete evidence must reach disk.
 actor CloudReportInbox {
   let source: any CloudReportSource
   let logger: BugLogger
-  init(source: any CloudReportSource, logger: @escaping BugLogger) { self.source = source; self.logger = logger }
+  let now: @Sendable () -> Date
+  /// How far before the last good poll a poll asks from (bug-4w0): clocks and CloudKit's indexing are not exact.
+  static let margin: TimeInterval = 3_600
+  init(source: any CloudReportSource, logger: @escaping BugLogger, now: @escaping @Sendable () -> Date = Date.init) {
+    self.source = source; self.logger = logger; self.now = now
+  }
+
+  /// bug-4w0: the records uploaded since the last poll that finished without a failure, less the margin; all of them
+  /// on the first poll, or when the container cannot answer by upload time (logged once per poll).
+  private func listed(inbox: URL) async throws -> [CloudReportRecord] {
+    let mark = inbox.appendingPathComponent("listed-through.txt")
+    guard let text = try? String(contentsOf: mark, encoding: .utf8),
+      let last = BugReport.parseDate(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    else { return try await source.reports() }
+    do { return try await source.reports(uploadedSince: last.addingTimeInterval(-Self.margin)) } catch {
+      logger("cloudkit_query_by_date_unavailable", ["message": .string("\(error)")])
+      return try await source.reports()
+    }
+  }
 
   func download(to inbox: URL) async throws -> Int {
     let account = try await source.accountID()
@@ -435,9 +506,10 @@ actor CloudReportInbox {
     } else {
       try Data(account.utf8).write(to: binding, options: .atomic)
     }
+    let started = now()
     var count = 0
     var failure: (any Error)?
-    for record in try await source.reports() {
+    for record in try await listed(inbox: inbox) {
       guard record.error == nil, let id = UUID(uuidString: record.name), let bundle = record.bundle else {
         failure = record.error ?? CloudDeliveryError.invalidPayload
         var fields: [String: JSONValue] = ["reason": "listing failed or record metadata is invalid"]
@@ -467,6 +539,9 @@ actor CloudReportInbox {
     }
     // Valid reports still arrive in the same poll even when another report is malformed/unavailable.
     if let failure { throw failure }
+    // Only a poll with no failure moves the point the next one asks from.
+    try? Data(BugReport.formatDate(started).utf8)
+      .write(to: inbox.appendingPathComponent("listed-through.txt"), options: .atomic)
     return count
   }
 }
