@@ -86,7 +86,9 @@ calling recipes must not add a second signing lock around them. The unsigned rea
 If build output contains **No Accounts** or **Failed to load credentials**, the guard returns 78 even if
 the command reports success (one exception: "Failed to load credentials" in a keyed build that succeeded, [below](#signing-on-a-locked-mac-with-a-key)). Stop, tell the person, and never retry or install automatically. The person
 must unlock and check **Xcode › Settings › Accounts**; sign in again only if needed, then explicitly
-request a new guarded attempt. Other build failures keep their original nonzero exit status.
+request a new guarded attempt. The guard's message also says what to change: an unkeyed build should sign with the
+App Store Connect key ([below](#every-signing-build-uses-the-key-story-029)); a keyed build should check the key's role.
+Other build failures keep their original nonzero exit status.
 
 The display assertion prevents automatic display sleep; it cannot override a person manually locking
 the screen during a build. Leave the Mac unlocked until signing finishes. Host checks use fake ioreg,
@@ -121,7 +123,9 @@ Since 2026-12-14 the guard adds the key itself: when a build command passes `-al
 and names no `-authenticationKey*` flag, the guard loads the key (`scripts/asc-key.sh`: `ASC_KEY_ID`,
 `ASC_ISSUER_ID` and `ASC_KEY_PATH` in the environment, else `~/.config/bug-kit/asc-key.local`, KEY=value lines,
 mode 0600) and puts the three flags right after `-allowProvisioningUpdates`. It says
-`signing_guard: provisioning with the App Store Connect key` and never prints the values. So every app's device
+`signing_guard: provisioning with the App Store Connect key, not Xcode's Apple ID` and never prints the values: it
+replaces them with `<redacted>` in the build's output (Xcode echoes its command line), so logs and callers never see
+them. So every app's device
 recipe and `deploy-all.sh` sign with the key once the Mac has that file, with no change to the recipe; a build that
 passes its own key (`ota-build.sh`, an app's `ota`/`testflight`) is left as it is. Without a usable key nothing
 changes. `BUGKIT_ASC_KEY=0` turns it off for one build, for the case that really needs the account (signing in again,
