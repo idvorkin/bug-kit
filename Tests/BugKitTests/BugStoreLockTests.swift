@@ -6,8 +6,8 @@
   @testable import BugKit
 
   // bug-3zg: the index is shared by every process on the device that saves reports (an app and its extensions). A
-  // rewrite (the prune's removeReports) and an append from another process take one lock, a file lock on
-  // bugs.jsonl.lock beside the index, so neither loses the other's line. The other process here is a small Python
+  // rewrite (the prune's removeReports), the app's take of an extension's index (bug-e83) and an append from another
+  // process take one lock, a file lock on bugs.jsonl.lock beside the index, so none loses another's line. The other process here is a small Python
   // program that takes that lock the way BugKit does; each test orders the two processes by the lines they print,
   // never by waiting, and fails every run without the lock.
 
@@ -17,12 +17,14 @@
     private let input = Pipe()
     private let output = Pipe()
     private var buffer = Data()
+    private let exited = DispatchSemaphore(value: 0)
 
     init(_ script: String, _ arguments: [String]) throws {
       process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
       process.arguments = ["python3", "-c", script] + arguments
       process.standardInput = input
       process.standardOutput = output
+      process.terminationHandler = { [exited] _ in exited.signal() }
       try process.run()
     }
 
@@ -42,8 +44,10 @@
 
     func send(_ text: String) { input.fileHandleForWriting.write(Data((text + "\n").utf8)) }
 
+    /// Waits for it to exit. Not `waitUntilExit`, which spins the calling thread's run loop: on the main thread inside
+    /// a test it can miss the exit and wait for ever.
     func finish() -> Int32 {
-      process.waitUntilExit()
+      exited.wait()
       return process.terminationStatus
     }
   }
@@ -83,6 +87,21 @@
     with open(index + ".tmp", "wb") as f:
         f.write(kept)
     os.replace(index + ".tmp", index)
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    """
+
+  /// An append another BugKit process has begun: under the lock it opens the index, says `opened`, waits for `go`,
+  /// then writes its line through what it opened and lets go.
+  private let appendHeldOpen = """
+    import fcntl, os, sys
+    lock, index, line = sys.argv[1:4]
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    out = os.open(index, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    print("opened", flush=True)
+    sys.stdin.readline()
+    os.write(out, (line + "\\n").encode())
+    os.close(out)
     fcntl.flock(fd, fcntl.LOCK_UN)
     """
 
@@ -142,5 +161,42 @@
     #expect(other.finish() == 0)
     #expect(waited)
     #expect(try store.readAll().reports.map(\.id) == [first.id, second.id])
+  }
+
+  /// What the adoption test's lock-wait seam saw, read back after the take.
+  private final class Waited: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var get: Bool { lock.withLock { value } }
+  }
+
+  // bug-e83: the app's take moves an extension's index aside. An append the extension opened before the move would
+  // write into the aside index after the take read it, and the aside is then deleted; the move takes the same lock.
+  @Test func anExtensionsAppendOpenAcrossTheTakeIsNotLost() async throws {
+    let root = try storeRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let shared = BugStore(documents: root.appendingPathComponent("bugkit-share"))
+    let first = report("saved before the take")
+    try shared.append(first)
+    let theirs = report("saved by the extension during the take")
+    let other = try OtherProcess(
+      appendHeldOpen, [shared.lockFile.path, shared.index.path, String(decoding: try theirs.jsonLine(), as: UTF8.self)])
+    #expect(other.line() == "opened")
+    // It holds the lock with the index open: the take must wait for its line, not move the file from under it.
+    let waited = Waited()
+    shared.onLockWait = {
+      waited.set()
+      other.send("go")
+    }
+    let info = BugAppInfo(app: "Demo", bundle: "com.example.demo", build: "1", commit: "fixture", device: "synthetic")
+    let writer = BugReportWriter(
+      store: BugStore(documents: root.appendingPathComponent("app")), info: info, logger: { _, _ in })
+    let taken = await writer.adopt(from: shared)
+    if !waited.get { other.send("go") }
+    #expect(other.finish() == 0)
+    #expect(waited.get)
+    let kept = Set(taken.map(\.id)).union(try shared.readAll().reports.map(\.id))
+    #expect(kept == [first.id, theirs.id])
   }
 #endif

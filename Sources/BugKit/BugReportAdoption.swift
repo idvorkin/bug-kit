@@ -9,8 +9,9 @@ extension BugReportWriter {
   /// (the listener files by bundle) and keeps the extension's bundle as `context["extension"]`. Its files and session
   /// log are copied into a new folder in this store. A report this store already holds is not added again.
   ///
-  /// The source's `bugs.jsonl` is first moved aside into a sibling folder with one atomic rename, so an extension
-  /// saving meanwhile starts a fresh index; an index left aside by a take that was killed is finished first. Report
+  /// The source's `bugs.jsonl` is first moved aside into a sibling folder with one atomic rename, under the index lock
+  /// every append holds (bug-e83), so an extension saving meanwhile either finishes its line first or starts a fresh
+  /// index; an index left aside by a take that was killed is finished first. Report
   /// folders, `logs/` and `bugs-auto.json` (its rate-limit state) stay in the live store, so a running extension keeps
   /// writing its session log and its window holds across takes. Each report's files and log are copied from the live
   /// store, and its folder there is deleted once this store holds it; the aside index is then deleted. An aside
@@ -34,7 +35,7 @@ extension BugReportWriter {
       do {
         try fm.createDirectory(at: aside, withIntermediateDirectories: true)
         staged.append(aside)
-        try fm.moveItem(at: source.index, to: BugStore(documents: aside).index)
+        try source.moveIndex(to: BugStore(documents: aside).index)
       } catch {
         logger("error", ["where": "bug_adopt_move", "message": .string("\(error)")])
       }
