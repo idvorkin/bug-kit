@@ -8,12 +8,15 @@ Part of the [BugKit stories](README.md).
 
 - **Summary:** One report format in every app (technical)
 - **From:** the bug-kit proposal; EA and CG `bugs.jsonl`; MM `report.json`
-- **Issues:** #6
+- **Issues:** #6, bug-r53
 - **Status:** `BugReport` and `BugStore`, verified on the host by:
   - `reportRoundTripsThroughItsLine`;
   - `lineUsesTheFixedSnakeCaseKeys`, which also checks that a note with a newline stays one line;
   - `reportedAtKeepsMillisecondsAndReadsTheOlderWholeSecondForm`;
   - `readAllCountsLinesItCannotRead`;
+  - bug-r53: `readAllSkipsALineThatIsNotUTF8AndLogsTheCount` and `appendAfterATornLastLineStartsANewLine`: one
+    line with bytes that are not UTF-8 costs only that line, and a report saved after a torn last line starts a line
+    of its own;
   - the `device` model by `DeviceModelTests` (bug-kit#6, from MM): a Mac reads `hw.model`, not "arm64". A device
     still has not checked it;
   - `commit` from a build with uncommitted changes ends in `-dirty`: the `BUGKIT_COMMIT` recipe in the README and
@@ -44,6 +47,16 @@ Part of the [BugKit stories](README.md).
 - **Scenario:** An older line
 - **Given:** `bugs.jsonl` also holds an older app's line, or a torn one
 - **Then:** reading skips it and counts it, and the listener logs it as `line_unreadable`. It is never fatal.
+
+- **Scenario:** A write cut short
+- **Given:** a save was cut off (a full disk) inside a character, so the last line is torn, has bytes that are not
+  UTF-8 and no newline
+- **When:** the app saves its next report, and later reads the index
+- **Then:**
+  - the next report starts on a line of its own, so it is read;
+  - only the torn line is skipped; every other report is still read, so adoption, cloud delivery and log pruning
+    go on;
+  - the read logs `bug_index_lines_skipped` with the `count` of lines it skipped.
 
 ---
 
@@ -114,6 +127,7 @@ Part of the [BugKit stories](README.md).
   - `oldLogsGoExceptOnesAReportNames`;
   - `pruningLogsALineEvenWhenNothingGoes`;
   - `anUnreadableIndexPrunesNothing`;
+  - `aLineThatIsNotUTF8StillKeepsItsLogAndPruningGoesOn` (bug-r53);
   - `retentionKeepsTheBoundary`.
 
 #### Use Case:
@@ -132,6 +146,10 @@ Part of the [BugKit stories](README.md).
 - **Scenario:** An index it cannot read
 - **Given:** `bugs.jsonl` exists but cannot be read
 - **Then:** nothing is deleted, and the log has an `error` saying so
+
+- **Scenario:** One line that is not UTF-8
+- **Given:** one report's line holds bytes that are not UTF-8, and names a log
+- **Then:** that log is still kept, and old logs no report names are still pruned
 
 ---
 

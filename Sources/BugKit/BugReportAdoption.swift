@@ -52,7 +52,7 @@ extension BugReportWriter {
     }
     // Without this store's index nothing tells a report already taken, so every aside waits for the next take.
     var held: Set<UUID>
-    do { held = Set(try store.readAll().reports.map(\.id)) } catch {
+    do { held = Set(try store.readAll(logger: logger).reports.map(\.id)) } catch {
       logger("error", ["where": "bug_adopt_held", "message": .string("\(error)")])
       return []
     }

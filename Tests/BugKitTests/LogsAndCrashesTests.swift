@@ -93,10 +93,30 @@ private final class Events: @unchecked Sendable {
   let docs = try tempDir()
   defer { try? FileManager.default.removeItem(at: docs) }
   let store = BugStore(documents: docs)
-  try Data([0xFF, 0xFE, 0x00]).write(to: store.index)  // not UTF-8
+  try FileManager.default.createDirectory(at: store.index, withIntermediateDirectories: true)  // cannot be read
   let events = Events()
   #expect(store.pruneLogs(logger: events.logger).isEmpty)
   #expect(events.names == ["error"])
+}
+
+// bug-r53: bytes that are not UTF-8 in one report's note cost nothing: its log is still kept, and pruning goes on.
+@Test func aLineThatIsNotUTF8StillKeepsItsLogAndPruningGoesOn() throws {
+  let docs = try tempDir()
+  defer { try? FileManager.default.removeItem(at: docs) }
+  let store = BugStore(documents: docs)
+  let logs = docs.appendingPathComponent("logs")
+  try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+  let old = Date(timeIntervalSince1970: 1_000)
+  for name in ["named.jsonl", "loose.jsonl"] {
+    let url = logs.appendingPathComponent(name)
+    try Data("{}\n".utf8).write(to: url)
+    try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+  }
+  try (Data(#"{"note":"caf"#.utf8) + Data([0xC3, 0xFF]) + Data(#"","log":"logs/named.jsonl"}"#.utf8) + Data([0x0A]))
+    .write(to: store.index)
+  let events = Events()
+  #expect(store.pruneLogs(logger: events.logger) == ["loose.jsonl"])
+  #expect(events.names == ["logs_pruned"])
 }
 
 @Test func retentionKeepsTheBoundary() {
