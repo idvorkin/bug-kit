@@ -562,7 +562,7 @@ UDIDs, emails or account identifiers.
    environment: Xcode-installed debug builds use Development; TestFlight and App Store builds use Production,
    so deploy the schema before using them.
 4. Retain **one delivery actor per store** for the app's lifetime and pass it to the reporter (or directly to
-   `BugReportWriter`). Use the exact same store, including its App Group Documents path when applicable:
+   `BugReportWriter`). Use the exact same store, including its App Group Documents path when applicable. `BugKit.start(cloudKitContainer:)` does all of this for an iOS app; the first snippet is the hand-wired form:
 
 ```swift
 let delivery = CloudKitReportDelivery(
