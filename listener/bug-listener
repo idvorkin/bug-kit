@@ -868,12 +868,14 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
             if ref:
                 app_refs[key] = (rec, ref)
                 continue
+            if a["tracker"].get("kind") != "github":
+                continue
             stop = filer.check(a, rec)
             if stop is not None and stop[0] == "error":
                 summary["errors"] += 1
                 log("baseline_deferred", reason="tracker_lookup", **ctx)
                 return
-            if stop is None and a["tracker"].get("kind") == "github":
+            if stop is None:
                 unfiled.add(key)
         for key, (rec, ref) in app_refs.items():
             record_app_receipt(a, rec, key, ref, seen)

@@ -1626,3 +1626,24 @@ def test_beads_created_in_this_poll_is_known_without_another_lookup(listener_sta
     assert filer.check(a, rec) is None
     assert filer.file(a, rec, "A", {"type": "iPhone", "model": "phone"}, listener_state) == ("filed", "app-9")
     assert filer.check(a, rec) == ("already_filed", "app-9")
+
+
+def test_beads_first_contact_baselines_without_running_bd(mac_fixture, monkeypatch):
+    cfg, root, _ = mac_fixture
+    cfg["apps"][0]["tracker"] = {"kind": "beads"}
+    cfg["apps"][0]["repo"] = str(root)
+    write_mac_report(root)
+    write_mac_report(root, note="another")
+    monkeypatch.setattr(bl, "Filer", bl.Filer)
+    bd_calls = []
+    real_run = bl.run
+
+    def fake_run(cmd, **kwargs):
+        if cmd[:1] == ["bd"]:
+            bd_calls.append(cmd)
+            return 1, "", "dolt is locked"
+        return real_run(cmd, **kwargs)
+    monkeypatch.setattr(bl, "run", fake_run)
+    result = bl.poll(cfg, False)  # first contact, no backfill
+    assert result["baselined"] == 2 and result["errors"] == 0 and result["filed"] == 0
+    assert bd_calls == []
