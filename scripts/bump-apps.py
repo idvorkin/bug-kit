@@ -122,7 +122,7 @@ def apply(repo: Path, name: str, ref: str, version: str, changes: dict[str, str]
     parent = Path(os.environ["BUG_KIT_BUMP_DIR"]) if os.environ.get("BUG_KIT_BUMP_DIR") else \
         Path(tempfile.mkdtemp(prefix=f"bugkit-{version}-"))
     tree = parent / name
-    git(repo, "worktree", "add", "-q", "-b", branch, str(tree), ref)
+    git(repo, "worktree", "add", "-q", "--no-track", "-b", branch, str(tree), ref)
     for path, text in changes.items():
         (tree / path).write_text(text)
     staged = list(changes)
@@ -159,7 +159,12 @@ def main() -> int:
         parser.error(f"not in {config}: {', '.join(unknown)}")
     failed = False
     for app in apps:
-        if only is not None and app["name"] not in only or not app.get("repo"):
+        if only is not None and app["name"] not in only:
+            continue
+        if not app.get("repo"):
+            if only is not None:
+                print(f"== {app['name']}: skipped, no repo in {config}")
+                failed = True
             continue
         repo = Path(app["repo"]).expanduser()
         if not (repo / ".git").exists():
@@ -172,6 +177,10 @@ def main() -> int:
             changes = plan(repo, ref, args.version, revision, args.pin)
             if not changes:
                 print(f"== {app['name']}: {ref} already on {args.version} (or no BugKit pin found)")
+                continue
+            if all(Path(p).name == "Package.resolved" for p in changes):
+                print(f"== {app['name']}: no BugKit pin found in {ref} (only its Package.resolved would change)")
+                failed = True
                 continue
             print(f"== {app['name']}: {ref}: " + ", ".join(sorted(changes)))
             if args.apply and not apply(repo, app["name"], ref, args.version, changes):

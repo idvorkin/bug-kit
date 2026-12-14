@@ -41,7 +41,8 @@ app's PR merges. An app whose branch already exists, or whose commit fails, is n
 Lockfiles: beside a `Package.swift` pin the script runs `swift package resolve`, so `Package.resolved` is SwiftPM's
 own. Where the pin is only in an XcodeGen `project.yml`, it sets BugKit's version and revision in the workspace's
 `Package.resolved` and drops its stale `originHash`; the app's first build rewrites that lockfile, to commit in the
-same PR.
+same PR. A lockfile is never bumped alone: an app whose pin is in neither file (a plain Xcode project, say) is
+reported as "no BugKit pin found" and the run exits 1.
 
 ## Scripts from one place
 

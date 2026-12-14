@@ -176,3 +176,34 @@ def test_a_missing_checkout_tag_or_unknown_app_is_reported(tmp_path):
     assert bump(env, "latest").returncode == 2
     typo = bump(env, "0.4.14", "--only", "demo,contex-grabber")
     assert typo.returncode == 2 and "contex-grabber" in typo.stderr
+
+
+def test_the_bump_branch_does_not_track_the_apps_main(tmp_path):
+    _, app, env = setup(tmp_path)
+    assert bump(env, "0.4.14", "--only", "demo", "--apply").returncode == 0
+    upstream = subprocess.run(["git", "-C", str(app), "rev-parse", "--abbrev-ref", "bugkit-0.4.14@{upstream}"],
+                              capture_output=True, text=True)
+    assert upstream.returncode != 0, upstream.stdout
+
+
+def test_an_app_whose_only_bugkit_mention_is_a_lockfile_is_not_bumped(tmp_path):
+    _, app, env = setup(tmp_path)
+    seed = tmp_path / "seed"
+    git(seed, "rm", "-q", "ios/project.yml", "Package.swift")
+    git(seed, "commit", "-q", "-m", "pin lives in a plain Xcode project")
+    git(seed, "push", "-q", str(tmp_path / "origin.git"), "main")
+    for args in (("0.4.14", "--only", "demo"), ("0.4.14", "--only", "demo", "--apply")):
+        out = bump(env, *args)
+        assert out.returncode == 1, out.stdout + out.stderr
+        assert "demo: no BugKit pin found" in out.stdout
+    assert git(app, "branch", "--list", "bugkit-0.4.14") == ""
+    assert not (tmp_path / "bumps").exists()
+
+
+def test_an_only_app_with_no_repo_is_reported(tmp_path):
+    _, _, env = setup(tmp_path)
+    config = json.loads(Path(env["BUG_KIT_CONFIG"]).read_text())
+    config["apps"].append({"name": "listener-only"})
+    Path(env["BUG_KIT_CONFIG"]).write_text(json.dumps(config))
+    out = bump(env, "0.4.14", "--only", "listener-only")
+    assert out.returncode == 1 and "listener-only: skipped, no repo" in out.stdout
