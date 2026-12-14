@@ -110,8 +110,9 @@ statuses=("${PIPESTATUS[@]}")
 # "Failed to load credentials" on a locked Mac while the key does the work (proved 2026-12-01: a locked keyed export
 # succeeded and the account was still there after the unlock), so for a keyed build that message alone is noise: only
 # "No Accounts", or "Failed to load credentials" in a build that failed on signing (one of Xcode's own error lines about a
-# profile, a signing certificate, a development team or an account, not any error that mentions those words), stops it. A keyed build that failed to compile on a locked
-# Mac also logs the credentials line; it keeps its own exit status, since it can be fixed and built again.
+# profile, a signing certificate, a development team or an account, not any error that mentions those words), stops it.
+# A keyed build that failed to compile on a locked Mac also logs the credentials line; it keeps its own exit status,
+# since it can be fixed and built again.
 account_lost=0
 signing_error="error: (exportArchive: )?(No Accounts|There are no accounts registered|No account for team|No profiles for|No signing certificate|Provisioning profile|Failed to create provisioning profile|.*requires a provisioning profile|Signing for|.*requires a development team)"
 if grep -qi 'No Accounts' "$build_log"; then
