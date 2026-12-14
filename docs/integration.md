@@ -18,11 +18,48 @@
    This marks uncommitted builds `-dirty`. `deploy-all.sh` supports `"BUGKIT_COMMIT={describe}"` in
    `build.settings`. Without a supplied value, reports say "unknown".
 
-3. At launch:
-   - open the session log, if the app has none of its own;
-   - install crash capture;
-   - prune old logs;
-   - create one reporter with the app's hooks and options, and attach it to the root view.
+3. At launch, call `BugKit.start` once and attach its reporter to the root view (bead bug-buu). In that one call it
+   opens the session log (or takes the app's own, `log:`), installs crash capture, prunes logs older than 30 days
+   except reported ones, makes iCloud delivery for `cloudKitContainer:` and records its opt-in boundary before any
+   report can be saved, makes the reporter, and starts delivery at launch and again at every foreground. Its hooks
+   arrive already wired to the log; the closure adds the app's own. `.bugReporting` runs the simulator launch hooks
+   once. A second call returns the first session. The launch log gets one `bugkit_start` line.
+
+```swift
+@main
+struct MyApp: App {
+  @StateObject private var model: AppModel
+  private let bugs: BugKitSession
+
+  init() {
+    let model = AppModel()
+    var options = BugReporterOptions()
+    options.dictation = true
+    options.launchHookPrefix = "APP"
+    let bugs = BugKit.start(prefix: "app", options: options, cloudKitContainer: "iCloud.com.example.BugKitReports") {
+      hooks, log in
+      hooks.screen = { model.screenName }
+      hooks.context = { ["screen": .string(model.screenName)] }
+      hooks.microphoneBusy = { model.inCall }
+    }
+    model.log = bugs.log
+    self.bugs = bugs
+    _model = StateObject(wrappedValue: model)
+  }
+
+  var body: some Scene {
+    WindowGroup { ContentView().environmentObject(model).bugReporting(bugs.reporter) }
+  }
+}
+```
+
+`Tests/Adoption/StartAdoption.swift` compiles this shape against the iOS SDK.
+
+**Deprecated for iOS apps: wiring the steps by hand.** The example below opens the log, installs crash capture,
+prunes, and makes the reporter one by one. It still works, and the pieces stay supported for the watch, extensions
+and special cases, but an iOS app should call `BugKit.start` so every app does the same steps the same way (two apps
+never pruned, none prepared delivery before the dialog, each restarted delivery its own way). There is no compiler
+deprecation, so an app that must use a piece is not warned for it.
 
 The example below uses your app’s `AppModel` and `ContentView`; adapt the hooks to your model.
 
