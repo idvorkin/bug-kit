@@ -449,7 +449,9 @@ public struct DictationJoin: Equatable, Sendable {
       }
       let success = await work.value
       timeout.cancel()
-      if owner == generation { finishTask = nil }
+      // bug-7pv: only this finish's own task. The dictation has ended by now (`complete` or `halt` cleared it), and a
+      // new one may already have started in the gap before this resumes; that one's finish is not this one's to clear.
+      if finishTask == work { finishTask = nil }
       return success
     }
 
@@ -494,7 +496,9 @@ public struct DictationJoin: Equatable, Sendable {
     }
 
     private func complete(why: String) {
-      provider = nil; audioTask = nil; resultTask = nil; onText = nil; micTaken = false
+      // bug-7pv: a finished dictation leaves no finish behind. It ends here, before its `finish` returns, and a
+      // dictation started in between must not get this one's result back from its own Stop or Log it.
+      provider = nil; audioTask = nil; resultTask = nil; finishTask = nil; onText = nil; micTaken = false
       listening = false; starting = false; processing = false
       logger("dictation_stop", ["why": .string(why)])
       releaseHostMicrophone()

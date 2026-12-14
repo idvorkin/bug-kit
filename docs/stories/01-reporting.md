@@ -203,7 +203,8 @@ Part of the [BugKit stories](README.md).
   bug-9j5, bug-ig8, bug-14f, bug-akc; context-grabber #1592 (a dictation stopped "interrupted" seconds after the app
   came back to the front, with no reason logged); bug-vxw (#142: a device change settles with one rebuild, as
   context-grabber's call does since its #1698); bug-gpw (a rebuild took the microphone while the app held it); bug-tk1 (a stop put dictation's session back over
-  the app's call)
+  the app's call); bug-7pv (a dictation resumed as the last one ended got the old one's finish back from Log it, and
+  never stopped or handed the floor back)
 - **Status:**
   - `NoteDictation`, behind `options.dictation` (off by default: it needs the speech and microphone usage strings). Verified by typecheck.
   - `DictationText.merge` is verified on the host by `dictatedWordsGoAfterTheTypedNote`.
@@ -261,7 +262,10 @@ Part of the [BugKit stories](README.md).
     after a saved microphone fell back to Automatic), `aTakenFloorIsHandedBackOnceWhenTheFinishFails`,
     `aFloorNeverTakenIsNeverHandedBack` (a refused take, a failure before the take),
     `aFloorTakenByAnotherAppIsHandedBackAndTakenAgainOnResume`, `aReleaseHookThatStopsAgainDoesNotHandBackTwice` and
-    `anAppThatTakesButPassesNoReleaseStillDictates`. The hook's plumbing through `BugReporterHooks` is verified by the
+    `anAppThatTakesButPassesNoReleaseStillDictates`. A dictation resumed in the moment the last one ends (bug-7pv,
+    the CI flake of the resume test) stops and hands its own floor back on Log it, verified on the Mac host by
+    `aDictationStartedAsTheLastOneEndsFinishesItsOwnWords`, which resumes from the release hook to force that moment
+    every run. The hook's plumbing through `BugReporterHooks` is verified by the
     iOS typecheck; apps without it compile unchanged.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
     `DictationRules.backOnPick` and `routeChange`, verified on the host by `backOnThePickNeedsAPickTheTapLeft` and
