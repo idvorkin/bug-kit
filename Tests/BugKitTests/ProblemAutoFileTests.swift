@@ -298,7 +298,8 @@ private let problem = BugProblem(
         .report(problem: problem))
     let line = try Data(contentsOf: shared.index)
     try FileManager.default.removeItem(at: shared.index)
-    try FileManager.default.createDirectory(at: shared.index, withIntermediateDirectories: true)  // the extension's index cannot be read
+    // the extension's index cannot be read
+    try FileManager.default.createDirectory(at: shared.index, withIntermediateDirectories: true)
     let appStore = BugStore(documents: try temporaryFolder("app-unread"))
     let writer = BugReportWriter(store: appStore, info: appInfo, logger: log.logger)
     #expect(await writer.adopt(from: shared).isEmpty)
