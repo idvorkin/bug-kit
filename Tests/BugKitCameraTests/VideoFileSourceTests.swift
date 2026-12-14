@@ -48,7 +48,7 @@
     }
 
     /// Collects what the source hands on, on its own queue.
-    private final class Received: @unchecked Sendable {
+    fileprivate final class Received: @unchecked Sendable {
       private let lock = NSLock()
       private var frames: [(format: OSType, time: Double, camera: String)] = []
       private var events: [(String, [String: Any])] = []
@@ -127,15 +127,16 @@
       XCTAssertEqual(CameraSource.visible(models, modelID: { $0 }, hiding: []), models)
     }
 
-    func testANewSourceDeliversNothingAndStops() {
+    func testANewSourceOpensNothingUntilUse() {
       // No camera is opened until `use`: an app can build its source before it has permission.
-      var frames = 0
-      let source = CameraSource(queue: DispatchQueue(label: "test.frames"), options: .init(label: "test.session")) {
-        _, _, _ in frames += 1
-      }
+      let got = VideoFileSourceTests.Received()
+      let source = CameraSource(
+        queue: DispatchQueue(label: "test.frames"), options: .init(label: "test.session", event: got.log)
+      ) { got.add($0, $1, $2) }
       source.stop()
-      RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-      XCTAssertEqual(frames, 0)
+      RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+      XCTAssertEqual(got.eventList.map(\.0), [], "no camera.use or camera.format before use")
+      XCTAssertTrue(got.frameList.isEmpty)
     }
   }
 #endif

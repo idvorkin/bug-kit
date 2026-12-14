@@ -60,6 +60,7 @@
     private let sessionQueue: DispatchQueue
     private let deliver: CameraFrameHandler
     private let options: Options
+    private var observers: [NSObjectProtocol] = []
     /// The camera in use, on `sessionQueue`, so a new quality can be applied to it.
     private var device: AVCaptureDevice?
     #if os(iOS)
@@ -85,6 +86,10 @@
       }
     }
 
+    deinit {
+      for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
+
     /// The camera stopping and starting under the app (an iPad leaving the screen, another app taking the camera, a
     /// capture error), so a session log that goes quiet says why. Observers live as long as the source.
     private func logInterruptions() {
@@ -94,8 +99,8 @@
         names += [AVCaptureSession.wasInterruptedNotification, AVCaptureSession.interruptionEndedNotification]
       #endif
       let interrupted = options.interrupted, event = options.event, logger = options.logger
-      for name in names {
-        _ = center.addObserver(forName: name, object: session, queue: nil) { note in
+      observers = names.map { name in
+        center.addObserver(forName: name, object: session, queue: nil) { note in
           var fields: [String: Any] = ["event": name.rawValue]
           var reason = "runtime error"
           #if os(iOS)
