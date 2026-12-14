@@ -7,7 +7,7 @@
 
    ```yaml
    packages:
-     BugKit: { url: https://github.com/idvorkin/bug-kit, exactVersion: 0.3.18 }
+     BugKit: { url: https://github.com/idvorkin/bug-kit, minorVersion: 0.4.13 }
    targets:
      MyApp:
        dependencies: [{ package: BugKit }]
@@ -539,7 +539,7 @@ UDIDs, emails or account identifiers.
    after opt-in) and `BugKitAboutLink` are new in 0.3.3; 0.3.5 makes shake-to-report work over sheets and alerts.
    - Xcode: **File › Add Package Dependencies** → `https://github.com/idvorkin/bug-kit` → **Dependency Rule:
      Exact Version** → `0.3.18`. For an existing dependency, use the project's **Package Dependencies** tab.
-   - XcodeGen: `packages: { BugKit: { url: https://github.com/idvorkin/bug-kit, exactVersion: 0.3.18 } }`.
+   - XcodeGen: `packages: { BugKit: { url: https://github.com/idvorkin/bug-kit, minorVersion: 0.4.13 } }`.
    - SwiftPM: `.package(url: "https://github.com/idvorkin/bug-kit", exact: "0.3.18")`.
 
    Existing senders on 0.3.0–0.3.2 stay compatible: their CloudKit report format works with the updated reader,

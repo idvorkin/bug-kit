@@ -34,7 +34,7 @@ Add `https://github.com/idvorkin/bug-kit` through Xcode’s **File › Add Packa
 packages:
   BugKit:
     url: https://github.com/idvorkin/bug-kit
-    exactVersion: 0.3.18  # an exact tag, never main
+    minorVersion: 0.4.13  # up to the next minor; commit Package.resolved (docs/ops/releasing.md)
 targets:
   MyApp:
     dependencies:

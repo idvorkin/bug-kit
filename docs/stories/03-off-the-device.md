@@ -482,3 +482,36 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
   any other error not in the per-record list
 - **Then:** the queue stops as before (`bug_delivery_stopped`, or a retry for the errors CloudKit says to retry),
   nothing is marked skipped, and every report is sent once the problem is fixed.
+
+---
+
+### Fewer releases, and one move for every app
+
+- **Summary:** Scripts run from one place, tags come at most daily and only for library changes, and one command moves
+  every app onto a release (technical)
+- **From:** the bug-kit review of 2026-12-14, finding 7 (fifteen tags in nine days, four with no library change;
+  seven apps on five pins), approved by Igor the same day. Spec:
+  [2026-12-14-release-churn-design.md](../superpowers/specs/2026-12-14-release-churn-design.md); the policy is in
+  [docs/ops/releasing.md](../ops/releasing.md).
+- **Issues:** bug-unc
+- **Status:** `scripts/bump-apps.py`, verified on the host by `scripts/tests/test_bump_apps.py` (throwaway app repos
+  and tag), and `scripts/bugkit-scripts.sh` with `scripts/VERSION`, by `scripts/tests/test_bugkit_scripts.py`. No app
+  has switched its build phases or pins yet: that is each app's follow-up.
+
+#### Use Case:
+- **As the** agent who keeps seven apps on BugKit
+- **I want** a script fix to reach every app without a release, and a release to reach every app with one command
+- **so that** BugKit is not tagged for nothing and the apps stop drifting onto different pins
+
+#### Acceptance Criteria:
+- **Scenario:** A script change
+- **Given:** a fix to a shared script merges, and an app's build phase finds its scripts through `bugkit-scripts.sh`
+- **Then:** the app's next build on the Mac runs the fixed script, with no tag and no pin bump; a clone older than the
+  script version the app asks for fails the build saying to pull.
+
+- **Scenario:** A release
+- **Given:** a tag `v0.4.14`
+- **When:** `scripts/bump-apps.py 0.4.14` runs
+- **Then:** it lists each app's pin and lockfile files and writes nothing; with `--apply` each clean app gets a
+  `bugkit-0.4.14` branch whose pin and lockfile name that tag, other packages untouched, nothing pushed; an app with
+  uncommitted work is skipped and named, and the run exits 1.

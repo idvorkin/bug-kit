@@ -12,6 +12,7 @@ This folder describes how Exercise Analyzer (EA), Context Grabber's native app (
 | [signing.md](signing.md) | Keeping automatic signing working: which builds need the Xcode account, how to check, new devices, new capabilities |
 | [simulators.md](simulators.md) | Sharing simulators across repos by lock, launch hooks, privacy grants, editing preferences behind cfprefsd, erase needs shutdown |
 | [test-ladder.md](test-ladder.md) | Host, simulator and device rungs, and naming the rung |
+| [releasing.md](releasing.md) | When BugKit is tagged (library changes only, at most daily), pins up to the next minor with the lockfile, moving every app with one command, scripts from one place |
 | [crashes-and-tools.md](crashes-and-tools.md) | Symbolicating MetricKit payloads, `.ips` reports, Instruments from the command line |
 
 ## Scripts
@@ -25,6 +26,8 @@ Pulling and deployment use `~/.config/bug-kit/apps.json`, the listener's file. W
 - `scripts/ota-build.sh`: builds an app's committed HEAD and publishes it over the air; it and the other shared release scripts (signing key, build numbers) are in [deploying.md](deploying.md#over-the-air-without-an-install-ota-buildsh-and-the-shared-release-scripts).
 - `scripts/ota-watch.sh [--once] [--thread ID] <app checkout>…`: publishes each app's main with its `just ota` after its merges ([deploying.md](deploying.md#every-merge-on-builds-ota-watchsh)).
 - `scripts/whats-new.sh <out.json> --repo … --base-url …`: the What's new build phase.
+- `scripts/bump-apps.py <version> [--apply] [--only …] [--pin minor]`: moves every app's pin and lockfile onto a release ([releasing.md](releasing.md)).
+- `scripts/bugkit-scripts.sh [--min n]`: which BugKit's scripts an app runs: `$BUG_KIT`, `~/gits/bug-kit`, then the package checkout ([releasing.md](releasing.md#scripts-from-one-place)).
 
 ## Sources
 
