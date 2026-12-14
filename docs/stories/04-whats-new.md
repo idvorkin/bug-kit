@@ -186,7 +186,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Summary:** The app checks the Cockpit by itself and a small banner offers a newer build: "Build N is ready: What's new · Install"
 - **From:** Igor, 2026-12-14 ("every app should check the Cockpit for a newer build and offer to install it … that one, I can install over the web"); spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
 - **Status:**
-  - `BugKitUpdateMonitor` (Foundation: the throttle, the offer rule, dismissal, the log) and `.bugKitUpdates(…)` (the banner, iOS; nothing elsewhere). Verified on the host by `UpdateMonitorTests` (macOS, so the modifier's no-op off iOS compiles); the banner by typecheck (generic iOS, watchOS and Mac Catalyst builds). Still to do: a device check once an app with two published builds adopts it.
+  - `BugKitUpdateMonitor` (Foundation: the throttle, the offer rule, dismissal, the log) and `.bugKitUpdates(…)` (the banner, iOS; nothing elsewhere). Verified on the host by `UpdateMonitorTests` (macOS, so the modifier's no-op off iOS compiles); the banner by typecheck (generic iOS, watchOS and Mac Catalyst builds). Merged in [3fa41bd](https://github.com/idvorkin/bug-kit/commit/3fa41bd) (#190), released as v0.4.13; CI's Swift 6 iOS and watchOS compile passed. Still to do: a device check once an app with two published builds adopts it.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -239,7 +239,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Summary:** Optionally, a notification when a newer build lands while the app is in the background
 - **From:** Igor, 2026-12-14 (same request); spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
 - **Status:**
-  - `BugKitUpdateMonitor.backgroundCheck` (which build to announce, once) verified on the host by `UpdateMonitorTests`; the refresh scheduling and the notification by typecheck. Still to do: a device check (background refresh time is iOS's to give).
+  - `BugKitUpdateMonitor.backgroundCheck` (which build to announce, once) verified on the host by `UpdateMonitorTests`; the refresh scheduling and the notification by typecheck. Merged in [3fa41bd](https://github.com/idvorkin/bug-kit/commit/3fa41bd) (#190), v0.4.13; no app turns it on yet. Still to do: a device check (background refresh time is iOS's to give).
 
 #### Use Case:
 - **As someone** who leaves an app in the background for days
