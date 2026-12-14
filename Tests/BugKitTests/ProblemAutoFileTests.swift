@@ -297,12 +297,14 @@ private let problem = BugProblem(
       await BugAutoReporter(writer: BugReportWriter(store: shared, info: extensionInfo, logger: log.logger))
         .report(problem: problem))
     let line = try Data(contentsOf: shared.index)
-    try Data([0xFF, 0xFE, 0x0A]).write(to: shared.index)  // not UTF-8: the extension's index cannot be read
+    try FileManager.default.removeItem(at: shared.index)
+    try FileManager.default.createDirectory(at: shared.index, withIntermediateDirectories: true)  // the extension's index cannot be read
     let appStore = BugStore(documents: try temporaryFolder("app-unread"))
     let writer = BugReportWriter(store: appStore, info: appInfo, logger: log.logger)
     #expect(await writer.adopt(from: shared).isEmpty)
     let aside = try #require(try asides(in: group).first)
     // Nor is the app's own index: without it nothing tells a report already taken.
+    try FileManager.default.removeItem(at: aside.appendingPathComponent("bugs.jsonl"))
     try line.write(to: aside.appendingPathComponent("bugs.jsonl"))
     try FileManager.default.createDirectory(at: appStore.index, withIntermediateDirectories: true)
     #expect(await writer.adopt(from: shared).isEmpty)

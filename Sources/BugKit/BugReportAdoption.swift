@@ -14,8 +14,8 @@ extension BugReportWriter {
   /// folders, `logs/` and `bugs-auto.json` (its rate-limit state) stay in the live store, so a running extension keeps
   /// writing its session log and its window holds across takes. Each report's files and log are copied from the live
   /// store, and its folder there is deleted once this store holds it; the aside index is then deleted. An aside
-  /// index is kept for the next take when it cannot be read, a line in it is skipped, this store's own index cannot be
-  /// read, or a report in it is not written here; a report already held is skipped then, so none is lost and none is taken twice. Takes in
+  /// index is kept for the next take when it cannot be read, this store's own index cannot be read, or a report in it
+  /// is not written here; a report already held is skipped then, so none is lost and none is taken twice. Takes in
   /// one process run one at a time, so two overlapping calls never both take a report. Logs `bug_report_adopted`
   /// for each report and returns them.
   @discardableResult
@@ -59,14 +59,13 @@ extension BugReportWriter {
     var taken: [BugReport] = []
     for folder in staged {
       let from = BugStore(documents: folder)
-      let read: (reports: [BugReport], skipped: Int)
-      do { read = try from.readAll(logger: logger) } catch {
+      let reports: [BugReport]
+      do { reports = try from.readAll(logger: logger).reports } catch {
         logger("error", ["where": "bug_adopt_read", "message": .string("\(error)")])
         continue
       }
-      // A line skipped in the aside (readAll logs it) keeps the aside, so the line is not lost with it.
-      var missed = read.skipped > 0
-      for original in read.reports {
+      var missed = false
+      for original in reports {
         let made = source.documents.appendingPathComponent(original.folder, isDirectory: true)
         func clear() {
           guard !original.folder.isEmpty, fm.fileExists(atPath: made.path) else { return }
