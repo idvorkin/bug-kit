@@ -188,6 +188,22 @@ the untracked check explicitly. A caller already holding the standard build lock
   nothing. `STAMP_BUILD_NUMBER_OPTIONAL=1` warns and keeps the built version when history is unavailable.
 - `scripts/check-build-numbers.sh <.app|.ipa> [expected]`: every bundle has a build number, they agree, it isn't "1".
 
+## Every merge on /builds: `ota-watch.sh`
+
+Story 038. One watcher publishes every app's main after its merges, outside the merge (a merge never waits for it):
+
+```sh
+scripts/ota-watch.sh --thread <cockpit thread> ~/gits/exercise-analyzer ~/gits/magic-monitor-native …   # foreground
+```
+
+Each pass (every `OTA_WATCH_POLL`, 60 s) fetches each app's `origin/main`. Once main has been unchanged for
+`OTA_WATCH_QUIET` (600 s, so a merge batch is one build) and the Mac's 5-minute load is under `OTA_WATCH_MAX_LOAD`
+(60), it checks main out into `~/tmp/agent/ota-watch/<app>/checkout`, a worktree of its own, and runs the app's
+`just ota` there, one app at a time. 0 records the commit as published; 75 tries again next pass; any other exit
+(78: a signing credential needs a person) is recorded and posted, and that commit isn't retried until main moves.
+The worktree keeps its ignored derived data between builds. A gitignored input an app's `just ota` needs (a model,
+secrets from the environment) must be reachable from that worktree.
+
 ## Destination errors
 
 - **"destination not found"** means the device is not on the network or not paired. Unlock it and retry; it is not a signing problem.

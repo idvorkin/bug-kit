@@ -261,6 +261,32 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **When:** the Cockpit lists a newer build (story 036's rule) that I haven't dismissed and that wasn't announced before
 - **Then:** one local notification, "Build N of <app> is ready"; tapping it opens the app, where the banner offers it; the same build is never announced twice
 
+### User Story 038:
+
+- **Summary:** Every app's main is published to the Cockpit after its merges, so an installed build can offer it
+- **From:** Igor, 2026-12-14 ("every app should check the Cockpit for a newer build and offer to install it"); the lead: every app publishes each merge, never slowing a merge; bead bug-kkt
+- **Status:**
+  - `scripts/ota-watch.sh`: polls each app's origin/main, waits for main to be quiet, builds it with the app's `just ota` in a worktree of its own, one app at a time and only under a load limit. Verified on the host by `scripts/tests/test_ota_watch.py` (quiet wait, the worktree, no rebuild, a failure kept until main moves, a busy lane retried, one watcher). Still to do: running it on the Mac for every app.
+
+#### Use Case:
+- **As someone** who installs my apps over the air
+- **I want** each app's main on /builds soon after a merge, without anyone remembering to run `just ota`
+- **so that** the update banner (story 036) has a newer build to offer, and a merge is never slowed by it
+
+#### Acceptance Criteria:
+- **Scenario:** A merge batch is published once
+- **Given:** the watcher runs for an app whose main moved, and main has been unchanged for the quiet time (10 minutes)
+- **When:** its next pass comes
+- **Then:** it runs the app's `just ota` on exactly main's commit, in a checkout of its own (the person's checkout is never touched), and records it; the same commit is not built again
+
+- **Scenario:** Not during a merge, not on a busy Mac
+- **Given:** main moved less than the quiet time ago, or the Mac's 5-minute load is at the limit (60)
+- **Then:** it waits for a later pass; merges themselves never run it
+
+- **Scenario:** A failure waits for the next merge
+- **Given:** `just ota` fails (78: a signing credential needs a person; or any other failure)
+- **Then:** it says why (and posts it, given a thread), and doesn't retry that commit until main moves; a busy lane or Cockpit (75) is tried again next pass
+
 ### Reset dismissal for a test launch
 
 **Issues:** #16
