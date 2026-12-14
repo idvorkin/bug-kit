@@ -30,19 +30,26 @@ its own payload, so apps on different patches still interoperate.
 
 ## Moving the apps
 
-`scripts/bump-apps.py <version>` fetches each app in `~/.config/bug-kit/apps.json` (`BUG_KIT_CONFIG`) and lists the
-pin and lockfile files it would change on the app's default branch (`origin/HEAD`, else `main`). `--apply` never
+`scripts/bump-apps.py <version>` lists, for each app in `~/.config/bug-kit/apps.json` (`BUG_KIT_CONFIG`), the pin
+and lockfile files it would change on the app's default branch (`origin/HEAD`, else `main`), pinned to one commit it
+names. A preview writes nothing, not even a fetch: it reads origin as last fetched. `--apply` fetches first and never
 touches the app's own checkout, so a dirty one or one on a feature branch does not matter: it makes a fresh worktree
-from the default branch on a `bugkit-<version>` branch (under a temporary folder, or `BUG_KIT_BUMP_DIR`), edits it there
-and commits once. It never pushes: run the app's pipeline from that worktree, and `git worktree remove` it once the
-app's PR merges. An app whose branch already exists, or whose commit fails, is named and the others still run.
-`--only a,b` narrows it (an unknown name exits 2); `--pin minor` also turns an exact pin into an up-to-next-minor one.
+from that commit on a `bugkit-<version>` branch (under a temporary folder, or `BUG_KIT_BUMP_DIR`, resolved to an
+absolute path), edits it there and commits once. It never pushes: run the app's pipeline from that worktree, and
+`git worktree remove` it once the app's PR merges. An app whose branch already exists, or whose commit fails, is named
+and the others still run. `--only a,b` narrows it (an unknown or empty name exits 2); `--pin minor` also turns an exact
+pin into an up-to-next-minor one.
 
-Lockfiles: beside a `Package.swift` pin the script runs `swift package resolve`, so `Package.resolved` is SwiftPM's
-own. Where the pin is only in an XcodeGen `project.yml`, it sets BugKit's version and revision in the workspace's
-`Package.resolved` and drops its stale `originHash`; the app's first build rewrites that lockfile, to commit in the
-same PR. A lockfile is never bumped alone: an app whose pin is in neither file (a plain Xcode project, say) is
-reported as "no BugKit pin found" and the run exits 1.
+Pins: in an XcodeGen `project.yml` the `packages:` map is read entry by entry, so BugKit's entry is found whatever the
+key order, block or inline `{ … }`, quoted or not, and no other package is touched. In a `Package.swift`,
+`.package(url:…)` or `.package(name:url:…)` with `exact:`, `from:` or `.upToNextMinor(from:)`.
+
+Lockfiles: beside a changed `Package.swift` the script runs `swift package resolve bug-kit --version <version>` and
+checks that the lockfile then names that version, else it commits nothing for that app. Beside a changed `project.yml`
+it edits only the lockfile of the project that file generates (`<name>.xcodeproj` or `<name>.xcworkspace`): BugKit's
+version and revision, and it drops the stale `originHash`; the app's first build rewrites that lockfile, to commit in
+the same PR. No other lockfile is touched (a sibling plain Xcode project keeps its own), and a lockfile is never
+bumped alone: an app where no pin moves is reported as "no BugKit pin found" and the run exits 1.
 
 ## Scripts from one place
 
@@ -50,12 +57,19 @@ An app's build phases and recipes find BugKit's scripts with `scripts/bugkit-scr
 `~/gits/bug-kit`, else the package checkout (CI, or a Mac without a clone). In a build phase:
 
 ```sh
-k="${BUG_KIT:-$HOME/gits/bug-kit}"; [ -x "$k/scripts/bugkit-scripts.sh" ] || {
+# Find any copy of the resolver, then let it choose which scripts to run.
+for k in "${BUG_KIT:-}" "$HOME/gits/bug-kit"; do [ -n "$k" ] && [ -x "$k/scripts/bugkit-scripts.sh" ] && break; k=""; done
+if [ -z "$k" ]; then
   k="$BUILD_DIR"; while [ "$k" != / ] && [ ! -d "$k/SourcePackages/checkouts/bug-kit" ]; do k=$(dirname "$k"); done
-  k="$k/SourcePackages/checkouts/bug-kit"; }
+  k="$k/SourcePackages/checkouts/bug-kit"
+fi
 scripts=$("$k/scripts/bugkit-scripts.sh" --min 1) || exit 1
 "$scripts/whats-new.sh" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/whats-new.json" ...
 ```
+
+The resolver itself prefers `$BUG_KIT`, then `~/gits/bug-kit`, then the package checkout, whichever copy of it runs. A
+clone from before it existed counts as scripts version 0, so `--min 1` tells it to pull rather than quietly using an
+older checkout.
 
 `scripts/VERSION` is a whole number raised when a script changes in a way an app relies on; `--min` makes a stale
 clone fail with "git pull" instead of running old scripts.

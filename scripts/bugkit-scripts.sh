@@ -13,8 +13,8 @@ set -uo pipefail
 min=0 checkout=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --min) min=${2:-}; shift 2 ;;
-    --checkout) checkout=${2:-}; shift 2 ;;
+    --min) [ $# -ge 2 ] || { echo "bugkit-scripts: --min needs a number" >&2; exit 2; }; min=$2; shift 2 ;;
+    --checkout) [ $# -ge 2 ] || { echo "bugkit-scripts: --checkout needs a folder" >&2; exit 2; }; checkout=$2; shift 2 ;;
     *) echo "usage: bugkit-scripts.sh [--min <n>] [--checkout <dir>]" >&2; exit 2 ;;
   esac
 done
@@ -25,7 +25,9 @@ if [ -z "$checkout" ] && [ -n "${BUILD_DIR:-}" ]; then
   [ "$d" != / ] && checkout=$d/SourcePackages/checkouts/bug-kit
 fi
 for kit in "${BUG_KIT:-}" "$HOME/gits/bug-kit" "$checkout"; do
-  [ -n "$kit" ] && [ -x "$kit/scripts/bugkit-scripts.sh" ] || continue
+  # Any BugKit scripts folder counts, also one from before this resolver and scripts/VERSION existed: it is version
+  # 0, so an app that asks for a minimum is told to pull rather than skipping past it to an older checkout (bug-6id).
+  [ -n "$kit" ] && [ -f "$kit/scripts/whats-new.sh" ] || continue
   have=$(cat "$kit/scripts/VERSION" 2>/dev/null || echo 0)
   [[ "$have" =~ ^[0-9]+$ ]] || have=0
   if [ "$have" -lt "$min" ]; then

@@ -31,10 +31,21 @@ RESOLVED = {"pins": [
 
 
 WORKSPACE_RESOLVED = "ios/Demo.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-SWIFTPM_RESOLVED = {"originHash": "from-swiftpm", "pins": [], "version": 3}
-SWIFT_STUB = """#!/bin/sh
-echo "$PWD $*" >> "$SWIFT_LOG"
-printf '%s\\n' '""" + json.dumps(SWIFTPM_RESOLVED) + """' > Package.resolved
+def swiftpm_resolved(version):
+    return {"originHash": "from-swiftpm", "pins": [
+        {"identity": "bug-kit", "kind": "remoteSourceControl", "location": "https://github.com/idvorkin/bug-kit",
+         "state": {"revision": "swiftpm", "version": version}}], "version": 3}
+
+
+# `swift package resolve bug-kit --version V`: writes SwiftPM's own lockfile at V, or FAKE_RESOLVED_VERSION.
+SWIFT_STUB = """#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["SWIFT_LOG"], "a") as f:
+    f.write(os.getcwd() + " " + " ".join(sys.argv[1:]) + "\\n")
+version = os.environ.get("FAKE_RESOLVED_VERSION") or sys.argv[sys.argv.index("--version") + 1]
+pins = [{"identity": "bug-kit", "kind": "remoteSourceControl", "location": "https://github.com/idvorkin/bug-kit",
+         "state": {"revision": "swiftpm", "version": version}}]
+open("Package.resolved", "w").write(json.dumps({"originHash": "from-swiftpm", "pins": pins, "version": 3}) + "\\n")
 """
 
 
@@ -129,9 +140,9 @@ def test_the_resolver_writes_the_lockfile_beside_a_package_swift_pin(tmp_path):
     assert bump(env, "0.4.14", "--only", "demo", "--apply").returncode == 0
     tree = tmp_path / "bumps" / "demo"
     log = (tmp_path / "swift.log").read_text().splitlines()
-    assert [line.split(" ", 1)[1] for line in log] == ["package resolve"]
+    assert [line.split(" ", 1)[1] for line in log] == ["package resolve bug-kit --version 0.4.14"]
     assert Path(log[0].split(" ", 1)[0]).resolve() == tree.resolve()
-    assert json.loads(committed(tree, "Package.resolved")) == SWIFTPM_RESOLVED
+    assert json.loads(committed(tree, "Package.resolved")) == swiftpm_resolved("0.4.14")
 
 
 def test_pin_minor_turns_exact_pins_into_up_to_next_minor(tmp_path):
@@ -192,6 +203,7 @@ def test_an_app_whose_only_bugkit_mention_is_a_lockfile_is_not_bumped(tmp_path):
     git(seed, "rm", "-q", "ios/project.yml", "Package.swift")
     git(seed, "commit", "-q", "-m", "pin lives in a plain Xcode project")
     git(seed, "push", "-q", str(tmp_path / "origin.git"), "main")
+    git(app, "fetch", "-q", "origin")  # a preview reads origin as last fetched
     for args in (("0.4.14", "--only", "demo"), ("0.4.14", "--only", "demo", "--apply")):
         out = bump(env, *args)
         assert out.returncode == 1, out.stdout + out.stderr
@@ -207,3 +219,96 @@ def test_an_only_app_with_no_repo_is_reported(tmp_path):
     Path(env["BUG_KIT_CONFIG"]).write_text(json.dumps(config))
     out = bump(env, "0.4.14", "--only", "listener-only")
     assert out.returncode == 1 and "listener-only: skipped, no repo" in out.stdout
+
+
+# --- round 4 (bug-n78, 0fs, ubi, rvk, 0ok, 9s1, iv5) -----------------------------------------------------------
+
+
+def push_seed(tmp_path, path, text, message):
+    seed = tmp_path / "seed"
+    (seed / path).parent.mkdir(parents=True, exist_ok=True)
+    (seed / path).write_text(text)
+    git(seed, "add", path)
+    git(seed, "commit", "-q", "-m", message)
+    git(seed, "push", "-q", str(tmp_path / "origin.git"), "main")
+
+
+VERSION_FIRST = """name: Demo
+packages:
+  BugKit:
+    exactVersion: "0.4.12"
+    url: https://github.com/idvorkin/bug-kit
+  Other:
+    exactVersion: 1.2.3
+    url: https://github.com/example/other
+  Inline: { exactVersion: '0.4.12', url: https://github.com/idvorkin/bug-kit-fork-not-ours.example }
+"""
+
+
+def test_a_version_first_block_moves_bugkit_only_and_never_the_next_package(tmp_path):
+    _, app, env = setup(tmp_path)
+    push_seed(tmp_path, "ios/project.yml", VERSION_FIRST, "version-first pins")
+    assert bump(env, "0.4.14", "--only", "demo", "--apply").returncode == 0
+    yml = committed(tmp_path / "bumps" / "demo", "ios/project.yml")
+    assert "  BugKit:\n    exactVersion: 0.4.14\n" in yml
+    assert "  Other:\n    exactVersion: 1.2.3\n" in yml
+
+
+def test_an_inline_version_first_quoted_pin_and_a_named_package_are_moved(tmp_path):
+    _, app, env = setup(tmp_path)
+    push_seed(tmp_path, "ios/project.yml",
+              "name: Demo\npackages:\n  BugKit: { exactVersion: \"0.4.12\", url: https://github.com/idvorkin/bug-kit }\n",
+              "inline")
+    push_seed(tmp_path, "Package.swift", PACKAGE.replace('.package(url: "https://github.com/idvorkin/bug-kit"',
+                                                         '.package(name: "BugKit", url: "https://github.com/idvorkin/bug-kit"'),
+              "named")
+    assert bump(env, "0.4.14", "--only", "demo", "--apply").returncode == 0
+    tree = tmp_path / "bumps" / "demo"
+    assert "BugKit: { exactVersion: 0.4.14, url: https://github.com/idvorkin/bug-kit }" in committed(tree, "ios/project.yml")
+    assert 'name: "BugKit", url: "https://github.com/idvorkin/bug-kit", exact: "0.4.14"' in committed(tree, "Package.swift")
+
+
+def test_a_sibling_plain_xcode_projects_lockfile_is_left_alone(tmp_path):
+    _, app, env = setup(tmp_path)
+    plain = "ios/Plain.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+    push_seed(tmp_path, plain, json.dumps(RESOLVED) + "\n", "a plain Xcode project with its own exact pin")
+    assert bump(env, "0.4.14", "--only", "demo", "--apply").returncode == 0
+    tree = tmp_path / "bumps" / "demo"
+    assert json.loads(committed(tree, plain)) == RESOLVED
+    assert json.loads(committed(tree, WORKSPACE_RESOLVED))["pins"][0]["state"]["version"] == "0.4.14"
+
+
+def test_a_resolve_that_lands_on_another_release_commits_nothing(tmp_path):
+    _, app, env = setup(tmp_path)
+    out = bump({**env, "FAKE_RESOLVED_VERSION": "0.4.15"}, "0.4.14", "--only", "demo", "--apply")
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "resolved BugKit to 0.4.15, not 0.4.14" in out.stdout
+    assert git(app, "rev-parse", "bugkit-0.4.14") == git(app, "rev-parse", "origin/main")
+
+
+def test_a_preview_does_not_fetch_and_names_the_commit_it_read(tmp_path):
+    _, app, env = setup(tmp_path)
+    before = git(app, "rev-parse", "origin/main")
+    push_seed(tmp_path, "later.txt", "x\n", "a later commit on origin")
+    out = bump(env, "0.4.14", "--only", "demo")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert git(app, "rev-parse", "origin/main") == before
+    assert not (app / ".git" / "FETCH_HEAD").exists() or "later" not in (app / ".git" / "FETCH_HEAD").read_text()
+    assert before[:8] in out.stdout and "as last fetched" in out.stdout
+
+
+def test_a_relative_bump_dir_is_one_folder_for_git_and_the_script(tmp_path):
+    _, app, env = setup(tmp_path)
+    run_here = tmp_path / "here"
+    run_here.mkdir()
+    out = subprocess.run([sys.executable, str(SCRIPT), "0.4.14", "--only", "demo", "--apply"], capture_output=True,
+                         text=True, env={**env, "BUG_KIT_BUMP_DIR": "bumps-rel"}, cwd=run_here, timeout=60)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert git(run_here / "bumps-rel" / "demo", "status", "--porcelain") == ""
+    assert not (app / "bumps-rel").exists()
+
+
+def test_an_empty_only_name_is_refused(tmp_path):
+    _, _, env = setup(tmp_path)
+    assert bump(env, "0.4.14", "--only", "", "--apply").returncode == 2
+    assert bump(env, "0.4.14", "--only", "demo,", "--apply").returncode == 2

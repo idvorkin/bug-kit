@@ -6,11 +6,15 @@
     scripts/bump-apps.py 0.4.14 --only context-grabber,audio-debugger --pin minor --apply
 
 The apps are the ones in ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG), each with its `repo`. The app's own checkout
-is never touched: each app's origin is fetched and its default branch (origin/HEAD, else main) is read. In it the
-script finds BugKit's pin in tracked `project.yml` (XcodeGen: exactVersion, minorVersion, from, majorVersion) and
-`Package.swift` (exact:, from:, .upToNextMinor(from:)) files, and BugKit's entry in tracked `Package.resolved`
-lockfiles, whose version and revision it sets to the tag's (read from this BugKit checkout, BUG_KIT_REPO overrides)
-and whose stale `originHash` it drops. `--pin minor` also turns an exact pin into an up-to-next-minor one; `--pin
+is never touched. With `--apply` each app's origin is fetched; a preview writes nothing and reads origin as last
+fetched. The default branch (origin/HEAD, else main) is pinned to one commit, and in it the script finds BugKit's pin
+in tracked `project.yml` files (XcodeGen's `packages:` map read entry by entry: exactVersion, minorVersion, from,
+majorVersion, block or inline, in any key order) and `Package.swift` files (exact:, from:, .upToNextMinor(from:), an
+optional name:). Beside a changed project.yml it sets BugKit's entry in the generated project's tracked lockfile to
+the tag's version and revision (read from this BugKit checkout, BUG_KIT_REPO overrides) and drops its stale
+`originHash`; beside a changed Package.swift `swift package resolve bug-kit --version <v>` rewrites the tracked
+lockfile, and the result must name that version. No other lockfile is touched, and an app where no pin moves is
+reported, never committed as a lockfile-only bump. `--pin minor` also turns an exact pin into an up-to-next-minor one; `--pin
 exact` the other way. With `--apply` the change goes on a new branch `bugkit-<version>` in a fresh worktree of the app
 (under a temporary folder, or BUG_KIT_BUMP_DIR) with one commit; `swift package resolve` rewrites the lockfile beside
 each changed Package.swift. The app's pipeline runs from that worktree; remove it once the app's PR merges. Exit 0
@@ -43,30 +47,76 @@ def tag_revision(version: str) -> str:
         sys.exit(f"bump-apps: no tag v{version} in {KIT} (git -C {KIT} fetch --tags)")
 
 
+YAML_KEYS = ("exactVersion", "minorVersion", "majorVersion", "from")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _is_body(line: str) -> bool:
+    stripped = line.strip()
+    return bool(stripped) and not stripped.startswith("#")
+
+
 def bump_yaml(text: str, version: str, pin: str | None) -> str:
-    """The BugKit package's version key in an XcodeGen project.yml, block or inline form."""
-    keys = "exactVersion|minorVersion|majorVersion|from"
+    """The BugKit package's version key in an XcodeGen project.yml. The `packages:` map is read entry by entry, so a
+    key order (version before or after `url:`), an inline `{ … }` map or a quoted version never reaches another
+    package (bug-0fs)."""
 
     def key_for(old: str) -> str:
-        if pin == "minor":
-            return "minorVersion"
-        if pin == "exact":
-            return "exactVersion"
-        return old
+        return {"minor": "minorVersion", "exact": "exactVersion"}.get(pin or "", old)
 
-    inline = re.compile(r"(\{[^}\n]*" + re.escape(URL) + r"[^}\n]*?)\b(" + keys + r"):\s*[0-9][0-9.]*")
-    text = inline.sub(lambda m: f"{m.group(1)}{key_for(m.group(2))}: {version}", text)
-    block = re.compile(r"(url:\s*\S*" + re.escape(URL) + r"\S*\n(?:[ \t]+(?!url:)\S.*\n){0,4}?[ \t]+)(" + keys
-                       + r"):\s*[0-9][0-9.]*")
-    return block.sub(lambda m: f"{m.group(1)}{key_for(m.group(2))}: {version}", text)
+    lines = text.splitlines(keepends=True)
+    top = next((i for i, line in enumerate(lines) if re.match(r"^packages:\s*(#.*)?$", line)), None)
+    if top is None:
+        return text
+    entries: list[int] = []
+    child = None
+    end = len(lines)
+    for i in range(top + 1, len(lines)):
+        if not _is_body(lines[i]):
+            continue
+        if _indent(lines[i]) == 0:
+            end = i
+            break
+        child = child or _indent(lines[i])
+        if _indent(lines[i]) == child:
+            entries.append(i)
+    for n, start in enumerate(entries):
+        stop = entries[n + 1] if n + 1 < len(entries) else end
+        header = lines[start]
+        inline = re.match(r"^(\s*[^:#]+:\s*)\{(.*)\}(\s*(#.*)?\n?)$", header)
+        if inline:
+            pairs = [part.split(":", 1) for part in inline.group(2).split(",") if ":" in part]
+            mapping = [(k.strip(), v.strip()) for k, v in pairs]
+            if not any(k == "url" and URL in v for k, v in mapping):
+                continue
+            mapping = [(key_for(k), version) if k in YAML_KEYS else (k, v) for k, v in mapping]
+            body = ", ".join(f"{k}: {v}" for k, v in mapping)
+            lines[start] = f"{inline.group(1)}{{ {body} }}{inline.group(3)}"
+            continue
+        body = [i for i in range(start + 1, stop) if _is_body(lines[i]) and _indent(lines[i]) > _indent(header)]
+        fields = {}
+        for i in body:
+            match = re.match(r"^(\s*)([A-Za-z]+):\s*(.*?)\s*(#.*)?$", lines[i].rstrip("\n"))
+            if match:
+                fields[i] = match
+        if not any(m.group(2) == "url" and URL in m.group(3) for m in fields.values()):
+            continue
+        for i, m in fields.items():
+            if m.group(2) in YAML_KEYS:
+                newline = "\n" if lines[i].endswith("\n") else ""
+                lines[i] = f"{m.group(1)}{key_for(m.group(2))}: {version}{newline}"
+    return "".join(lines)
 
 
 def bump_package_swift(text: str, version: str, pin: str | None) -> str:
-    pattern = re.compile(r'(\.package\(\s*url:\s*"[^"]*' + re.escape(URL) + r'[^"]*",\s*)'
-                         r'(exact:\s*"[^"]*"|from:\s*"[^"]*"|\.upToNextMinor\(from:\s*"[^"]*"\))')
+    pattern = re.compile(r'(\.package\(\s*(?:name:\s*"[^"]*",\s*)?url:\s*"[^"]*' + re.escape(URL) + r'[^"]*",\s*)'
+                         r'(exact:\s*"[^"]*"|from:\s*"[^"]*"|\.upToNextMinor\(from:\s*"[^"]*"\)|\.exact\("[^"]*"\))')
 
     def requirement(old: str) -> str:
-        form = pin or ("minor" if old.startswith(".upToNextMinor") else "exact" if old.startswith("exact") else "from")
+        form = pin or ("minor" if old.startswith(".upToNextMinor") else "exact" if "exact" in old else "from")
         return {"minor": f'.upToNextMinor(from: "{version}")', "exact": f'exact: "{version}"',
                 "from": f'from: "{version}"'}[form]
 
@@ -91,47 +141,97 @@ def default_branch(repo: Path) -> str:
         return "origin/main"
 
 
-def plan(repo: Path, ref: str, version: str, revision: str, pin: str | None) -> dict[str, str]:
-    """New contents of each tracked pin or lockfile at `ref` that the bump changes, by path in the repo."""
+def show(repo: Path, commit: str, name: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), "show", f"{commit}:{name}"], check=True, capture_output=True,
+                          text=True).stdout
+
+
+def xcodegen_lockfiles(repo: Path, commit: str, project: str, tracked: set[str]) -> list[str]:
+    """The lockfiles of the project a project.yml generates: `<name>.xcodeproj` or `<name>.xcworkspace` beside it.
+    A sibling plain Xcode project's lockfile is never touched (bug-ubi)."""
+    match = re.search(r"^name:\s*['\"]?([^'\"\n#]+?)['\"]?\s*(#.*)?$", show(repo, commit, project), re.M)
+    if not match:
+        return []
+    folder = str(Path(project).parent)
+    prefix = "" if folder == "." else folder + "/"
+    name = match.group(1).strip()
+    candidates = [f"{prefix}{name}.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+                  f"{prefix}{name}.xcworkspace/xcshareddata/swiftpm/Package.resolved"]
+    return [c for c in candidates if c in tracked]
+
+
+def plan(repo: Path, commit: str, version: str, revision: str, pin: str | None) -> tuple[dict[str, str], list[str]]:
+    """New contents of each pin and hand-edited lockfile at `commit` the bump changes, by path in the repo, and the
+    tracked lockfiles `swift package resolve` rewrites beside each changed Package.swift."""
+    tracked = set(git(repo, "ls-tree", "-r", "--name-only", commit).splitlines())
     changes: dict[str, str] = {}
-    for name in git(repo, "ls-tree", "-r", "--name-only", ref).splitlines():
+    resolved_by_swift: list[str] = []
+    for name in sorted(tracked):
         base = Path(name).name
-        if base not in ("project.yml", "Package.swift", "Package.resolved"):
+        if base not in ("project.yml", "Package.swift"):
             continue
-        text = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{name}"], check=True, capture_output=True,
-                              text=True).stdout
+        text = show(repo, commit, name)
         if URL not in text:
             continue
+        new = bump_yaml(text, version, pin) if base == "project.yml" else bump_package_swift(text, version, pin)
+        if new == text:
+            continue
+        changes[name] = new
         if base == "project.yml":
-            new = bump_yaml(text, version, pin)
-        elif base == "Package.swift":
-            new = bump_package_swift(text, version, pin)
+            for lockfile in xcodegen_lockfiles(repo, commit, name, tracked):
+                old = show(repo, commit, lockfile)
+                if URL in old:
+                    changes[lockfile] = bump_resolved(old, version, revision)
         else:
-            new = bump_resolved(text, version, revision)
-        if new != text:
-            changes[name] = new
-    return changes
+            beside = str(Path(name).with_name("Package.resolved"))
+            if beside in tracked:
+                resolved_by_swift.append(beside)
+    return changes, resolved_by_swift
 
 
-def apply(repo: Path, name: str, ref: str, version: str, changes: dict[str, str]) -> bool:
+def already_on(repo: Path, commit: str, version: str) -> bool:
+    """A tracked project.yml or Package.swift that names BugKit and this version, which the bump leaves as it is."""
+    for name in git(repo, "ls-tree", "-r", "--name-only", commit).splitlines():
+        if Path(name).name in ("project.yml", "Package.swift"):
+            text = show(repo, commit, name)
+            if URL in text and version in text:
+                return True
+    return False
+
+
+def resolved_version(path: Path) -> str | None:
+    try:
+        pins = json.loads(path.read_text()).get("pins", [])
+    except (OSError, ValueError):
+        return None
+    return next((p.get("state", {}).get("version") for p in pins if URL in str(p.get("location", ""))), None)
+
+
+def apply(repo: Path, name: str, commit: str, version: str, changes: dict[str, str],
+          resolved_by_swift: list[str]) -> bool:
     branch = f"bugkit-{version}"
     if subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
                       capture_output=True).returncode == 0:
         print(f"   skipped {name}: branch {branch} already exists in {repo}")
         return False
-    parent = Path(os.environ["BUG_KIT_BUMP_DIR"]) if os.environ.get("BUG_KIT_BUMP_DIR") else \
-        Path(tempfile.mkdtemp(prefix=f"bugkit-{version}-"))
+    # Absolute, so git (run in the app) and this script (run here) mean the same folder (bug-9s1).
+    parent = Path(os.environ["BUG_KIT_BUMP_DIR"]).expanduser().resolve() if os.environ.get("BUG_KIT_BUMP_DIR") \
+        else Path(tempfile.mkdtemp(prefix=f"bugkit-{version}-"))
     tree = parent / name
-    git(repo, "worktree", "add", "-q", "--no-track", "-b", branch, str(tree), ref)
+    git(repo, "worktree", "add", "-q", "--no-track", "-b", branch, str(tree), commit)
     for path, text in changes.items():
         (tree / path).write_text(text)
     staged = list(changes)
-    for path in changes:
-        if Path(path).name == "Package.swift":
-            folder = (tree / path).parent
-            subprocess.run(["swift", "package", "resolve"], cwd=folder, check=True, capture_output=True, text=True)
-            if (folder / "Package.resolved").exists():
-                staged.append(str((folder / "Package.resolved").relative_to(tree)))
+    for lockfile in resolved_by_swift:
+        folder = (tree / lockfile).parent
+        # Pinned to the release asked for, then checked: a range could resolve to a newer patch (bug-rvk).
+        subprocess.run(["swift", "package", "resolve", "bug-kit", "--version", version], cwd=folder, check=True,
+                       capture_output=True, text=True)
+        got = resolved_version(tree / lockfile)
+        if got != version:
+            print(f"   failed {name}: {lockfile} resolved BugKit to {got}, not {version}; nothing committed in {tree}")
+            return False
+        staged.append(lockfile)
     git(tree, "add", "--", *sorted(set(staged)))
     git(tree, "commit", "-q", "-m", f"chore: BugKit {version}")
     print(f"   committed on {branch} in {tree}: run the app's pipeline from there to validate and push it;"
@@ -153,7 +253,9 @@ def main() -> int:
     revision = tag_revision(args.version)
     config = Path(os.environ.get("BUG_KIT_CONFIG", "~/.config/bug-kit/apps.json")).expanduser()
     apps = json.loads(config.read_text())["apps"]
-    only = set(args.only.split(",")) if args.only else None
+    only = set(args.only.split(",")) if args.only is not None else None
+    if only is not None and "" in only:
+        parser.error("--only names an empty app (bug-iv5)")
     unknown = sorted((only or set()) - {app["name"] for app in apps})
     if unknown:
         parser.error(f"not in {config}: {', '.join(unknown)}")
@@ -172,18 +274,26 @@ def main() -> int:
             failed = True
             continue
         try:
-            git(repo, "fetch", "-q", "origin")
+            # A preview writes nothing, not even a fetch: it reads origin as last fetched (bug-0ok).
+            if args.apply:
+                git(repo, "fetch", "-q", "origin")
             ref = default_branch(repo)
-            changes = plan(repo, ref, args.version, revision, args.pin)
-            if not changes:
-                print(f"== {app['name']}: {ref} already on {args.version} (or no BugKit pin found)")
+            # One commit for the plan and the worktree, so a fetch meanwhile cannot mix two trees (bug-n78).
+            commit = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}")
+            at = f"{ref} at {commit[:8]}" + ("" if args.apply else ", as last fetched")
+            changes, resolved_by_swift = plan(repo, commit, args.version, revision, args.pin)
+            if not any(Path(p).name in ("project.yml", "Package.swift") for p in changes) and \
+                    already_on(repo, commit, args.version):
+                print(f"== {app['name']}: {at} is already on {args.version}")
                 continue
-            if all(Path(p).name == "Package.resolved" for p in changes):
-                print(f"== {app['name']}: no BugKit pin found in {ref} (only its Package.resolved would change)")
+            if not any(Path(p).name in ("project.yml", "Package.swift") for p in changes):
+                print(f"== {app['name']}: no BugKit pin found to move in {at} (already on {args.version}, or the pin"
+                      " is in a form or file this does not edit)")
                 failed = True
                 continue
-            print(f"== {app['name']}: {ref}: " + ", ".join(sorted(changes)))
-            if args.apply and not apply(repo, app["name"], ref, args.version, changes):
+            listed = sorted(changes) + [f"{p} (swift package resolve)" for p in resolved_by_swift]
+            print(f"== {app['name']}: {at}: " + ", ".join(listed))
+            if args.apply and not apply(repo, app["name"], commit, args.version, changes, resolved_by_swift):
                 failed = True
         except (subprocess.CalledProcessError, OSError) as error:
             detail = getattr(error, "stderr", None) or str(error)

@@ -24,7 +24,9 @@ committed, and one command moves every app onto a release.
   generated and has no committed lockfile keeps an exact pin until it commits one.
 - **One command moves every app.** Given a release, it finds each app's pin and lockfile, shows what it would change,
   and with `--apply` puts the change on a new branch with one commit in each app, for that app's pipeline to check and
-  push. It never pushes. An app with uncommitted work is skipped and named.
+  push. It never pushes, and never touches the app's own checkout: the change is made in a fresh worktree from the
+  app's default branch, so uncommitted work or a feature branch there does not matter. A preview writes nothing,
+  not even a fetch. A lockfile is never bumped without its pin, and a resolved version must match the release.
 
 ## Non-goals
 

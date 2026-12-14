@@ -8,10 +8,12 @@ import subprocess
 SCRIPTS = Path(__file__).resolve().parents[1]
 
 
-def kit(root: Path, version: str = "1") -> Path:
+def kit(root: Path, version: "str | None" = "1") -> Path:
     (root / "scripts").mkdir(parents=True)
-    shutil.copy(SCRIPTS / "bugkit-scripts.sh", root / "scripts" / "bugkit-scripts.sh")
-    (root / "scripts" / "VERSION").write_text(version + "\n")
+    (root / "scripts" / "whats-new.sh").write_text("#!/bin/sh\n")
+    if version is not None:
+        shutil.copy(SCRIPTS / "bugkit-scripts.sh", root / "scripts" / "bugkit-scripts.sh")
+        (root / "scripts" / "VERSION").write_text(version + "\n")
     return root
 
 
@@ -44,3 +46,20 @@ def test_a_stale_clone_says_pull_instead_of_running_old_scripts(tmp_path):
 def test_no_scripts_anywhere_exits_2_with_the_clone_hint(tmp_path):
     out = run(tmp_path)
     assert out.returncode == 2 and "clone" in out.stderr
+
+
+def test_a_clone_from_before_the_resolver_is_version_0_not_skipped(tmp_path):
+    old = kit(tmp_path / "home" / "gits" / "bug-kit", version=None)
+    build = tmp_path / "derived" / "Build" / "Products"
+    build.mkdir(parents=True)
+    kit(tmp_path / "derived" / "SourcePackages" / "checkouts" / "bug-kit")
+    out = run(tmp_path, "--min", "1", BUILD_DIR=str(build))
+    assert out.returncode == 3 and str(old) in out.stderr and "pull" in out.stderr
+    assert run(tmp_path, BUILD_DIR=str(build)).stdout.strip() == f"{old}/scripts"
+
+
+def test_an_option_without_its_value_is_a_usage_error(tmp_path):
+    kit(tmp_path / "home" / "gits" / "bug-kit")
+    for args in (("--min",), ("--checkout",)):
+        out = run(tmp_path, *args)
+        assert out.returncode == 2 and "needs" in out.stderr

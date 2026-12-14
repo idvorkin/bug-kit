@@ -516,4 +516,13 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
   `--apply` each app gets a fresh worktree from its default branch with a `bugkit-0.4.14` branch whose pin and lockfile
   name that tag, other packages untouched, nothing pushed, and the app's own checkout untouched even when dirty or on a
   feature branch; an app whose branch already exists or whose commit fails is named, the rest still run, and the run
-  exits 1. An unknown `--only` name exits 2.
+  exits 1. An unknown or empty `--only` name exits 2.
+
+- **Scenario:** Pins and lockfiles it must not get wrong (bug-n78, 0fs, ubi, rvk, 0ok, 9s1, iv5)
+- **Given:** a project.yml whose BugKit entry puts its version before `url:` (also inline and quoted), a following
+  package in the same order, a sibling plain Xcode project with its own lockfile, and a `Package.swift` whose resolve
+  could land on a newer patch
+- **When:** the bump runs
+- **Then:** only BugKit's entry moves; only the generated project's lockfile is edited; a resolve that does not land on
+  the release commits nothing for that app; the plan and the worktree come from one commit, named in the output; a
+  preview does not fetch.
