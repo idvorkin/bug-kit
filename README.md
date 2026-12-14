@@ -86,6 +86,9 @@ See [integration](docs/integration.md) for context, extra files, dictation, simu
 
 BugKitTracing, another library in the package, times steps and slow frames and sends them to a trace viewer. It is off until an app gives it an address ([docs/integration.md](docs/integration.md#bugkittracing-where-the-time-went)).
 
+BugKitCamera, another library, is the camera feed the Mac apps share: capture at a chosen quality, a clip in place of
+the camera, and the frame-rate meter, with each app's names and session log passed in ([docs/integration.md](docs/integration.md#bugkitcamera-the-camera-feed)).
+
 VoiceKit, the package's second library, turns speech into words and keeps a picked microphone for apps and keyboard extensions (no UI, nothing
 from BugKit): see [docs/integration.md](docs/integration.md#voicekit-speech-to-words-in-an-app-or-a-keyboard).
 

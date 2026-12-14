@@ -34,5 +34,6 @@ The rungs are described in [../ops/test-ladder.md](../ops/test-ladder.md):
 | [07-keys.md](07-keys.md) | 053: one table of keys drives the "?" sheet and the iPad's keyboard commands |
 | [08-cockpit.md](08-cockpit.md) | 060–064: one client for sending to the Cockpit: its address, its key, an outbox that loses nothing and repeats a send under the same key |
 | [09-tracing.md](09-tracing.md) | 070–076: tracing that never slows the app or carries what the person wrote; slow screen and camera frames; collector defaults |
+| [10-camera.md](10-camera.md) | 080–081: one camera feed for the Mac apps, set the way each needs; a clip in place of the camera |
 
 The persona is the same in all three apps: one person who uses the app every day on a phone, an iPad or a Mac, and the agents that fix what that person reports.
