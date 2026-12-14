@@ -1018,6 +1018,8 @@ hides that build (by commit) for good; a later build shows again.
 - **Main's builds only** (bug-e2b): a build the Cockpit marks with a `channel` other than `main`, or (from a
   Cockpit that names none) one named `…-branch` or `…-dirty`, is neither listed by Updates nor offered by the banner;
   both order main's builds by build number, never by file date. The uploaders name a build not on main `-branch`.
+  A remembered offer must be main's too (bug-0fb): one an older BugKit saved isn't read, and the next check finds the
+  offer again. When the Cockpit has only branch builds of this app, or this build is one, Updates says so.
 - **Newer** means a higher build number when both are whole numbers (the highest is offered), so a re-published older
   build that sorts first, or a cable build ahead of the Cockpit, gets no banner, and a build too old to be listed is
   offered the newest. Without whole numbers, only a build Updates lists as newer than this one. This is why every
