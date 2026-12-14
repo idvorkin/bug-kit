@@ -43,3 +43,34 @@ def test_the_whole_process_group_goes_not_only_the_first_process(tmp_path):
 
 def test_a_bad_limit_is_a_usage_error():
     assert bounded("soon", "x", "--", "true").returncode == 2
+
+
+def bounded_on_a_terminal(*args):
+    # A person at a terminal: stdin is a tty, so the command must stay in the caller's (foreground) process group.
+    primary, secondary = os.openpty()
+    try:
+        return subprocess.run(["/bin/bash", str(SCRIPT), *args], stdin=secondary, capture_output=True, text=True,
+                              timeout=30)
+    finally:
+        os.close(primary)
+        os.close(secondary)
+
+
+def test_without_a_terminal_the_command_gets_its_own_process_group():
+    out = bounded("5", "a group", "--", "sh", "-c", "ps -o pgid= -p $$")
+    assert out.returncode == 0
+    assert int(out.stdout) != os.getpgrp()
+
+
+def test_on_a_terminal_the_command_stays_in_the_callers_process_group_so_it_can_prompt():
+    out = bounded_on_a_terminal("5", "a prompt", "--", "sh", "-c", "ps -o pgid= -p $$")
+    assert out.returncode == 0, out.stderr
+    assert int(out.stdout) == os.getpgrp()
+
+
+def test_on_a_terminal_a_hang_still_stops_at_the_limit_with_124():
+    t0 = time.monotonic()
+    out = bounded_on_a_terminal("1", "a prompt nobody answered", "--", "sleep", "20")
+    assert out.returncode == 124
+    assert time.monotonic() - t0 < 10
+    assert "a prompt nobody answered did not finish within 1 s" in out.stderr

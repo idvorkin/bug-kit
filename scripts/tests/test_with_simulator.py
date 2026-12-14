@@ -207,6 +207,15 @@ def test_a_booted_list_that_hangs_fails_closed_at_its_limit(tmp_path):
     assert not (tmp_path / "ran").exists()
 
 
+def test_a_simulator_list_that_hangs_fails_closed_not_as_an_unknown_name(tmp_path):
+    e = {**env(tmp_path), "TEST_SIMCTL_HANG": "list devices available", "BUG_KIT_SIMCTL_TIMEOUT": "1"}
+    result = run(tmp_path, "test-sim", "--", "touch", str(tmp_path / "ran"), env=e)
+    assert result.returncode == 69, result.stderr
+    assert "listing simulators did not finish within 1 s" in result.stderr
+    assert "no simulator named" not in result.stderr
+    assert not (tmp_path / "ran").exists()
+
+
 def test_a_shutdown_that_hangs_is_bounded_and_reported(tmp_path):
     import time
     e = {**env(tmp_path, booted="stuck"), "TEST_SIMCTL_HANG": "shutdown", "BUG_KIT_SIMCTL_TIMEOUT": "1"}

@@ -4,9 +4,11 @@
 #
 #   scripts/bounded.sh <seconds> <what> -- <command…>
 #
-# The command runs in its own process group, so a launcher's child (xcrun's devicectl or simctl) goes with it. At the
-# limit the group gets TERM, then KILL 3 s later, and this exits 124 after "<what> did not finish within <s> s" on
-# stderr. Otherwise it exits with the command's status. Ctrl-C and TERM reach the command's group too. The same
+# Without a terminal on stdin (agents), the command runs in its own process group, so a launcher's child (xcrun's
+# devicectl or simctl) goes with it. With one (a person), it stays in the caller's group, so it can still read a prompt
+# from the terminal and Ctrl-C reaches it; then only the command itself is stopped at the limit. At the limit the group
+# (or the command) gets TERM, then KILL 3 s later, and this exits 124 after "<what> did not finish within <s> s" on
+# stderr. Otherwise it exits with the command's status. INT, TERM and HUP sent here reach the command too. The same
 # `perl alarm` idea as pull-reports.sh's reader, with the group added.
 set -uo pipefail
 secs=${1:-} what=${2:-}
@@ -16,15 +18,18 @@ shift 3
 exec perl -e '
   use POSIX ();
   my ($secs, $what) = (shift, shift);
+  my $own = !-t STDIN;
   my $pid = fork;
   die "bounded: fork: $!\n" unless defined $pid;
-  if (!$pid) { setpgrp(0, 0); exec { $ARGV[0] } @ARGV or die "bounded: $ARGV[0]: $!\n"; }
-  setpgrp($pid, $pid);  # also from here, so a signal sent before the child ran still finds its group
-  for my $sig (qw(INT TERM HUP)) { $SIG{$sig} = sub { kill $sig => -$pid; }; }
+  if (!$pid) { setpgrp(0, 0) if $own; exec { $ARGV[0] } @ARGV or die "bounded: $ARGV[0]: $!\n"; }
+  setpgrp($pid, $pid) if $own;  # also from here, so a signal sent before the child ran still finds its group
+  my $target = $own ? -$pid : $pid;
+  for my $sig (qw(INT TERM HUP)) { $SIG{$sig} = sub { kill $sig => $target; }; }
   $SIG{ALRM} = sub {
-    kill TERM => -$pid;
-    for (1 .. 30) { last if waitpid($pid, POSIX::WNOHANG()) > 0; select(undef, undef, undef, 0.1); }
-    kill KILL => -$pid;
+    kill TERM => $target;
+    my $gone;
+    for (1 .. 30) { last if $gone = waitpid($pid, POSIX::WNOHANG()) > 0; select(undef, undef, undef, 0.1); }
+    kill KILL => $target if $own || !$gone;
     print STDERR "$what did not finish within $secs s; stopped it so the lock it was holding is let go\n";
     exit 124;
   };

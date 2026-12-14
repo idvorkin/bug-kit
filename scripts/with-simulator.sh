@@ -18,10 +18,10 @@
 #   --wait   how long to wait for the name's lock, and then for room (default 1200)
 #   Each simctl call has a time limit (scripts/bounded.sh), so a stalled one never holds the gate or the name's lock
 #   for good: BUG_KIT_SIM_BOOT_TIMEOUT for the boot (default 600 s), BUG_KIT_SIMCTL_TIMEOUT for each list and shutdown
-#   (default 120 s). A boot past its limit is a failed boot (exit 1); a booted list past its limit fails closed (69).
+#   (default 120 s). A boot past its limit is a failed boot (exit 1); a list past its limit fails closed (69).
 #   The command runs with SIM_UDID set. Exits 75 when another run held <name>, or there was no room, for the whole
-#   wait; 2 when no simulator has that name; 69 when simctl cannot list booted simulators; 70 when the command passed
-#   but the simulator would not shut down.
+#   wait; 2 when no simulator has that name; 69 when simctl cannot list the simulators or the booted ones; 70 when the
+#   command passed but the simulator would not shut down.
 set -uo pipefail
 usage() { echo "usage: with-simulator.sh <name> [--wait <seconds>] -- <command…>" >&2; exit 2; }
 name=${1:-}; [ -n "$name" ] || usage; shift
@@ -102,7 +102,9 @@ fi
 echo held >"$BUG_KIT_SIM_HELD"
 unset BUG_KIT_SIM_HELD
 
-udid=$(simctl "listing simulators" "$call_limit" list devices available | grep -F -- "    $name (" | tail -1 | grep -oE '[0-9A-F-]{36}')
+available=$(simctl "listing simulators" "$call_limit" list devices available) ||
+  { echo "cannot list simulators; nothing ran" >&2; exit 69; }
+udid=$(grep -F -- "    $name (" <<<"$available" | tail -1 | grep -oE '[0-9A-F-]{36}')
 [ -n "$udid" ] || { echo "no simulator named $name" >&2; exit 2; }
 deadline=$((SECONDS + wait))
 why=$(mktemp)
