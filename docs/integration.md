@@ -19,7 +19,7 @@
    `build.settings`. Without a supplied value, reports say "unknown".
 
 3. At launch, call `BugKit.start` once and attach its reporter to the root view (bead bug-buu). `BugKit.start` is
-   available from the next release, 0.4.14; on 0.3.18, use the hand-wired example below until then. In that one
+   available from the next release (after 0.4.15); on 0.3.18, use the hand-wired example below until then. In that one
    call it opens the session log (or takes the app's own, `log:`), installs crash capture, prunes logs older than
    30 days except reported ones, makes iCloud delivery for `cloudKitContainer:` and records its opt-in boundary
    before any report can be saved, makes the reporter, and starts delivery at launch and again at every foreground.
@@ -549,7 +549,7 @@ UDIDs, emails or account identifiers.
 
 1. **Pin BugKit 0.3.18 exactly for new adoption**: `prepare(documents:)` below (uploading only reports saved
    after opt-in) and `BugKitAboutLink` are new in 0.3.3; 0.3.5 makes shake-to-report work over sheets and alerts.
-   `BugKit.start(cloudKitContainer:)` below needs 0.4.14, the next release; on 0.3.18 use the hand-wired form.
+   `BugKit.start(cloudKitContainer:)` below needs the next release (after 0.4.15); on 0.3.18 use the hand-wired form.
    - Xcode: **File › Add Package Dependencies** → `https://github.com/idvorkin/bug-kit` → **Dependency Rule:
      Exact Version** → `0.3.18`. For an existing dependency, use the project's **Package Dependencies** tab.
    - XcodeGen: `packages: { BugKit: { url: https://github.com/idvorkin/bug-kit, exactVersion: 0.3.18 } }`.
