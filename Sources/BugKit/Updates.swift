@@ -23,11 +23,15 @@ public struct CockpitBuild: Codable, Equatable, Sendable, Identifiable {
   public var manifest: String?
   /// The What's new feed the build bundled, verbatim.
   public var changes: WhatsNewFeed?
+  /// "main" for a build of the repository's main; anything else is a branch's (bug-e2b). The Cockpit's index sends it
+  /// since cockpit 399d18f (Larry's cockpit-l7dp: keep and prune per channel); nil from an older Cockpit, and then the
+  /// file name says (`isMain`).
+  public var channel: String?
 
   public var id: String { name }
 
   enum CodingKeys: String, CodingKey {
-    case name, title, version, build, sha, dirty, install, manifest, changes
+    case name, title, version, build, sha, dirty, install, manifest, changes, channel
     case bundleID = "bundle_id"
     case builtAt = "built_at"
   }
@@ -35,11 +39,19 @@ public struct CockpitBuild: Codable, Equatable, Sendable, Identifiable {
   public init(
     name: String, bundleID: String? = nil, title: String? = nil, version: String? = nil, build: String? = nil,
     sha: String? = nil, dirty: Bool? = nil, builtAt: String? = nil, install: String? = nil, manifest: String? = nil,
-    changes: WhatsNewFeed? = nil
+    changes: WhatsNewFeed? = nil, channel: String? = nil
   ) {
     self.name = name; self.bundleID = bundleID; self.title = title; self.version = version; self.build = build
     self.sha = sha; self.dirty = dirty; self.builtAt = builtAt; self.install = install; self.manifest = manifest
-    self.changes = changes
+    self.changes = changes; self.channel = channel
+  }
+
+  /// A build of the repository's main (bug-e2b): the Cockpit's channel when it names one, else a name that ends in
+  /// neither "-branch" (an uploader's mark for a commit not on main) nor "-dirty", and not marked dirty. Only main's
+  /// builds are listed and offered, since a branch's commit count can be higher than main's.
+  public var isMain: Bool {
+    if let channel { return channel == "main" }
+    return !name.hasSuffix("-branch") && !name.hasSuffix("-dirty") && dirty != true
   }
 
   /// "1.0 (4197)", or whichever of the two is known.
@@ -164,12 +176,20 @@ public enum BugKitUpdates {
     return a.hasPrefix(b) || b.hasPrefix(a)
   }
 
-  /// The listed builds of `running`'s app, newest first: dated builds by `built_at`, then undated ones, each as listed.
+  /// The listed builds of `running`'s app that are main's (`CockpitBuild.isMain`), newest first by one rule for the
+  /// banner and Updates alike (bug-e2b): by build number (the commit count, which only grows on main), never by when
+  /// the file was last written (re-publishing touches it); builds with no usable number after, by date, then as listed.
   public static func builds(for running: BugKitRunningBuild, in index: CockpitBuildIndex) -> [CockpitBuild] {
     let mine = index.builds.enumerated()
-      .filter { $0.element.bundleID == running.bundleID }
-      .map { (offset: $0.offset, date: $0.element.builtDate, build: $0.element) }
+      .filter { $0.element.bundleID == running.bundleID && $0.element.isMain }
+      .map { (offset: $0.offset, number: buildNumber($0.element.build), date: $0.element.builtDate, build: $0.element) }
     return mine.sorted { lhs, rhs in
+      switch (lhs.number, rhs.number) {
+      case let (l?, r?) where l != r: return l > r
+      case (_?, nil): return true
+      case (nil, _?): return false
+      default: break
+      }
       switch (lhs.date, rhs.date) {
       case let (l?, r?) where l != r: return l > r
       case (_?, nil): return true

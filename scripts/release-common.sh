@@ -14,6 +14,20 @@ release_commit_count() {
   return 1
 }
 
+# "main" when the commit is on the checkout's remote main (origin/main, else origin/HEAD), else "branch" (bug-e2b):
+# a branch's commit count can be higher than main's, so its build is published as <prefix>-<sha8>-branch.ipa and is
+# never offered as the newer one. No remote main known, or no checkout: "branch", the safe answer.
+release_channel() {
+  local repo=$1 commit=$2 ref
+  [ -n "$repo" ] && [ -n "$commit" ] || { echo branch; return 0; }
+  for ref in refs/remotes/origin/main refs/remotes/origin/HEAD; do
+    git -C "$repo" rev-parse --verify --quiet "$ref" >/dev/null 2>&1 || continue
+    if git -C "$repo" merge-base --is-ancestor "$commit" "$ref" 2>/dev/null; then echo main; else echo branch; fi
+    return 0
+  done
+  echo branch
+}
+
 release_commit_marker() {
   local key value
   commit_marker="" commit_marker_key=""

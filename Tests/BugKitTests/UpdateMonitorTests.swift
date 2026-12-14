@@ -256,3 +256,37 @@ private let new = listed("app-cccc3333", sha: "cccc3333", number: "120", at: "20
   clock.now += 31 * 60
   #expect(await check.backgroundCheck() == nil)
 }
+
+// MARK: Only main's builds, one order (bug-e2b)
+
+@Test func aBranchBuildWithAHigherNumberIsNeitherOfferedNorListed() {
+  let branch = listed("app-dddd4444-branch", sha: "dddd4444", number: "999", at: "2026-12-04T00:00:00Z")
+  let dirty = listed("app-eeee5555-dirty", sha: "eeee5555", number: "998", at: "2026-12-04T01:00:00Z")
+  let index = CockpitBuildIndex(builds: [branch, dirty, old, new])
+  let build = running("aaaa1111", number: "100")
+  #expect(BugKitUpdates.offer(running: build, index: index)?.name == new.name)
+  #expect(BugKitUpdates.builds(for: build, in: index).map(\.name) == [new.name, old.name])
+  guard case .behind(let newer) = BugKitUpdates.status(running: build, index: index) else {
+    Issue.record("expected behind")
+    return
+  }
+  #expect(newer.map(\.build.name) == [new.name])
+}
+
+@Test func theCockpitsChannelDecidesOverTheName() {
+  var marked = listed("app-ffff6666", sha: "ffff6666", number: "999", at: "2026-12-04T00:00:00Z")
+  marked.channel = "lane-3"
+  var named = listed("app-abab7777-branch", sha: "abab7777", number: "130", at: "2026-12-04T00:00:00Z")
+  named.channel = "main"
+  let index = CockpitBuildIndex(builds: [marked, named, new])
+  #expect(BugKitUpdates.offer(running: running("aaaa1111", number: "100"), index: index)?.name == named.name)
+}
+
+@Test func updatesAndTheBannerOrderByBuildNumberNotByWhenTheFileWasWritten() {
+  // The old build was re-published (touched) last, so it has the newest date.
+  let touched = listed("app-aaaa1111", sha: "aaaa1111", number: "100", at: "2026-12-09T00:00:00Z")
+  let index = CockpitBuildIndex(builds: [touched, mid, new])
+  let build = running("99990000", number: "90")
+  #expect(BugKitUpdates.builds(for: build, in: index).map(\.name) == [new.name, mid.name, touched.name])
+  #expect(BugKitUpdates.offer(running: build, index: index)?.name == new.name)
+}

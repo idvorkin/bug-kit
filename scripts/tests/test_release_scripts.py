@@ -352,6 +352,7 @@ def ota_setup(tmp_path: Path, key: bool = True):
     (repo / ".gitignore").write_text("build/\nscripts/asc-key.local\n")
     git(repo, "add", ".gitignore")
     git(repo, "commit", "-q", "-m", "ignore")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")  # merged to main (bug-e2b)
     if key:
         keyfile = make_key(tmp_path)
         (repo / "scripts").mkdir()
@@ -381,6 +382,18 @@ def ota_setup(tmp_path: Path, key: bool = True):
 def ota(repo: Path, env: dict, *args: str):
     return subprocess.run([BASH, str(SCRIPTS / "ota-build.sh"), "--project", "Demo.xcodeproj", "--scheme", "Demo",
                            "--name", "demo", *args], cwd=repo, capture_output=True, text=True, env=env, timeout=30)
+
+
+@needs_mac
+def test_ota_build_of_a_commit_not_on_main_is_marked_branch(tmp_path):
+    # bug-e2b: a branch's commit count can be higher than main's; its build must never be offered as newer.
+    repo, builds, env, calls = ota_setup(tmp_path)
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+    out = ota(repo, env)
+    assert out.returncode == 0, out.stdout + out.stderr
+    commit = git(repo, "rev-parse", "HEAD")
+    assert (builds / f"demo-{commit[:8]}-branch.ipa").exists()
+    assert not (builds / f"demo-{commit[:8]}.ipa").exists()
 
 
 @needs_mac

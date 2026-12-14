@@ -24,6 +24,16 @@ opens the Updates screen.
 - **When it checks.** On launch and each time the app comes back to the foreground, at most once every 30 minutes,
   and only when the app named its Cockpit. An app with no Cockpit never checks and never shows anything. Several
   windows of one app (iPad) share one check.
+- **Only main's builds are offered** (bug-e2b). A lane installs its branch builds on the devices, and those are
+  published too, so the Cockpit shows what the devices run; but a branch's commit count can be higher than main's,
+  so a branch build must never be offered as the newer one. An uploader publishes a build whose commit is not on the
+  repository's main as `<prefix>-<sha8>-branch.ipa` (a build from uncommitted changes stays `-dirty`). A listed build
+  is main's when the Cockpit says its channel is `main`, or, from a Cockpit that names no channel, when its name ends
+  in neither `-branch` nor `-dirty` and it isn't marked dirty. The banner and the Updates screen list and offer main's
+  builds only.
+- **One order for both.** Main's builds are ordered by build number, highest first (on main the commit count only
+  grows), never by when the file was last written (re-publishing an old build touches it). Builds with no usable
+  number follow, by date. The banner and the Updates screen use this same list, so they never name different builds.
 - **What counts as newer.** A build of this app's own bundle id, with an install link and a commit, that is:
   - when the build numbers can be compared (both whole numbers, as every stamped build's are): a build whose number
     is higher than this build's. The highest such number is offered. A build re-published later (which then sorts

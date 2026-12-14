@@ -136,6 +136,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Status:**
   - `BugKitUpdates` (Foundation: the Cockpit's build list, this build's commit, the comparison and each newer build's own changes) and `BugKitUpdatesView` / `BugKitUpdatesLink` (SwiftUI). Verified on the host by `UpdatesTests`; the view by typecheck.
   - Checked against the live Cockpit's `/builds/index.json` (cockpit 8e0eaf1, 2026-11-30): its 3 Grabber builds decode; 26c1de6c reads up to date; 874e192b reads one newer build adding 16 stories; a commit not on the Cockpit reads not listed; no commit reads can't compare.
+  - Lists main's builds only, ordered by build number (bug-e2b): see story 036's "Only main's builds".
   - Still to do: a device check (one app behind, one up to date) once an app adopts it.
 
 #### Use Case:
@@ -179,14 +180,14 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** A build with local changes
 - **Given:** this build's commit ends in -dirty, or the Cockpit lists a build as `dirty: true` (it strips the "-dirty" from `sha`)
-- **Then:** a listed build of the same commit, clean or dirty, counts as this build; Updates notes that this build includes local changes, and a dirty listed build shows its commit with "-dirty"
+- **Then:** a clean listed build of the same commit counts as this build, and Updates notes that this build includes local changes; a dirty listed build is not main's, so Updates neither lists nor offers it (bug-e2b)
 
 ### User Story 036:
 
 - **Summary:** The app checks the Cockpit by itself and a small banner offers a newer build: "Build N is ready: What's new · Install"
 - **From:** Igor, 2026-12-14 ("every app should check the Cockpit for a newer build and offer to install it … that one, I can install over the web"); spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
 - **Status:**
-  - `BugKitUpdateMonitor` (Foundation: the throttle, the offer rule, dismissal, the log) and `.bugKitUpdates(…)` (the banner, iOS; nothing elsewhere). Verified on the host by `UpdateMonitorTests` (macOS, so the modifier's no-op off iOS compiles); the banner by typecheck (generic iOS, watchOS and Mac Catalyst builds). Merged in [3fa41bd](https://github.com/idvorkin/bug-kit/commit/3fa41bd) (#190), released as v0.4.13; CI's Swift 6 iOS and watchOS compile passed. Still to do: a device check once an app with two published builds adopts it.
+  - `BugKitUpdateMonitor` (Foundation: the throttle, the offer rule, dismissal, the log) and `.bugKitUpdates(…)` (the banner, iOS; nothing elsewhere). Verified on the host by `UpdateMonitorTests` (macOS, so the modifier's no-op off iOS compiles); the banner by typecheck (generic iOS, watchOS and Mac Catalyst builds). Merged in [3fa41bd](https://github.com/idvorkin/bug-kit/commit/3fa41bd) (#190), released as v0.4.13; CI's Swift 6 iOS and watchOS compile passed. Only main's builds, one order (bug-e2b): `CockpitBuild.isMain` (the Cockpit's `channel`, else the name), `builds(for:in:)` by build number; the uploaders' `-branch` mark; host `UpdateMonitorTests`, `UpdatesTests`, `test_ota_upload.py`, `test_release_scripts.py`. Still to do: a device check once an app with two published builds adopts it.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -214,6 +215,10 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** no banner; a build whose number is not above this one's is never offered, and this build's own commit never is
 - **And given:** this build has aged off the Cockpit (not listed) and the listed builds have higher numbers
 - **Then:** the highest-numbered listed build is offered
+
+- **Scenario:** Only main's builds (bug-e2b)
+- **Given:** the Cockpit also lists a branch build (named `-branch` or `-dirty`, or with a channel other than `main`) with a higher build number than main's newest
+- **Then:** neither the banner nor Updates offers or lists it; both name the same newest main build, ordered by build number, not by when its file was last written
 
 - **Scenario:** Build numbers that can't be compared
 - **Given:** this build or the listed ones have no whole-number build number

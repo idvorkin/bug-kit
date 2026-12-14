@@ -182,9 +182,10 @@ private let index = CockpitBuildIndex(builds: [
   let decoded = try BugKitUpdates.decodeIndex(Data(json.utf8))
   #expect(decoded.builds[0].dirty == true)
   #expect(BugKitUpdates.commit(of: decoded.builds[0]) == "cccc3333")
-  // The dirty build of this commit counts as this build.
+  // bug-e2b: a dirty build is no build of main's, so Updates neither lists nor offers it.
+  #expect(!decoded.builds[0].isMain)
   let running = BugKitRunningBuild(bundleID: bundle, commit: "cccc3333", dirty: true)
-  #expect(BugKitUpdates.status(running: running, index: decoded) == .upToDate(decoded.builds[0]))
+  #expect(BugKitUpdates.status(running: running, index: decoded) == .noBuilds)
 }
 
 @Test func aBuildWithNoShaIsNeverCountedAsNewer() throws {
@@ -240,4 +241,19 @@ private let index = CockpitBuildIndex(builds: [
   #expect(
     BugKitUpdates.indexURL(cockpit: cockpit, bundleID: bundle)?.absoluteString
       == "https://cockpit.example/builds/index.json?bundle=com.example.app")
+}
+
+@Test func theCockpitsChannelDecodes() throws {
+  // A row as cockpit 399d18f writes it (bug-e2b): index.json stays newest-file-first, so the client filters and orders.
+  let json = """
+    {"builds": [{"name": "app-dddd4444", "bundle_id": "com.example.app", "build": "999", "sha": "dddd4444",
+      "channel": "branch", "built_at": "2026-12-14T12:00:00Z"},
+      {"name": "app-cccc3333", "bundle_id": "com.example.app", "build": "120", "sha": "cccc3333",
+      "channel": "main", "built_at": "2026-12-13T12:00:00Z"}]}
+    """
+  let decoded = try BugKitUpdates.decodeIndex(Data(json.utf8))
+  #expect(decoded.builds.map(\.channel) == ["branch", "main"])
+  #expect(decoded.builds.map(\.isMain) == [false, true])
+  let running = BugKitRunningBuild(bundleID: bundle, build: "100", commit: "aaaa1111")
+  #expect(BugKitUpdates.builds(for: running, in: decoded).map(\.name) == ["app-cccc3333"])
 }
