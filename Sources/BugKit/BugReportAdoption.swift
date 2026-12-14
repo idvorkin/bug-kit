@@ -60,7 +60,7 @@ extension BugReportWriter {
     for folder in staged {
       let from = BugStore(documents: folder)
       let reports: [BugReport]
-      do { reports = try from.readAll().reports } catch {
+      do { reports = try from.readAll(logger: logger).reports } catch {
         logger("error", ["where": "bug_adopt_read", "message": .string("\(error)")])
         continue
       }
