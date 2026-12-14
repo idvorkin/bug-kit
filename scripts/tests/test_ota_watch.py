@@ -47,12 +47,12 @@ def setup(tmp_path: Path):
     return seed, app, env
 
 
-def watch(app: Path, env: dict, now: float | None = None, rc: int = 0):
+def watch(app: Path, env: dict, now: float | None = None, rc: int = 0, *args: str):
     env = {**env, "FAKE_RC": str(rc)}
     if now is not None:
         env["OTA_WATCH_NOW"] = str(int(now))
-    return subprocess.run(["/bin/bash", str(SCRIPT), "--once", str(app)], capture_output=True, text=True, env=env,
-                          timeout=60)
+    return subprocess.run(["/bin/bash", str(SCRIPT), "--once", *args, str(app)], capture_output=True, text=True,
+                          env=env, timeout=60)
 
 
 def builds(tmp_path: Path) -> list[str]:
@@ -108,3 +108,34 @@ def test_a_second_watcher_exits_75(tmp_path):
         assert out.returncode == 75
     finally:
         holder.kill()
+
+
+def test_with_a_thread_only_a_failed_publish_is_posted(tmp_path):
+    # Larry, 2026-12-14: each post wakes his session; /builds is the record of what was published.
+    seed, app, env = setup(tmp_path)
+    posts = tmp_path / "posts.log"
+    larry = tmp_path / "bin" / "larry"
+    larry.write_text(f'#!/bin/bash\n{{ echo "$*"; cat; }} >> "{posts}"\n')
+    larry.chmod(0o755)
+
+    def push(n: int):
+        (seed / f"f{n}.txt").write_text(str(n))
+        git(seed, "add", f"f{n}.txt")
+        git(seed, "commit", "-q", "-m", f"c{n}")
+        git(seed, "push", "-q", "origin", "main")
+
+    later = time.time() + 601
+    watch(app, env, later, 0, "--thread", "t-1")  # published: nothing posted
+    assert len(builds(tmp_path)) == 1
+    assert not posts.exists()
+    push(2)
+    later += 700
+    watch(app, env, later, 75, "--thread", "t-1")  # busy, tried again: nothing posted
+    assert not posts.exists()
+    watch(app, env, later, 78, "--thread", "t-1")  # a credential needs a person: posted once
+    text = posts.read_text()
+    assert "--thread t-1" in text and "failed (78" in text and "signing credential" in text
+    push(3)
+    later += 700
+    watch(app, env, later, 1, "--thread", "t-1")  # any other failure: posted
+    assert posts.read_text().count("--thread t-1") == 2

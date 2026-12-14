@@ -8,7 +8,8 @@
 #
 #   scripts/ota-watch.sh [--once] [--thread ID] <app checkout>...
 #     --once       one pass over the apps, then exit (a test, or cron)
-#     --thread ID  post each published build to this Cockpit thread (larry post); default none
+#     --thread ID  post each failed publish to this Cockpit thread (larry post); default none. A published build
+#                  is never posted: /builds is the record, and each post wakes the thread's reader (Larry, 2026-12-14)
 #
 # Environment: OTA_WATCH_POLL (seconds between passes, 60), OTA_WATCH_QUIET (seconds main must be unchanged before
 # building, 600), OTA_WATCH_MAX_LOAD (60), OTA_WATCH_STATE (~/tmp/agent/ota-watch: per app, the last published or
@@ -84,7 +85,6 @@ one() { # <checkout>
     0)
       echo "$head published $(now)" >"$dir/last"
       say "$name: published ${head:0:8}"
-      post "ota-watch-$name-${head:0:12}" "$name: main ${head:0:8} is on /builds (just ota)."
       ;;
     75) say "$name: the lane or the Cockpit was busy (75); next pass" ;;
     *)

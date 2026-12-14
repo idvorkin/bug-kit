@@ -285,7 +285,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** A failure waits for the next merge
 - **Given:** `just ota` fails (78: a signing credential needs a person; or any other failure)
-- **Then:** it says why (and posts it, given a thread), and doesn't retry that commit until main moves; a busy lane or Cockpit (75) is tried again next pass
+- **Then:** it says why (and posts it, given a thread: a failure is the only thing it posts, since /builds records each published build and a post wakes the thread's reader), and doesn't retry that commit until main moves; a busy lane or Cockpit (75) is tried again next pass
 
 ### Reset dismissal for a test launch
 
