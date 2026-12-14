@@ -298,9 +298,13 @@ struct MessageField: View {
       }
       BugVoiceInputControls(dictation: dictation)
     }
+    // Leaving the screen mid-dictation ends it here, keeping the words so far in `text`.
+    .onDisappear { dictation.stop(why: "closed") }
   }
 }
 ```
+
+Stop the dictation yourself when its view goes away, as above: the sheet does the same. A `NoteDictation` that is dropped while it is still busy (its view or model goes away, and nothing called `stop(why:)`) ends anyway: it stops capture, puts the audio session back, cancels the provider, logs `dictation_stop` with `why: deinit` and calls `releaseMicrophone` once if it had taken the floor (bead bug-28f). That is the safety net, not the way to end one.
 
 Two `NoteDictation`s in one app (the app's and the reporter's) must not record at once. Either fold the app's into the reporter's check, `microphoneBusy: { model.inCall || appDictation.listening }`, keeping the app's `NoteDictation` somewhere both can reach, such as the model; or have the app's mic button use the reporter's own, `BugVoiceInputControls(dictation: reporter.dictation)`, so there is only one. Either way the saved microphone (`bugkit.dictation_microphone`) is shared.
 

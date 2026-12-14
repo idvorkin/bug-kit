@@ -272,6 +272,39 @@
   }
 
   @MainActor
+  @Test func aDictationDroppedWhileListeningPutsTheSessionBackAndHandsTheFloorBackOnce() async throws {
+    // bug-28f: a view or model that owns a dictation goes away mid-dictation, with nobody calling stop.
+    let floor = HostFloor()
+    let capture = TestDictationCapture()
+    let provider = TestNoteProvider()
+    let events = LoggedEvents()
+    let suite = "BugKit-dictation-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var dictation: NoteDictation? = NoteDictation(
+      logger: { name, fields in MainActor.assumeIsolated { events.all.append((name, fields)) } },
+      providerFactory: { [provider] in provider }, capture: capture,
+      permissions: DictationPermissions(speech: { true }, microphone: { true }, speechStatus: { "authorized" }),
+      defaults: defaults, hostAcquireMicrophone: floor.take, hostReleaseMicrophone: floor.release)
+    weak var dropped = dictation
+    dictation?.toggle(note: "") { _ in }
+    for _ in 0..<2_000 where dictation?.listening != true { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(dictation?.listening == true)
+    let restoresBefore = capture.restores
+    dictation = nil
+    #expect(dropped == nil, "nothing else keeps the dictation alive")
+    for _ in 0..<2_000 {
+      if floor.releases > 0, await provider.cancellations > 0 { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(capture.stops >= 1)
+    #expect(capture.restores > restoresBefore, "the audio session is put back")
+    #expect(await provider.cancellations == 1)
+    #expect(floor.releases == 1, "the app's microphone floor is handed back once")
+    #expect(events.last("dictation_stop")?["why"] == .string("deinit"))
+  }
+
+  @MainActor
   @Test func aTakenFloorIsHandedBackOnceOnStopAndOnInputLost() async throws {
     // bug-9s9: closing the report, and the microphone failing mid-dictation, each end a taken dictation once.
     let floor = HostFloor()

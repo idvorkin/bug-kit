@@ -249,6 +249,11 @@ Part of the [BugKit stories](README.md).
     `dictationRefusedAtTheTakeDoesNotOpenTheMicrophone` and `dictationRefusedAtTheTakeCopiesNoStaleCaptureState`;
     a rebuild's check not taking it is not yet verified on the host. Apps without the hook compile unchanged (the
     adoption fixtures). Its use in an app is that app's check.
+  - A dictation dropped while busy (bug-28f): its owner going away mid-dictation, with no `stop`, still stops
+    capture, puts the session back, cancels the provider, logs `dictation_stop` (`why: deinit`) and hands a taken
+    floor back once. Verified on the Mac host by
+    `aDictationDroppedWhileListeningPutsTheSessionBackAndHandsTheFloorBackOnce`; the guide's sample now stops on
+    disappear. A device has not checked it.
   - Handing the microphone back (bug-9s9): the optional `releaseMicrophone` hook, called once when a dictation that
     took the floor ends, after the session is put back and dictation is no longer busy, is verified on the Mac host by
     `aTakenFloorIsHandedBackOnceWhenTheDictationFinishes` (and not again by a later stop),
@@ -310,6 +315,8 @@ Part of the [BugKit stories](README.md).
     audio back and is no longer busy; a dictation the app refused, or one that failed before taking, hands nothing
     back;
   - an app that gives no way to take it back treats dictation as holding the microphone only while dictation is busy;
+  - the same holds when the app's own dictation is dropped mid-dictation (its screen or model goes away and nothing
+    stopped it, bead bug-28f): the audio is put back, the service is cancelled and the microphone is handed back once;
   - an app that gives no way to take the microphone works as before.
 
 - **Scenario:** The microphone settles onto a headset as I start (#128)

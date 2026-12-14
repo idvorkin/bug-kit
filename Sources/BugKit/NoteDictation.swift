@@ -219,6 +219,31 @@ public struct DictationJoin: Equatable, Sendable {
       }
     }
 
+    /// bug-28f: a dictation dropped while busy (the view or model that owned it went away mid-dictation, and nobody
+    /// called `stop`) still ends "once, by any path": capture stops, the audio session is put back, the provider is
+    /// cancelled, `dictation_stop` is logged with `why: deinit`, and a floor the app granted is handed back once.
+    /// Its tasks hold it weakly, so nothing else would. On the main thread (where the last reference to a main-actor
+    /// object almost always goes) it happens before `deinit` returns; elsewhere, on the main actor right after.
+    deinit {
+      startTask?.cancel(); audioTask?.cancel(); resultTask?.cancel(); finishTask?.cancel()
+      // A provider is held from start until the dictation ends (`halt` or `complete` clear it), so it says "busy"
+      // without reading the published flags, which a nonisolated deinit cannot.
+      let release = holdsHostMicrophone ? hostReleaseMicrophone : nil
+      guard provider != nil || release != nil else { return }
+      let capture = self.capture, backend = provider, logger = self.logger
+      let end: @MainActor () -> Void = {
+        capture.stop(); capture.restore()
+        logger("dictation_stop", ["why": "deinit"])
+        release?()
+        Task { await backend?.cancel() }
+      }
+      if Thread.isMainThread {
+        MainActor.assumeIsolated { end() }
+      } else {
+        Task { @MainActor in end() }
+      }
+    }
+
     private func inputLost(_ message: String, _ state: [String: JSONValue]) {
       guard listening else { return }
       // #128: the capture says where it failed (an engine reconfiguration, an interruption, an audio overflow;
