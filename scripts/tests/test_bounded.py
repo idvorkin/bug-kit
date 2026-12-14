@@ -46,7 +46,7 @@ def test_a_bad_limit_is_a_usage_error():
 
 
 def bounded_on_a_terminal(*args):
-    # A person at a terminal: stdin is a tty, so the command must stay in the caller's (foreground) process group.
+    # A person at a terminal: stdin is a tty.
     primary, secondary = os.openpty()
     try:
         return subprocess.run(["/bin/bash", str(SCRIPT), *args], stdin=secondary, capture_output=True, text=True,
@@ -56,21 +56,37 @@ def bounded_on_a_terminal(*args):
         os.close(secondary)
 
 
-def test_without_a_terminal_the_command_gets_its_own_process_group():
-    out = bounded("5", "a group", "--", "sh", "-c", "ps -o pgid= -p $$")
-    assert out.returncode == 0
+def test_on_a_terminal_without_tty_the_whole_process_group_still_goes(tmp_path):
+    pidfile = tmp_path / "child"
+    out = bounded_on_a_terminal("1", "a tool behind a launcher", "--", "sh", "-c",
+                                f"sleep 20 & echo $! >{pidfile}; wait")
+    assert out.returncode == 124
+    child = int(pidfile.read_text())
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("the child outlived the limit")
+
+
+def test_tty_without_a_terminal_still_gives_the_command_its_own_process_group():
+    out = bounded("--tty", "5", "a group", "--", "sh", "-c", "ps -o pgid= -p $$")
+    assert out.returncode == 0, out.stderr
     assert int(out.stdout) != os.getpgrp()
 
 
-def test_on_a_terminal_the_command_stays_in_the_callers_process_group_so_it_can_prompt():
-    out = bounded_on_a_terminal("5", "a prompt", "--", "sh", "-c", "ps -o pgid= -p $$")
+def test_tty_on_a_terminal_keeps_the_command_in_the_callers_process_group_so_it_can_prompt():
+    out = bounded_on_a_terminal("--tty", "5", "a prompt", "--", "sh", "-c", "ps -o pgid= -p $$")
     assert out.returncode == 0, out.stderr
     assert int(out.stdout) == os.getpgrp()
 
 
-def test_on_a_terminal_a_hang_still_stops_at_the_limit_with_124():
+def test_tty_on_a_terminal_a_hang_still_stops_at_the_limit_with_124():
     t0 = time.monotonic()
-    out = bounded_on_a_terminal("1", "a prompt nobody answered", "--", "sleep", "20")
+    out = bounded_on_a_terminal("--tty", "1", "a prompt nobody answered", "--", "sleep", "20")
     assert out.returncode == 124
     assert time.monotonic() - t0 < 10
     assert "a prompt nobody answered did not finish within 1 s" in out.stderr

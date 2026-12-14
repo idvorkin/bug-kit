@@ -363,7 +363,8 @@ way, on a locked Mac, and a newer build always shows a bigger number.
 - **Then:** the step and everything it started are stopped, the output says which step did not finish within how long,
   and the lock is let go: `ota-build.sh` stops (1) before archiving; `deploy-all.sh` stops (1) at a stalled device
   list, counts a stalled install as that device's failure and goes on to the next, and reports a stalled launch as
-  installed but not opened
+  installed but not opened (one exception: `--before` run by a person at a terminal stays in the
+  terminal's process group so it can prompt, and only the step itself is stopped)
 
 - **Given:** a build where the commits can't be counted (a shallow clone, no git)
 - **When:** the stamp build phase runs

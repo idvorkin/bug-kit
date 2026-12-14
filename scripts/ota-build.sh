@@ -123,7 +123,7 @@ check_checkout
 # BUG_KIT_RESOLVE_TIMEOUT (default 900 s).
 bounded=$kit/bounded.sh
 if [ -n "$before" ]; then
-  "$bounded" "${BUG_KIT_BEFORE_TIMEOUT:-1800}" "ota-build: --before" -- /bin/bash -c "$before" ||
+  "$bounded" --tty "${BUG_KIT_BEFORE_TIMEOUT:-1800}" "ota-build: --before" -- /bin/bash -c "$before" ||
     { echo "ota-build: --before failed" >&2; exit 1; }
 fi
 mkdir -p "$derived/Archives" "$derived/logs" || exit 1

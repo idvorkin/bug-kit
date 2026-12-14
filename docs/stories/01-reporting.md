@@ -458,7 +458,8 @@ Part of the [BugKit stories](README.md).
     the apps' bumps.
   - bug-44r: each simctl call it makes has a time limit (`scripts/bounded.sh`), so a stalled boot, list or shutdown
     never holds the gate or the name's lock for good. Verified on the host by `test_a_boot_that_hangs_*`,
-    `test_a_booted_list_that_hangs_*` and `test_a_shutdown_that_hangs_*` (fake simctl that sleeps) and
+    `test_a_simulator_list_that_hangs_*`, `test_a_booted_list_that_hangs_*` and `test_a_shutdown_that_hangs_*` (fake
+    simctl that sleeps) and
     `scripts/tests/test_bounded.py`.
 
 #### Use Case:
@@ -493,7 +494,7 @@ Part of the [BugKit stories](README.md).
 - **When:** its time limit passes (600 s for the boot, 120 s for the others; `BUG_KIT_SIM_BOOT_TIMEOUT`,
   `BUG_KIT_SIMCTL_TIMEOUT`)
 - **Then:** the call is stopped and says which call did not finish within how long; a stalled boot is a failed boot
-  (exit 1), a stalled booted list fails closed (69), and the gate and the name's lock are let go for the next run.
+  (exit 1), a stalled list of simulators (available or booted) fails closed (69), and the gate and the name's lock are let go for the next run.
 
 ### Remove a screenshot before saving
 

@@ -2,23 +2,26 @@
 # Run one command with a time limit (bug-44r). For device, simulator and package calls made while a Mac-wide lock is
 # held (signing, build, the simulator gate): one stalled call must not hold every other lane's lock for good.
 #
-#   scripts/bounded.sh <seconds> <what> -- <command…>
+#   scripts/bounded.sh [--tty] <seconds> <what> -- <command…>
 #
-# Without a terminal on stdin (agents), the command runs in its own process group, so a launcher's child (xcrun's
-# devicectl or simctl) goes with it. With one (a person), it stays in the caller's group, so it can still read a prompt
-# from the terminal and Ctrl-C reaches it; then only the command itself is stopped at the limit. At the limit the group
-# (or the command) gets TERM, then KILL 3 s later, and this exits 124 after "<what> did not finish within <s> s" on
-# stderr. Otherwise it exits with the command's status. INT, TERM and HUP sent here reach the command too. The same
-# `perl alarm` idea as pull-reports.sh's reader, with the group added.
+# The command runs in its own process group, so a launcher's child (xcrun's devicectl or simctl) goes with it. At the
+# limit the group gets TERM, then KILL 3 s later, and this exits 124 after "<what> did not finish within <s> s" on
+# stderr. Otherwise it exits with the command's status. INT, TERM and HUP sent here reach the command's group too.
+# --tty is for a command a person may have to answer (ota-build's --before): when stdin is a terminal, the command
+# stays in the caller's group, so it can read a prompt and Ctrl-C reaches it, and only the command itself is stopped at
+# the limit, not what it started. Without a terminal on stdin --tty changes nothing. The same `perl alarm` idea as
+# pull-reports.sh's reader, with the group added.
 set -uo pipefail
+tty=0
+if [ "${1:-}" = --tty ]; then tty=1; shift; fi
 secs=${1:-} what=${2:-}
 [[ "$secs" =~ ^[1-9][0-9]*$ ]] && [ -n "$what" ] && [ "${3:-}" = -- ] && [ $# -gt 3 ] || {
-  echo "usage: bounded.sh <seconds> <what> -- <command…>" >&2; exit 2; }
+  echo "usage: bounded.sh [--tty] <seconds> <what> -- <command…>" >&2; exit 2; }
 shift 3
 exec perl -e '
   use POSIX ();
-  my ($secs, $what) = (shift, shift);
-  my $own = !-t STDIN;
+  my ($tty, $secs, $what) = (shift, shift, shift);
+  my $own = !($tty && -t STDIN);
   my $pid = fork;
   die "bounded: fork: $!\n" unless defined $pid;
   if (!$pid) { setpgrp(0, 0) if $own; exec { $ARGV[0] } @ARGV or die "bounded: $ARGV[0]: $!\n"; }
@@ -41,4 +44,4 @@ exec perl -e '
     die "bounded: wait: $!\n";
   }
   exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
-' "$secs" "$what" "$@"
+' "$tty" "$secs" "$what" "$@"
