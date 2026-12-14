@@ -18,11 +18,54 @@
    This marks uncommitted builds `-dirty`. `deploy-all.sh` supports `"BUGKIT_COMMIT={describe}"` in
    `build.settings`. Without a supplied value, reports say "unknown".
 
-3. At launch:
-   - open the session log, if the app has none of its own;
-   - install crash capture;
-   - prune old logs;
-   - create one reporter with the app's hooks and options, and attach it to the root view.
+3. At launch, call `BugKit.start` once and attach its reporter to the root view (bead bug-buu). `BugKit.start` is
+   available from the next release (after 0.4.15); on 0.3.18, use the hand-wired example below until then. In that one
+   call it opens the session log (or takes the app's own, `log:`), installs crash capture, prunes logs older than
+   30 days except reported ones, makes iCloud delivery for `cloudKitContainer:` and records its opt-in boundary
+   before any report can be saved, makes the reporter, and starts delivery at launch and again at every foreground.
+   Everything lives under `store.documents` (pass `store:` for an App Group): the log in its `logs`, crash files in
+   its `crashes`. An app's own `log:` must be in that `logs` folder; a log anywhere else gets an `error` line
+   (`where: "bugkit_start_log"`) and a new log is opened in the store instead. If recording the opt-in boundary
+   fails, `bugkit_start` logs an `error` (`where: "bugkit_start_delivery"`) and, while it keeps failing, reports
+   are saved locally only and reach the Mac by the cable pull. Its hooks arrive already wired to the log; the
+   closure adds the app's own. `.bugReporting` runs the simulator launch hooks once. A second call returns the first
+   session. The launch log gets one `bugkit_start` line.
+
+```swift
+@main
+struct MyApp: App {
+  @StateObject private var model: AppModel
+  private let bugs: BugKitSession
+
+  init() {
+    let model = AppModel()
+    var options = BugReporterOptions()
+    options.dictation = true
+    options.launchHookPrefix = "APP"
+    let bugs = BugKit.start(prefix: "app", options: options, cloudKitContainer: "iCloud.com.example.BugKitReports") {
+      hooks, log in
+      hooks.screen = { model.screenName }
+      hooks.context = { ["screen": .string(model.screenName)] }
+      hooks.microphoneBusy = { model.inCall }
+    }
+    model.log = bugs.log
+    self.bugs = bugs
+    _model = StateObject(wrappedValue: model)
+  }
+
+  var body: some Scene {
+    WindowGroup { ContentView().environmentObject(model).bugReporting(bugs.reporter) }
+  }
+}
+```
+
+`Tests/Adoption/StartAdoption.swift` compiles this shape against the iOS SDK.
+
+**Deprecated for iOS apps: wiring the steps by hand.** The example below opens the log, installs crash capture,
+prunes, and makes the reporter one by one. It still works, and the pieces stay supported for the watch, extensions
+and special cases, but an iOS app should call `BugKit.start` so every app does the same steps the same way (two apps
+never pruned, none prepared delivery before the dialog, each restarted delivery its own way). There is no compiler
+deprecation, so an app that must use a piece is not warned for it.
 
 The example below uses your app’s `AppModel` and `ContentView`; adapt the hooks to your model.
 
@@ -537,6 +580,7 @@ UDIDs, emails or account identifiers.
 
 1. **Pin BugKit 0.3.18 exactly for new adoption**: `prepare(documents:)` below (uploading only reports saved
    after opt-in) and `BugKitAboutLink` are new in 0.3.3; 0.3.5 makes shake-to-report work over sheets and alerts.
+   `BugKit.start(cloudKitContainer:)` below needs the next release (after 0.4.15); on 0.3.18 use the hand-wired form.
    - Xcode: **File › Add Package Dependencies** → `https://github.com/idvorkin/bug-kit` → **Dependency Rule:
      Exact Version** → `0.3.18`. For an existing dependency, use the project's **Package Dependencies** tab.
    - XcodeGen: `packages: { BugKit: { url: https://github.com/idvorkin/bug-kit, exactVersion: 0.3.18 } }`.
@@ -556,7 +600,7 @@ UDIDs, emails or account identifiers.
    environment: Xcode-installed debug builds use Development; TestFlight and App Store builds use Production,
    so deploy the schema before using them.
 4. Retain **one delivery actor per store** for the app's lifetime and pass it to the reporter (or directly to
-   `BugReportWriter`). Use the exact same store, including its App Group Documents path when applicable:
+   `BugReportWriter`). Use the exact same store, including its App Group Documents path when applicable. `BugKit.start(cloudKitContainer:)` does all of this for an iOS app; the first snippet is the hand-wired form:
 
 ```swift
 let delivery = CloudKitReportDelivery(

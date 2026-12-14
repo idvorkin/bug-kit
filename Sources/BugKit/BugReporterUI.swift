@@ -124,6 +124,8 @@
       self?.recordInteraction(event, fields: fields)
     }
     private weak var presented: UIViewController?
+    /// The launch hooks have run for this reporter (bug-buu).
+    private var launchHooksRan = false
     private let dismissWatcher = DismissWatcher()
     private lazy var motion = ShakeMotion { [weak self] peak in
       self?.hooks.logger("shake", ["source": "motion", "peak_g": .double((peak * 100).rounded() / 100)])
@@ -292,7 +294,9 @@
     public func runLaunchHooks(_ env: [String: String] = ProcessInfo.processInfo.environment) {
       guard let prefix = options.launchHookPrefix else { return }
       let hooks = BugLaunchHooks.parse(env, prefix: prefix)
-      guard !hooks.isEmpty else { return }
+      // Once per launch (bug-buu): `.bugReporting` runs them on appear, and an app may still call this itself too.
+      guard !hooks.isEmpty, !launchHooksRan else { return }
+      launchHooksRan = true
       self.hooks.logger(
         "bug_hook",
         [
@@ -646,7 +650,10 @@
           reporter.hooks.logger("shake", ["source": "system"])
           reporter.open(from: .shake, in: note.object as? UIWindow)
         }
-        .onAppear { reporter.sceneActive(scenePhase == .active) }
+        .onAppear {
+          reporter.sceneActive(scenePhase == .active)
+          reporter.runLaunchHooks()  // once per launch, however many scenes appear (bug-buu)
+        }
         .onChange(of: scenePhase) { _, phase in reporter.sceneActive(phase == .active) }
     }
   }

@@ -569,3 +569,55 @@ With `captureScreenshots = false`, opening a report and launch-hook saving skip 
 ### Pull evidence from an App Group
 
 An app can give its store, log and crash capture the App Group's `Documents` directory. A listener entry with `app_group` reads that group's report index, report folders, logs and crashes using `appGroupDataContainer`. An entry without it retains `appDataContainer`. `scripts/pull-reports.sh` and its `--check` use the same domain for every copy, including `pull_extra`. Fake-tool listener and pull-reports tests verify the actual command arguments, identifier validation and that `--check` lists the group's unfiled reports. Paired-device entitlement/access checks remain a separate device verification.
+
+### One call at launch sets BugKit up
+
+- **Summary:** An iOS app sets BugKit up with one call and one view modifier, the same way in every app (technical)
+- **From:** the bug-kit review of 2026-12-14, finding 10 (every app hand-wired eight steps and they drifted: two never
+  pruned logs, none prepared delivery before the dialog), approved by Igor the same day. Spec:
+  [2026-12-14-bugkit-start-design.md](../superpowers/specs/2026-12-14-bugkit-start-design.md).
+- **Issues:** bug-buu
+- **Status:** `BugKit.start` and `BugKitSession`; verified on the host by `BugKitStartTests` (the log, crash capture,
+  the prune, delivery prepared and started and restarted on foreground, one launch per process, the app's own log)
+  and by the iOS and watchOS Swift 6 typecheck of `Tests/Adoption/StartAdoption.swift`. The launch hooks' once-per-launch
+  guard is verified by typecheck only. No app uses it yet: moving the apps is a follow-up per app.
+
+#### Use Case:
+- **As the** agent adding BugKit to an app, or keeping seven apps in step
+- **I want** one call at launch that opens the log, catches crashes, prunes logs, delivers over iCloud and makes the
+  reporter
+- **so that** no app forgets a step and every app behaves the same
+
+#### Acceptance Criteria:
+- **Scenario:** A new app
+- **Given:** an iOS app calls `BugKit.start` with a prefix and attaches the reporter with `.bugReporting`
+- **Then:** a shake opens the report dialog, the report names the session log, a crash comes back, logs older than 30
+  days that no report names are deleted, and the launch log has one `bugkit_start` line saying what was set up.
+
+- **Scenario:** iCloud delivery
+- **Given:** a container is passed
+- **Then:** reports saved before the first opt-in stay local, later reports are queued, and delivery starts at launch
+  and again at each foreground (`bugkit_delivery_restart`); with no container nothing touches CloudKit.
+
+- **Scenario:** The opt-in boundary cannot be recorded
+- **Given:** a container is passed and recording the opt-in boundary keeps failing
+- **Then:** `bugkit_start` logs an `error` (`where: "bugkit_start_delivery"`), and reports are saved locally only and
+  reach the Mac by the cable pull.
+
+- **Scenario:** One storage root
+- **Given:** the app passes a store (an App Group's, say)
+- **Then:** the session log, crash files, the prune and delivery all use that store's folder; an app's own log from
+  anywhere else gets an `error` line (`where: "bugkit_start_log"`) and a log is opened in the store instead.
+
+- **Scenario:** Started twice
+- **Given:** the app calls `BugKit.start` again in the same process
+- **Then:** it gets the first session back: one log, one crash handler, and a `bugkit_start` line with `again: true`.
+
+- **Scenario:** Launch hooks once
+- **Given:** a simulator launch with `<PREFIX>_BUG="a|b"`, and an app that also calls `runLaunchHooks()` itself
+- **Then:** exactly two reports are saved.
+
+- **Scenario:** An app wired by hand
+- **Given:** an app that sets the pieces up one by one
+- **When:** it takes this BugKit
+- **Then:** it builds with no new warnings and behaves as before.

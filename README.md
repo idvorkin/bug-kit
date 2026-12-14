@@ -41,7 +41,9 @@ targets:
       - package: BugKit
 ```
 
-Create one reporter at launch and attach it to your root view. This minimal app uses BugKit’s session logger:
+Start BugKit with one call at launch and attach its reporter to your root view (bead bug-buu). `BugKit.start` is
+available from the next release (after 0.4.15); on 0.3.18, use the hand-wired setup in
+[the integration guide](docs/integration.md) (its example under step 3) until then:
 
 ```swift
 import BugKit
@@ -49,36 +51,37 @@ import SwiftUI
 
 @main
 struct MyApp: App {
-  @StateObject private var reporter: BugReporter
-  private let log: SessionLog
+  private let bugs: BugKitSession
 
   init() {
-    let log = SessionLog(prefix: "app")
-    self.log = log
-    CrashReports.shared.install(logger: log.logger)
-    BugStore().pruneLogs(logger: log.logger)
-    let options = BugReporterOptions()  // rich diagnostics are on; `options.richDiagnostics = false` turns them off
-    _reporter = StateObject(wrappedValue: BugReporter(
-      hooks: BugReporterHooks(
-        screen: { "home" },
-        sessionLog: { log.position },
-        logger: log.logger,
-        flushLog: { log.flush() }
-      ), options: options
-    ))
+    var options = BugReporterOptions()  // rich diagnostics are on; `options.richDiagnostics = false` turns them off
+    options.launchHookPrefix = "APP"    // SIMCTL_CHILD_APP_BUG="a|b" in simulator checks
+    // Opens the session log, installs crash capture, prunes old logs, prepares iCloud delivery (when given a
+    // container) and restarts it on every foreground, and makes the reporter.
+    bugs = BugKit.start(prefix: "app", options: options) { hooks, log in
+      hooks.screen = { "home" }
+    }
   }
 
   var body: some Scene {
     WindowGroup {
       NavigationStack {
         Text("My app")
-          .toolbar { BugReportButton(reporter: reporter) }
+          .toolbar { BugReportButton(reporter: bugs.reporter) }
       }
-      .bugReporting(reporter)
+      .bugReporting(bugs.reporter)  // also runs the simulator launch hooks, once
     }
   }
 }
 ```
+
+`BugKit.start` returns `log` (the session log), `reporter`, and `delivery` (when `cloudKitContainer:` is given). Its
+hooks already carry the log (`logger`, `sessionLog`, `flushLog`); add the app's own in the closure.
+
+**The hand-wired setup is deprecated for iOS apps.** Opening `SessionLog`, `CrashReports.shared.install`,
+`BugStore().pruneLogs`, `CloudKitReportDelivery` with its `prepare` and foreground `start`, and `BugReporter(hooks:…)`
+one by one still works and stays supported for the watch, extensions and special cases, but an iOS app should use
+`BugKit.start`, so every app does the same steps the same way. See [the integration guide](docs/integration.md).
 
 Rich diagnostics are on by default: each report gets recent interaction breadcrumbs and a public view/accessibility snapshot, and `options.richDiagnostics = false` turns both off. See [UI diagnostics](docs/integration.md#interaction-and-accessibility-diagnostics) for coverage and semantic action hooks.
 
@@ -172,7 +175,7 @@ These commands need no feature flag. Run the listener at least once to populate 
 | Fresh evidence for “Log it and another” | Set `options.another = .recapture`. The default `.keepMoment` reuses the captured screenshot and diagnostics. |
 | App context and extra attachments | Supply the `context` and `extraFiles` hooks; see the [integration example](docs/integration.md). |
 | Commit in reports | Set `BugKitCommit` in the app's Info.plist to its build's git commit. |
-| Simulator launch hooks | Set `options.launchHookPrefix = "APP"` and call `reporter.runLaunchHooks()` on appearance. Launch with `SIMCTL_CHILD_APP_BUG="test note" xcrun simctl launch booted <bundle-id>` to save a report. Add `SIMCTL_CHILD_APP_BUG_AFTER=10` for slower cold launches (default 2 seconds), or use `SIMCTL_CHILD_APP_SHAKE_AFTER=2` to open the dialog. |
+| Simulator launch hooks | Set `options.launchHookPrefix = "APP"`; from the release after 0.4.15, `.bugReporting(reporter)` runs them once per launch (an app wired by hand may still call `reporter.runLaunchHooks()` on appearance; they still run once). On 0.3.18, call `reporter.runLaunchHooks()` on appearance. Launch with `SIMCTL_CHILD_APP_BUG="test note" xcrun simctl launch booted <bundle-id>` to save a report. Add `SIMCTL_CHILD_APP_BUG_AFTER=10` for slower cold launches (default 2 seconds), or use `SIMCTL_CHILD_APP_SHAKE_AFTER=2` to open the dialog. |
 | Reset What's new for UI tests | Construct `WhatsNewSeen(launchHookPrefix: "APP", logger: logger)` once in app initialization and pass it to the row. Launch with `SIMCTL_CHILD_APP_WHATS_NEW_RESET=1`. This clears dismissal before the first home render. |
 | About / version | Pin `exact: "0.3.18"`. Add `BugKitAboutLink()` inside Settings navigation; set build Info.plist keys `BugKitCommit` and `BugKitRepositoryURL`. Pass `extraRows` for model name/version; see [adoption](docs/integration.md#about--version-in-settings). |
 | What's new | Add the `scripts/whats-new.sh` build phase, load `WhatsNewSeen.bundledFeed()`, then display `WhatsNewRow` / `WhatsNewView`; see the [complete setup](docs/integration.md). |
@@ -181,7 +184,7 @@ These commands need no feature flag. Run the listener at least once to populate 
 | Pair with the Cockpit | Create `CockpitPairing(request: .current(app:appLabel:scopes:), devices: KeychainCockpitDeviceStore(accessGroup:), keys: KeychainCockpitKeyStore())` and call `pair(cockpit:onWaiting:)`. Igor approves a card in his Inbox, and the app keeps its own key. The device identity and the Cockpit's address are shared through the `com.idvorkin.paired-device` Keychain group, which needs an entitlement. See [Cockpit pairing](docs/integration.md#pair-with-the-cockpit). |
 | Your own Keychain item, readable from an extension | Link the `BugKitKeychain` product (no BugKit needed) and use `KeychainItem`. See [a Keychain item of your own](docs/integration.md#a-keychain-item-of-your-own-bugkitkeychain). |
 | Send to the Cockpit | Create one `CockpitClient(base:key:store:)` per app with a `FileCockpitOutboxStore(url:)`, call `enqueue(path:json:)` then `flush()`, and flush again at launch and on foregrounding. The address must be https. See [Send to the Cockpit](docs/integration.md#send-to-the-cockpit). |
-| Log retention | Call `BugStore().pruneLogs(logger: log.logger)` at launch. Add `keepNewest: 20` for a count cap; logs named by reports remain protected. |
+| Log retention | `BugKit.start` (from the release after 0.4.15) prunes at launch; a hand-wired app calls `BugStore().pruneLogs(logger: log.logger)`. Add `keepNewest: 20` for a count cap; logs named by reports remain protected. |
 
 For CloudKit troubleshooting, add `--diagnostics` to the signed Mac reader for local full-error inspection.
 To check one report the listing omits, run the reader with `--fetch-report UUID`; see [the direct lookup](docs/integration.md#diagnose-a-report-missing-from-the-query).
