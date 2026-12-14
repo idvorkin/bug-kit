@@ -109,6 +109,12 @@ public final class BugStore: @unchecked Sendable {
     return last.first == 0x0A
   }
 
+  /// Moves the index to `destination` (the take's aside folder) under the index lock, so an append another process
+  /// opened on it writes its line before the move, never into the moved file after the take read it (bug-e83).
+  func moveIndex(to destination: URL) throws {
+    try withIndexLock { try FileManager.default.moveItem(at: index, to: destination) }
+  }
+
   /// Removes the index lines of these reports (bug-4w0), keeping every other line as it is, lines it cannot read
   /// included. Under the index lock, so a report appended meanwhile, in this process or another (bug-3zg), is never
   /// lost; the file is replaced whole. Returns how many lines went. The reports' folders are the caller's to delete.

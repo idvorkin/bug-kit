@@ -7,8 +7,8 @@ to that root. The default root is app-container `Documents` on iOS/watchOS and a
 macOS; see [macOS storage](integration.md#macos-storage-and-command-line-tools).
 
 Every process that writes `bugs.jsonl` (an app and its extensions share one root) holds an exclusive `flock(2)` on
-`bugs.jsonl.lock` beside it while it appends a line or rewrites the file, so a rewrite never loses another process's
-line (bug-3zg). The lock file is empty and never replaced; the index may be replaced whole by a rewrite. Readers take
+`bugs.jsonl.lock` beside it while it appends a line, rewrites the file or moves it aside (an app taking its extension's
+reports), so neither a rewrite nor a take loses another process's line (bug-3zg, bug-e83). The lock file is empty and never replaced; the index may be replaced whole by a rewrite. Readers take
 no lock: an append is one `O_APPEND` write and a rewrite is an atomic rename.
 
 ```json

@@ -307,10 +307,13 @@ Part of the [BugKit stories](README.md).
 - **From:** context-grabber#876: Igor had to copy a share sheet's dictation error and file it by hand ("Failures
   anywhere should auto log bugs"). Igor decided on 2026-11-14 (#119): every error shown on screen files a report by
   itself, at most once per context every 10 minutes, and an app can opt a context out.
-- **Issues:** #119
+- **Issues:** #119; bug-e83 (the take moved the extension's index aside without the index lock, so a report the
+  extension was appending at that moment could be lost)
 - **Status:**
   - Host tests in `ProblemAutoFileTests` verify the report a shown problem files, the 10-minute window per context,
-    the opt-out, and an extension's report moved into the app's store and handed to delivery. The view hook is
+    the opt-out, and an extension's report moved into the app's store and handed to delivery. The take moves the
+    extension's index aside under the index lock (bug-e83), verified on the Mac host by `BugStoreLockTests`'s
+    `anExtensionsAppendOpenAcrossTheTakeIsNotLost` against a second process, which fails every run without the lock. The view hook is
     verified by the iOS typecheck; an error on a real phone filing its report, and an extension's report reaching the
     Mac over CloudKit, are device checks still to do.
 
@@ -348,7 +351,8 @@ Part of the [BugKit stories](README.md).
   - the extension saves the report in a store in the app group it shares with its app;
   - the next time the app runs, it takes that report into its own store, under its own app name and bundle (the
     extension's bundle is kept in the report's context), uploads it like its own, and logs `bug_report_adopted`;
-  - the report is taken once: it is gone from the extension's store, and a report already taken is never added twice.
+  - the report is taken once: it is gone from the extension's store, and a report already taken is never added twice;
+  - a report the extension is saving at the moment the app takes is never lost: it is taken then or the next time.
 
 ### Multiline watchdog termination reasons
 
