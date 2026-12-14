@@ -8,7 +8,8 @@
 #   <app>        a name in ~/.config/bug-kit/apps.json whose entry has a "build" object (see listener/apps.example.json)
 #   --only       just these devices, by the model folder names the listener uses (iphone-17-pro, ipad-air-11-inch-m3)
 #   --register   build with this device as the destination (with -allowProvisioningDeviceRegistration), for a
-#                device not yet in the provisioning profile; needs the Xcode account signed in
+#                device not yet in the provisioning profile; a key whose role can register devices, or else the Xcode
+#                account signed in and the key turned off: BUGKIT_ASC_KEY=0 deploy-all.sh <app> --register <dev>
 #   --watch      also install the embedded watch app ("watch_app" in the build object) on each paired watch
 #   --dry-run    print the commands; build and install nothing
 #
@@ -19,13 +20,15 @@
 #   - after the installs, the installed bundle goes over the air (ota-upload.sh, in the background; never fails the run);
 #   - inside the lock, signing-guard.sh waits up to 2 minutes for Mac unlock (then exits 80, nothing built) and
 #     prevents display sleep during the build;
-#   - "No Accounts" or "Failed to load credentials" stops the run: tell the person and never retry automatically;
+#   - the guard signs with the Mac's App Store Connect key when it has one (story 029, docs/ops/signing.md);
+#   - the guard's account stop (exit 78: "No Accounts", or "Failed to load credentials" in an unkeyed or failed build)
+#     stops the run: tell the person and never retry automatically;
 #   - a launch refused because the device is locked (CoreDeviceError 10002) is a soft success: installed, opens when
 #     unlocked; a build destination locked at build time ("needs to be unlocked") exits 79 naming the device, not as a
 #     build failure; a watch that refuses (1011/4000, usage assertion, timeout) is asleep, not broken.
 set -uo pipefail
 CONFIG=${BUG_KIT_CONFIG:-$HOME/.config/bug-kit/apps.json}
-SIGNING_GUARD=$(cd "$(dirname "$0")" && pwd)/signing-guard.sh
+SIGNING_GUARD=${BUG_KIT_SIGNING_GUARD:-$(cd "$(dirname "$0")" && pwd)/signing-guard.sh}  # the override is for tests
 OTA_UPLOADER=$(cd "$(dirname "$0")" && pwd)/ota-upload.sh
 LOCK=${BUG_KIT_SIGNING_LOCK:-$HOME/tmp/agent/locks/xcode-signing.lock}
 app=${1:?usage: deploy-all.sh <app> [--only devs] [--register dev] [--watch] [--dry-run]}
@@ -103,11 +106,12 @@ cd "$dir" || { echo "no build dir $dir" >&2; exit 2; }
 if [ "$dry" = 0 ]; then
   # Signing builds that did not take the lock (another repo's recipe): wait for them. Anchored, so other agents'
   # shells that merely mention xcodebuild do not count (a bare `pgrep -f xcodebuild` once saw 30 "builds").
+  # Named by process id only: a signing build's command line now carries the key's values (story 029).
   signing='^[^ ]*xcodebuild .*-allowProvisioningUpdates'
   for i in $(seq 1 180); do
-    others=$(pgrep -fl "$signing" || true)
-    [ -z "$others" ] && break
-    [ "$i" = 1 ] && echo "waiting for another signing build to finish: $others"
+    others=$(pgrep -f "$signing" | tr '\n' ' ' || true)
+    [ -z "${others// /}" ] && break
+    [ "$i" = 1 ] && echo "waiting for another signing build to finish (pid $others)"
     sleep 5
   done
   [ -n "$(pgrep -f "$signing" || true)" ] && { echo "error: another signing build is still running after 15 minutes" >&2; exit 1; }
@@ -126,10 +130,9 @@ else
     ${settings[@]+"${settings[@]}"} build 2>&3)
   build_status=$?
   echo "$out" | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | sort -u | head -40
-  if grep -qiE 'No Accounts|Failed to load credentials' <<<"$out"; then
-    echo "Xcode account access failed: stop, do not retry; ask the person to unlock and check Xcode Settings > Accounts (docs/ops/signing.md)" >&2
-    exit 78
-  fi
+  # The guard decides account loss (78): a keyed build that succeeds logs "Failed to load credentials" as noise.
+  # The guard already said why and what to do on stderr.
+  [ "$build_status" -eq 78 ] && exit 78
   # The guard already said why on stderr: the Mac stayed locked, so the build turn was given up (#77).
   [ "$build_status" -eq 80 ] && exit 80
   if [ "$build_status" -ne 0 ] && grep -q 'Timed out waiting for all destinations' <<<"$out" \

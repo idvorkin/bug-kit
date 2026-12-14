@@ -91,8 +91,10 @@ Never run two `-allowProvisioningUpdates` builds at the same time on one Mac, ac
 - **Inside the lock, also wait for signing builds that did not take it,** using an anchored pattern:
 
   ```sh
-  pgrep -fl '^[^ ]*xcodebuild .*-allowProvisioningUpdates'
+  pgrep -f '^[^ ]*xcodebuild .*-allowProvisioningUpdates'
   ```
+
+  Print the process ids, not the command lines (`-fl`): a signing build's command line carries the App Store Connect key's values (story 029).
 
   A bare `pgrep -f xcodebuild` also matches other agents' shells that merely mention the word. It once counted 30 "builds" and held a build for 20 minutes. To ask whether any xcodebuild is running at all, use `pgrep -x xcodebuild`.
 - **Don't run a simulator test while a signing build runs** (EA). Its waits fail under contention, and a check can read the previous result.
@@ -115,7 +117,7 @@ What happens on each device:
 - **Locked device:** a launch refused while the device is locked (CoreDeviceError 10002, "could not be, unlocked") is a soft success. The app is installed and opens when unlocked. Report it that way and don't rebuild.
 - **Mac locked at build time:** the signing guard waits up to 2 minutes for the Mac to be unlocked, then exits 80 with "Mac locked, gave up the build turn"; the script passes 80 through, not as a build failure. Nothing was built and the build turn's lock is released: unlock the Mac and requeue.
 - **Device locked at build time:** the build's destination device (the first one, or `--register`'s) must be unlocked while `xcodebuild` waits for it, or it times out with "The device needs to be unlocked to continue". The script then exits 79 with "<device> is locked: unlock it and deploy again" instead of reporting a build failure. Nothing was built; unlock the device and run it again.
-- **New device:** a device not yet in the provisioning profile fails to install a build made for another device. Run one build with that device as the destination, with the Xcode account signed in: `deploy-all.sh <app> --register <device>`. After that the cached profile lists it. CG registered an iPad this way on 2026-10-07. See [signing.md](signing.md).
+- **New device:** a device not yet in the provisioning profile fails to install a build made for another device. Run one build with that device as the destination: `deploy-all.sh <app> --register <device>`. It signs with the App Store Connect key; if the key's role can't register a device, sign the Xcode account in and turn the key off for that build: `BUGKIT_ASC_KEY=0 deploy-all.sh <app> --register <device>`. After that the cached profile lists it. CG registered an iPad this way on 2026-10-07. See [signing.md](signing.md).
 - **The watch:** the watch app is embedded in the phone build (`App.app/Watch/AppWatch.app`), so `--watch` installs it from the same product. The watch takes an install only when it is on the wrist and awake. Errors 1011 or 4000, a "usage assertion" failure, or a timeout mean it is asleep, not that the build is bad. Say so instead of retrying.
 - **Unverified:** that one `Debug-iphoneos` product installs on every device already in the profile. It follows from how automatic signing embeds the team profile, but no repo had done it in a script before `deploy-all.sh`, and `deploy-all.sh` has only been dry-run.
 

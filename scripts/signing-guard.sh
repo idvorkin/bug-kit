@@ -7,9 +7,13 @@
 # keychain read (#53), which a keyed build doesn't make. Every other build waits for an unlock, as before.
 # The account-loss detector (exit 78) applies to every build; for a keyed build "Failed to load credentials" alone,
 # in a build that succeeded, is expected and ignored (see the detector below).
+# Story 029: a build that passes -allowProvisioningUpdates and names no key gets the Mac's key, when it has one
+# (asc-key.sh: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH in the environment, else ~/.config/bug-kit/asc-key.local), its
+# three flags right after -allowProvisioningUpdates, so no device build depends on Xcode's Apple ID.
+# BUGKIT_ASC_KEY=0 turns that off for one build. The key's values are never printed: the build's output is redacted.
 set -uo pipefail
 [ "$#" -gt 0 ] || { echo "usage: signing-guard.sh <build-command> [args...]" >&2; exit 2; }
-for tool in ioreg caffeinate; do
+for tool in ioreg caffeinate perl; do
   command -v "$tool" >/dev/null || { echo "signing_guard: missing $tool; build not started" >&2; exit 69; }
 done
 build_log=$(mktemp "${TMPDIR:-/tmp}/bugkit-signing.XXXXXX") || exit 1
@@ -24,17 +28,38 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Keyed build: all three key flags, each with a non-empty value, and the key file readable.
-keyed=0
-key_path="" key_id="" key_issuer=""
 args=("$@")
-for ((i = 0; i < ${#args[@]} - 1; i++)); do
+# One scan: whether it provisions, whether it names any key flag, and the key's values (for the lock check below).
+provisioning=0 named_key=0
+key_path="" key_id="" key_issuer=""
+for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[i]}" in
-    -authenticationKeyPath) key_path=${args[i + 1]} ;;
-    -authenticationKeyID) key_id=${args[i + 1]} ;;
-    -authenticationKeyIssuerID) key_issuer=${args[i + 1]} ;;
+    -allowProvisioningUpdates) provisioning=1 ;;
+    -authenticationKeyPath) named_key=1 key_path=${args[i + 1]:-} ;;
+    -authenticationKeyID) named_key=1 key_id=${args[i + 1]:-} ;;
+    -authenticationKeyIssuerID) named_key=1 key_issuer=${args[i + 1]:-} ;;
   esac
 done
+# Story 029: the Mac's key for a provisioning build that names none.
+if [ "$provisioning" -eq 1 ] && [ "$named_key" -eq 0 ] && [ "${BUGKIT_ASC_KEY:-1}" != 0 ]; then
+  # shellcheck source=asc-key.sh
+  . "$(cd "$(dirname "$0")" && pwd)/asc-key.sh"
+  asc_key_load
+  asc_key_flags
+  if asc_key_ready; then
+    with_key=()
+    for a in "${args[@]}"; do
+      with_key+=("$a")
+      [ "$a" != -allowProvisioningUpdates ] || with_key+=("${ASC_AUTH[@]}")
+    done
+    args=("${with_key[@]}")
+    key_path=${ASC_AUTH[1]} key_id=$ASC_KEY_ID key_issuer=$ASC_ISSUER_ID
+    echo "signing_guard: provisioning with the App Store Connect key, not Xcode's Apple ID" >&2
+  fi
+fi
+
+# Keyed build: all three key flags, each with a non-empty value, and the key file readable.
+keyed=0
 if [ -n "$key_path" ] && [ -n "$key_id" ] && [ -n "$key_issuer" ] && [ -r "$key_path" ]; then
   keyed=1
 elif [ -n "$key_path$key_id$key_issuer" ]; then
@@ -74,21 +99,39 @@ while :; do
 done
 [ "$waiting" -eq 0 ] || echo "signing_guard: Mac unlocked; starting build" >&2
 
-"$@" 2>&1 | tee "$build_log"
+# The build's output (Xcode echoes its command line) reaches callers and logs with the key's values redacted.
+"${args[@]}" 2>&1 \
+  | REDACT_PATH=$key_path REDACT_REAL=$(realpath -- "$key_path" 2>/dev/null) REDACT_ID=$key_id REDACT_ISSUER=$key_issuer \
+    perl -pe 'BEGIN { $| = 1; @r = sort { length $b <=> length $a } grep { length } @ENV{qw(REDACT_PATH REDACT_REAL REDACT_ID REDACT_ISSUER)} }
+      for my $r (@r) { s/\Q$r\E/<redacted>/g }' \
+  | tee "$build_log"
 statuses=("${PIPESTATUS[@]}")
 # Account loss. An unkeyed build stops on either message. A keyed build reads no Apple ID, but xcodebuild still logs
 # "Failed to load credentials" on a locked Mac while the key does the work (proved 2026-12-01: a locked keyed export
 # succeeded and the account was still there after the unlock), so for a keyed build that message alone is noise: only
-# "No Accounts", or "Failed to load credentials" in a build that failed, stops it.
+# "No Accounts", or "Failed to load credentials" in a build that failed on signing (one of Xcode's own error lines about a
+# profile, a signing certificate, a development team or an account, not any error that mentions those words), stops it.
+# A keyed build that failed to compile on a locked Mac also logs the credentials line; it keeps its own exit status,
+# since it can be fixed and built again.
 account_lost=0
+signing_error="error: (exportArchive: )?(No Accounts|There are no accounts registered|No account for team|No profiles for|No signing certificate|Provisioning profile|Failed to create provisioning profile|.*requires a provisioning profile|Signing for|.*requires a development team)"
 if grep -qi 'No Accounts' "$build_log"; then
   account_lost=1
 elif grep -qi 'Failed to load credentials' "$build_log"; then
-  if [ "$keyed" -eq 0 ] || [ "${statuses[0]}" -ne 0 ]; then account_lost=1; fi
+  if [ "$keyed" -eq 0 ]; then
+    account_lost=1
+  elif [ "${statuses[0]}" -ne 0 ] && grep -qiE "$signing_error" "$build_log"; then
+    account_lost=1
+  fi
 fi
 if [ "$account_lost" -eq 1 ]; then
   echo "signing_guard: Xcode account access failed. Stop: do not retry or install. Unlock the Mac and ask the person to check Xcode Settings > Accounts (docs/ops/signing.md)." >&2
+  if [ "$keyed" -eq 1 ]; then
+    echo "signing_guard: this build carried the App Store Connect key, yet asked for the account: check the key's role." >&2
+  else
+    echo "signing_guard: sign with the App Store Connect key instead, so no build needs the account: ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_PATH in ~/.config/bug-kit/asc-key.local (docs/ops/signing.md, story 029)." >&2
+  fi
   exit 78
 fi
-[ "${statuses[0]}" -eq 0 ] || exit "${statuses[0]}"
-exit "${statuses[1]}"
+for s in "${statuses[@]}"; do [ "$s" -eq 0 ] || exit "$s"; done
+exit 0

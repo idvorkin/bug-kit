@@ -53,7 +53,9 @@ else:
     config = tmp_path / "apps.json"
     config.write_text(json.dumps({"apps": [{"name": "app", "bundle": "app.bundle", "repo": str(tmp_path),
         "build": {"scheme": "App", "project": "App.xcodeproj", "app": "Build/My App.app"}}]}))
-    env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "BUG_KIT_CONFIG": str(config),
+    # A temporary HOME and no ASC_* values: the guard never finds the real Mac's App Store Connect key (story 029).
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("ASC_")}, "HOME": str(tmp_path),
+           "PATH": f"{tools}:{os.environ['PATH']}", "BUG_KIT_CONFIG": str(config),
            "BUG_KIT_LOCKED": "1", "TEST_DEPLOY_CALLS": str(calls), "TEST_ACCOUNT_ERROR": account_error or "",
            "TEST_XCODEBUILD_FAIL": xcodebuild_fail or "",
            "TEST_XCODEBUILD_NOTE": xcodebuild_note or ""}
