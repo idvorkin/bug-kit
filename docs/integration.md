@@ -646,7 +646,8 @@ workers, verifies the signature/profile and installs to the local config's `app`
 settings and raw logs are ignored under `DerivedData/`; they can contain private identifiers. Do not commit
 or publish those logs.
 
-Run signing builds outside the agent sandbox so Xcode can access its existing account session; the build
+Run signing builds outside the agent sandbox so Xcode can provision (the guard signs with the Mac's App Store
+Connect key when it has one, else Xcode's account session; see `docs/ops/signing.md`); the build
 uses both `-allowProvisioningUpdates` and `-allowProvisioningDeviceRegistration` under the signing lock.
 `No Accounts` from a sandboxed process does not establish that Igor must add an Xcode account.
 
