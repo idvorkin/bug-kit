@@ -824,7 +824,8 @@ private extension CloudFixture {
     let transport = NativeCloudReportTransport(containerIdentifier: "iCloud.com.example.BugKitReports")
     func partial(_ codes: [CKError.Code]) -> CKError {
       let items = Dictionary(
-        uniqueKeysWithValues: codes.enumerated().map { (CKRecord.ID(recordName: "r\($0.offset)"), CKError($0.element)) })
+        uniqueKeysWithValues: codes.enumerated().map { (CKRecord.ID(recordName: "r\($0.offset)"), CKError($0.element)) }
+      )
       return CKError(.partialFailure, userInfo: [CKPartialErrorsByItemIDKey: items])
     }
     #expect(transport.rejectsOnlyThisReport(partial([.assetFileNotFound, .limitExceeded])))
