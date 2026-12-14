@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -42,6 +43,9 @@ STATE = HOME / "tmp" / "agent" / "bugs"
 LOG = STATE / "listener.log"
 SEEN = STATE / "seen.json"
 INBOX = STATE / "inbox.jsonl"
+# One poll at a time (bug-s5l): each poll loads seen.json once and replaces it at the end, so two at once file one
+# report twice. `--once` waits this long for a poll in flight; the always-on loop skips its tick instead.
+LOCK_WAIT_SECONDS = 600
 LOG_RETENTION_DAYS = 30  # matches BugKit's LogRetention on the device
 ISSUE_LIMIT = 10000  # gh issue list reads at most this many; a full read is treated as a failed lookup
 FIXED = {
@@ -463,6 +467,7 @@ class Filer:
         self.filed_markers: dict[str, Optional[set[str]]] = {}
         self.legacy_markers: dict[str, set[str]] = {}
         self.bodies: dict[str, list[str]] = {}
+        self.beads_filed: dict[tuple[str, str], str] = {}  # (repo, report id) -> bead id, filed or found this poll
 
     def github_markers(self, repo: str) -> Optional[set[str]]:
         """The bodies' markers, read once per poll. A failed read stops filing (CG 6fed157): better late than twice."""
@@ -500,6 +505,8 @@ class Filer:
     def check(self, a: dict, rec: dict) -> Optional[tuple[str, Optional[str]]]:
         """Before any copy: is the report already an issue (filed by the app's own `just file-bugs`, or by an
         earlier poll whose seen-store write was lost)? Returns an outcome to stop at, or None to go on."""
+        if a["tracker"].get("kind") == "beads":
+            return self.beads_check(a, rec)
         if a["tracker"].get("kind") != "github":
             return None
         repo = a["tracker"]["repo"]
@@ -519,6 +526,34 @@ class Filer:
         if match:
             return "seen_again", repo  # not this report's issue: pull its evidence, then `file` comments there
         return None
+
+    def beads_check(self, a: dict, rec: dict) -> Optional[tuple[str, Optional[str]]]:
+        """A bead whose description holds this report's `bug-id:` marker, open or closed, is this report filed
+        already (a `bd create` that outlived its timeout, or a lost seen-store write). A failed lookup stops filing:
+        better late than twice (bug-s5l)."""
+        if not rec.get("id") or not a.get("repo"):
+            return None
+        known = self.beads_filed.get((a["repo"], rec["id"]))
+        if known:
+            return "already_filed", known
+        marker = f"<!-- bug-id:{rec['id']} -->"
+        rc, out, err = run(["bd", "list", "--all", "--desc-contains", marker, "--json", "--brief", "--limit", "0"],
+                           timeout=90, cwd=Path(a["repo"]))
+        if rc != 0:
+            log("tracker_error", tracker="beads", repo=a["repo"], step="list", rc=rc, stderr=tail(err))
+            return "error", None
+        try:
+            beads = json.loads(out)
+            if not isinstance(beads, list):
+                raise ValueError("bd list is not an array")
+        except ValueError as e:
+            log("tracker_error", tracker="beads", repo=a["repo"], step="list", message=str(e))
+            return "error", None
+        if not beads:
+            return None
+        ref = str((beads[0] or {}).get("id") or "") if isinstance(beads[0], dict) else ""
+        self.beads_filed[(a["repo"], rec["id"])] = ref
+        return "already_filed", ref or None
 
     def unmarked_match(self, repo: str, rec: dict) -> Optional[dict]:
         """A marker-free issue (filed by hand, or by an older script) whose body holds this note's first 60
@@ -609,7 +644,10 @@ class Filer:
                 bead = json.loads(out).get("id")
             except ValueError:
                 bead = (re.findall(r"\b[a-z][a-z0-9]*-[a-z0-9]+\b", out) or [None])[0]
-            return "filed", bead or out.strip()[:80]
+            ref = bead or out.strip()[:80]
+            if rec.get("id"):
+                self.beads_filed[(a["repo"], rec["id"])] = ref
+            return "filed", ref
         log("tracker_error", tracker=kind, step="config", message="unknown tracker kind")
         return "error", None
 
@@ -830,12 +868,14 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
             if ref:
                 app_refs[key] = (rec, ref)
                 continue
+            if a["tracker"].get("kind") != "github":
+                continue
             stop = filer.check(a, rec)
             if stop is not None and stop[0] == "error":
                 summary["errors"] += 1
                 log("baseline_deferred", reason="tracker_lookup", **ctx)
                 return
-            if stop is None and a["tracker"].get("kind") == "github":
+            if stop is None:
                 unfiled.add(key)
         for key, (rec, ref) in app_refs.items():
             record_app_receipt(a, rec, key, ref, seen)
@@ -1494,17 +1534,51 @@ def main(
     every = interval if interval is not None else cfg["poll_seconds"]
     cfg["poll_seconds"] = every
     log("start", config=str(config), apps=len(cfg["apps"]), interval=every, once=once, backfill=backfill)
+    poll_loop(cfg, once, backfill)
+
+
+def acquire_poll_lock(wait: float) -> Optional[Any]:
+    """The listener lock in the state folder, held until the returned file is closed; None if another listener
+    still holds it after `wait` seconds. The kernel lets go when a holder dies, so a killed poll never wedges it."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    handle = open(STATE / "listener.lock", "a")
+    deadline = time.monotonic() + wait
     while True:
         try:
-            summary = poll(cfg, backfill)
-            if once and (summary["errors"] or not summary["reachable"]):
-                raise typer.Exit(1)
-        except typer.Exit:
-            raise
-        except Exception as e:
-            log("poll_error", message=repr(e), traceback=traceback.format_exc())
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return handle
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                handle.close()
+                return None
+            time.sleep(0.2)
+
+
+def poll_loop(cfg: dict, once: bool, backfill: bool) -> None:
+    every = cfg["poll_seconds"]
+    while True:
+        # A dry run files nothing and writes no state, so it never needs the lock.
+        lock = None if DRY else acquire_poll_lock(LOCK_WAIT_SECONDS if once else 0)
+        if lock is None and not DRY:
             if once:
+                log("listener_busy", waited_s=LOCK_WAIT_SECONDS,
+                    message="another listener is still polling; it files what is new, so nothing is filed twice")
                 raise typer.Exit(1)
+            log("poll_skipped", reason="another listener is polling")
+        else:
+            try:
+                summary = poll(cfg, backfill)
+                if once and (summary["errors"] or not summary["reachable"]):
+                    raise typer.Exit(1)
+            except typer.Exit:
+                raise
+            except Exception as e:
+                log("poll_error", message=repr(e), traceback=traceback.format_exc())
+                if once:
+                    raise typer.Exit(1)
+            finally:
+                if lock is not None:
+                    lock.close()
         if once:
             return
         time.sleep(every)

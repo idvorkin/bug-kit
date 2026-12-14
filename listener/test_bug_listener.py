@@ -13,6 +13,7 @@ loader = importlib.machinery.SourceFileLoader("bug_listener", str(HERE / "bug-li
 spec = importlib.util.spec_from_loader("bug_listener", loader)
 bl = importlib.util.module_from_spec(spec)
 loader.exec_module(bl)
+REAL_FILER = bl.Filer
 
 
 def cloud_fixture(tmp_path):
@@ -1528,3 +1529,122 @@ def test_the_weekly_usage_pull_prunes_old_local_logs(usage_device, listener_stat
     assert copies.count("Documents/logs") == 1
     assert (listener_state / "app" / "iphone" / "logs" / "app-1.jsonl").exists()
     assert not stale.exists()
+
+
+# --- one listener at a time (bug-s5l) -------------------------------------------------------------------------
+
+
+def hold_poll_lock(state):
+    import fcntl
+    held = open(state / "listener.lock", "a")
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return held
+
+
+def test_once_waits_for_a_poll_in_flight_and_gives_up_without_polling(cli_config, listener_state, monkeypatch):
+    calls = []
+    monkeypatch.setattr(bl, "poll", lambda cfg, backfill: (calls.append(1) or {"errors": 0, "reachable": 1}))
+    monkeypatch.setattr(bl, "LOCK_WAIT_SECONDS", 0.3)
+    held = hold_poll_lock(listener_state)
+    try:
+        result = invoke(["--config", str(cli_config), "--once"])
+    finally:
+        held.close()
+    assert result.exit_code == 1, result.output
+    assert calls == []  # two polls at once each replace seen.json and file the same report twice
+    events = [json.loads(line) for line in (listener_state / "listener.log").read_text().splitlines()]
+    assert any(e["event"] == "listener_busy" for e in events)
+
+
+def test_once_polls_after_the_other_poll_lets_go(cli_config, listener_state, monkeypatch):
+    import threading
+    calls = []
+    monkeypatch.setattr(bl, "poll", lambda cfg, backfill: (calls.append(1) or {"errors": 0, "reachable": 1}))
+    monkeypatch.setattr(bl, "LOCK_WAIT_SECONDS", 10)
+    held = hold_poll_lock(listener_state)
+    threading.Timer(0.3, held.close).start()
+    result = invoke(["--config", str(cli_config), "--once"])
+    assert result.exit_code == 0, result.output
+    assert calls == [1]
+
+
+def test_the_always_on_loop_skips_a_tick_while_another_poll_runs(cli_config, listener_state, monkeypatch):
+    calls = []
+    monkeypatch.setattr(bl, "poll", lambda cfg, backfill: (calls.append(1) or {"errors": 0, "reachable": 1}))
+
+    class Stop(Exception):
+        pass
+
+    def sleep(_):
+        raise Stop
+    monkeypatch.setattr(bl.time, "sleep", sleep)
+    held = hold_poll_lock(listener_state)
+    try:
+        with pytest.raises(Stop):
+            bl.poll_loop({"apps": [], "poll_seconds": 300}, once=False, backfill=False)
+    finally:
+        held.close()
+    assert calls == []
+    events = [json.loads(line) for line in (listener_state / "listener.log").read_text().splitlines()]
+    assert any(e["event"] == "poll_skipped" for e in events)
+
+
+# --- beads: look up the marker before creating (bug-s5l) ------------------------------------------------------
+
+
+def beads_app(tmp_path):
+    return {"name": "app", "bundle": "b", "tracker": {"kind": "beads"}, "repo": str(tmp_path)}
+
+
+def test_beads_report_already_filed_is_not_created_again(listener_state, monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return 0, json.dumps([{"id": "app-7", "description": "<!-- bug-id:A -->"}]), ""
+    monkeypatch.setattr(bl, "run", fake_run)
+    outcome = bl.Filer().check(beads_app(listener_state), {"id": "A", "reported_at": "T", "note": "a note"})
+    assert outcome == ("already_filed", "app-7")
+    assert calls and calls[0][:2] == ["bd", "list"] and "<!-- bug-id:A -->" in calls[0]
+    assert not any(c[:2] == ["bd", "create"] for c in calls)
+
+
+def test_beads_report_not_yet_filed_goes_on(listener_state, monkeypatch):
+    monkeypatch.setattr(bl, "run", lambda cmd, **kwargs: (0, "[]", ""))
+    assert bl.Filer().check(beads_app(listener_state), {"id": "A", "note": "a note"}) is None
+
+
+@pytest.mark.parametrize("response", [(1, "", "dolt is locked"), (0, "not json", ""), (0, "{}", "")])
+def test_beads_failed_lookup_stops_filing(listener_state, monkeypatch, response):
+    monkeypatch.setattr(bl, "run", lambda cmd, **kwargs: response)
+    assert bl.Filer().check(beads_app(listener_state), {"id": "A", "note": "a note"}) == ("error", None)
+
+
+def test_beads_created_in_this_poll_is_known_without_another_lookup(listener_state, monkeypatch):
+    responses = iter([(0, "[]", ""), (0, json.dumps({"id": "app-9"}), "")])
+    monkeypatch.setattr(bl, "run", lambda cmd, **kwargs: next(responses))
+    filer, a, rec = bl.Filer(), beads_app(listener_state), {"id": "A", "note": "a note"}
+    assert filer.check(a, rec) is None
+    assert filer.file(a, rec, "A", {"type": "iPhone", "model": "phone"}, listener_state) == ("filed", "app-9")
+    assert filer.check(a, rec) == ("already_filed", "app-9")
+
+
+def test_beads_first_contact_baselines_without_running_bd(mac_fixture, monkeypatch):
+    cfg, root, _ = mac_fixture
+    cfg["apps"][0]["tracker"] = {"kind": "beads"}
+    cfg["apps"][0]["repo"] = str(root)
+    write_mac_report(root)
+    write_mac_report(root, note="another")
+    monkeypatch.setattr(bl, "Filer", REAL_FILER)
+    bd_calls = []
+    real_run = bl.run
+
+    def fake_run(cmd, **kwargs):
+        if cmd[:1] == ["bd"]:
+            bd_calls.append(cmd)
+            return 1, "", "dolt is locked"
+        return real_run(cmd, **kwargs)
+    monkeypatch.setattr(bl, "run", fake_run)
+    result = bl.poll(cfg, False)  # first contact, no backfill
+    assert result["baselined"] == 2 and result["errors"] == 0 and result["filed"] == 0
+    assert bd_calls == []

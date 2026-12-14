@@ -52,6 +52,9 @@ Part of the [BugKit stories](README.md).
   - `listener/bug-listener` `Filer` checks the GitHub markers and the note text before copying and before filing.
   - Verified on the host by the pytest tests for issue bodies, titles, distinct UUIDs at one timestamp, legacy markers, and cached UUIDs after creation.
   - Dry runs on 2026-10-10 skipped 160 reports that were already filed. A real `gh issue create` has not run yet.
+  - bug-s5l: for a beads tracker, the `bug-id:` marker is looked up (`bd list --all --desc-contains`) before
+    `bd create`, and a bead filed this poll is remembered. Verified on the host by the `test_beads_*` pytest tests
+    (fake `bd`); a real beads repo has not run it yet.
 
 #### Use Case:
 - **As a** developer with devices near the Mac
@@ -86,6 +89,13 @@ Part of the [BugKit stories](README.md).
 - **Given:** the same report appears twice in bugs.jsonl
 - **Then:** it creates one issue or inbox entry per poll
 
+- **Scenario:** A beads tracker, and a create that outlived its timeout
+- **Given:** an app files to beads, and a bead already holds the report's `<!-- bug-id:… -->` marker (an earlier
+  `bd create` finished after the listener stopped waiting, or the seen store's write was lost)
+- **When:** the listener polls
+- **Then:** no second bead is created, the report is marked filed with that bead's id, and a failed lookup files
+  nothing (`tracker_error`) and leaves the report for the next poll
+
 ---
 
 ### User Story 022:
@@ -94,6 +104,10 @@ Part of the [BugKit stories](README.md).
 - **From:** the bug-kit proposal ("an always-on listener that checks for new bug reports on the iPad or the iPhone"); EA and CG `bugs-monitor.sh`
 - **Status:**
   - `listener/bug-listener`. `--once --dry-run` was verified against both devices on 2026-10-10. Running it forever in a Herdr pane or under launchd has not been run for long yet.
+  - bug-s5l: one poll at a time per state folder, through a lock beside `seen.json`. `--once` waits for a poll in
+    flight (up to 10 minutes) and then polls; the always-on loop skips its tick while another poll holds it. Verified
+    on the host by `test_once_waits_for_a_poll_in_flight_and_gives_up_without_polling`,
+    `test_once_polls_after_the_other_poll_lets_go` and `test_the_always_on_loop_skips_a_tick_while_another_poll_runs`.
   - `scripts/bugs-monitor.sh`, for an agent driving a test session (EA's, generalized). It is verified on the host by `scripts/tests/test_bugs_monitor.py`. As a live Monitor against a device it is still to run.
 
 #### Use Case:
@@ -118,6 +132,16 @@ Part of the [BugKit stories](README.md).
 - **Given:** the listener has never seen this app on this device
 - **Then:** every report already there is marked seen without filing, unless `--backfill` was passed
 - **And:** for a GitHub-tracked app, a report with no issue yet is filed rather than marked seen
+
+- **Scenario:** An agent runs `--once` while the always-on listener is polling
+- **Given:** the always-on listener is mid-poll, and an agent runs `bug-listener --once` (as `pull-reports.sh
+  --check` tells it to)
+- **Then:**
+  - the `--once` run waits for that poll to end and then polls, so it reads what the other one recorded and files
+    nothing twice;
+  - if the other poll is still running after 10 minutes, `--once` logs `listener_busy` and exits 1 without polling;
+  - when a `--once` run holds the lock at the always-on listener's tick, that tick logs `poll_skipped` and the
+    listener polls at its next one.
 
 - **Scenario:** An agent is testing with the person
 - **Given:** the agent armed `scripts/bugs-monitor.sh <app>` as a persistent Monitor

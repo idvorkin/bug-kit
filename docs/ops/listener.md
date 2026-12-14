@@ -103,6 +103,8 @@ Keep the `Documents/bugs.jsonl`, `Documents/bugs/`, `Documents/logs/` and `Docum
 
 GitHub deduplication prefers UUID markers. Timestamp markers match legacy reports or issues that have no UUID; two UUID reports at the same timestamp remain distinct. The note-prefix fallback applies only to marker-free issues, and it does not drop the report: the evidence is pulled and the report is commented on the matched issue as "Seen again" (reopening one closed as completed), with `seen_again: true` on its inbox line. A report older than the matched issue is the report that issue was filed from by hand, and counts as already filed. The lookup reads at most 10,000 issues per repository; a list that reaches that limit counts as a failed read, since a marker could sit on an issue it did not read, so nothing is filed (or baselined) for that repo until the list fits.
 
+Beads deduplication looks up the `<!-- bug-id:ID -->` marker with `bd list --all --desc-contains` in the app's `repo` before `bd create`. Any bead holding it, open or closed, makes the report `already_filed` with that bead's id. A failed or unreadable lookup files nothing (`tracker_error`) and the next poll tries again. Reports without an id are not looked up.
+
 The first time the listener meets an (app, device) pair, it marks reports already there as seen without
 filing them, because the apps' own `just file-bugs` filed those; for a GitHub tracker, only reports that already
 have an issue are marked seen and the rest are filed ([first contact](#automatic-crash-discovery) details). `--backfill` files
@@ -125,6 +127,7 @@ Every step is a JSON line in `~/tmp/agent/bugs/listener.log`:
 - `tracker_error`
 - `notify`
 - `poll_end`, with counts
+- `listener_busy` (`--once` waited for another poll and gave up), `poll_skipped` (the always-on loop's tick met another poll)
 
 A poll that throws is logged with its traceback as `poll_error`, and the loop goes on. `--once` exits 1 when the poll reports failures or reaches no device; an offline paired device is not a failure while another device is reachable. `status.json` records the start, completion, last successful poll, device reachability and summary; pending delivery reasons are persisted in `seen.json`. Dry runs leave both files unchanged.
 
@@ -219,8 +222,10 @@ its provisioned headless Mac reader. See [the per-app and Mac setup](../integrat
 A poll runs the helper first, bounds it to 180 seconds, consumes complete downloads from the config's `inbox`
 and then tries devices. No paired device and failed device discovery cannot prevent cloud intake; a discovery
 failure is counted as an error. Failed cloud sync cannot prevent device fallback or consuming earlier complete
-downloads, but remains an error in health/status. Configure one listener per state/inbox and run it in the
-Mac's login session.
+downloads, but remains an error in health/status. Configure one always-on listener per state/inbox and run it in the
+Mac's login session. A second one on the same state cannot double-file: polls take a lock beside `seen.json`, so a
+`--once` run waits for a poll in flight (up to 10 minutes, then `listener_busy` and exit 1), and the always-on loop
+skips a tick (`poll_skipped`) while another poll holds it. Dry runs take no lock.
 
 Cloud events: `cloudkit_poll`, `cloudkit_downloaded` (key/bundle), `cloudkit_report_pending` (key = the failed
 report UUID, or null when the record name is not a UUID; reason = `download or evidence validation failed`,
