@@ -391,7 +391,8 @@ def test_a_keyed_compile_error_on_a_locked_mac_is_a_build_failure_not_account_lo
 @pytest.mark.parametrize("line", ["Foo.swift:3:5: error: value of type 'Session' has no member 'accountID'",
                                   "Foo.swift:4:9: error: cannot find 'CredentialStore' in scope",
                                   "Foo.swift:5:1: error: missing argument for parameter 'token' in call to authenticate(token:)",
-                                  "Foo.swift:6:2: error: cannot find 'signingCertificate' in scope"])
+                                  "Foo.swift:6:2: error: cannot find 'signingCertificate' in scope",
+                                  "Foo.m:1:9: fatal error: 'Account Kit/Account.h' file not found"])
 def test_a_keyed_compile_error_naming_account_words_on_a_locked_mac_is_not_account_loss(tmp_path, line):
     # Swift errors about identifiers such as accountID are compile errors, not Xcode's signing diagnostics.
     env = fake_tools(tmp_path, [LOCKED])
@@ -409,7 +410,11 @@ def test_a_keyed_compile_error_naming_account_words_on_a_locked_mac_is_not_accou
                                   "doesn't include the iCloud capability.",
                                   'error: Signing for "App" requires a development team.',
                                   "error: exportArchive: No signing certificate \"iOS Distribution\" found",
-                                  "error: There are no accounts registered with Xcode."])
+                                  "error: There are no accounts registered with Xcode.",
+                                  'error: "App" requires a provisioning profile. Select a provisioning profile in the '
+                                  "Signing & Capabilities editor.",
+                                  'error: exportArchive: "App.app" requires a provisioning profile with the iCloud feature.',
+                                  "error: Failed to create provisioning profile."])
 def test_a_keyed_build_that_fails_on_signing_with_the_credentials_line_stops(tmp_path, line):
     env = fake_tools(tmp_path, [LOCKED])
     env.update(GUARD_TEST_OUTPUT="DVTDeveloperAccountManager:critical Failed to load credentials\n" + line,

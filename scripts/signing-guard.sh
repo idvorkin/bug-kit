@@ -113,7 +113,7 @@ statuses=("${PIPESTATUS[@]}")
 # profile, a signing certificate, a development team or an account, not any error that mentions those words), stops it. A keyed build that failed to compile on a locked
 # Mac also logs the credentials line; it keeps its own exit status, since it can be fixed and built again.
 account_lost=0
-signing_error="error: (exportArchive: )?(No Accounts|There are no accounts registered|No account for team|No profiles for|No signing certificate|Provisioning profile|Signing for|.*requires a development team|.*account .* (is not|isn't|was not|not) (signed in|found|available))"
+signing_error="error: (exportArchive: )?(No Accounts|There are no accounts registered|No account for team|No profiles for|No signing certificate|Provisioning profile|Failed to create provisioning profile|.*requires a provisioning profile|Signing for|.*requires a development team)"
 if grep -qi 'No Accounts' "$build_log"; then
   account_lost=1
 elif grep -qi 'Failed to load credentials' "$build_log"; then
