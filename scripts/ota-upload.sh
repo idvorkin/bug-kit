@@ -4,13 +4,15 @@
 # second build or signing runs. The page writes the install manifest itself from the ipa's Info.plist: only the ipa
 # goes. See docs/ops/deploying.md "Over the air".
 #
-#   scripts/ota-upload.sh <App.app> --name <prefix> [--repo <checkout>] [--built-dirty 0|1] [--force] [--dry-run]
+#   scripts/ota-upload.sh <App.app> --name <prefix> [--repo <checkout>] [--built-dirty 0|1] [--channel main|branch]
+#                         [--force] [--dry-run]
 #
 #   --name     the file's prefix: <prefix>-<sha8>.ipa (grabber, ea, …)
 #   --repo     the checkout it was built from: turns the bundle's short commit into 8 characters, and is the fallback
 #              when the bundle names no commit (BugKitCommit, GitSha or BUGKIT_COMMIT in its Info.plist)
 #   --built-dirty  whether the tree had uncommitted changes when it was built, for a bundle whose commit carries no
 #              -dirty marker (GitSha); without it, --repo's checkout is asked at upload time
+#   --channel  main or branch, when the caller knows; otherwise main only when --repo's origin/main holds the commit
 #   --force    copy even when the folder already has that file (otherwise it is only touched, so it sorts newest)
 #   --dry-run  say what it would publish; copy nothing
 #
@@ -20,23 +22,26 @@
 # Where: OTA_HOST and OTA_DIR, else "ota": {"host", "dir"} at the top of ~/.config/bug-kit/apps.json
 # (BUG_KIT_CONFIG). Neither: it says so and exits 0, publishing nothing. OTA_UPLOAD=0 turns it off.
 # A build from uncommitted changes is published as <prefix>-<sha8>-dirty.ipa, replacing the last one of that name, so
-# it never passes for the clean commit. Each run appends one line to ~/tmp/agent/notes/ota-uploads.log.
+# it never passes for the clean commit. A clean build of a commit not on the repository's main (origin/main, from
+# --repo; without --repo, unknown) is published as <prefix>-<sha8>-branch.ipa, so it is never offered as newer than
+# main's (bug-e2b). Each run appends one line to ~/tmp/agent/notes/ota-uploads.log.
 # Exits: 0 published, already there, or nowhere configured; 64 usage; 66 not a signed device build; 69 no python3;
 # 75 the upload timed out; 1 the copy failed.
 set -uo pipefail
 kit=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 . "$kit/release-common.sh"
 . "$kit/ota-remote.sh"
-app="" name="" repo="" built_dirty="" force=0 dry=0
-usage() { echo "usage: ota-upload.sh <App.app> --name <prefix> [--repo <dir>] [--built-dirty 0|1] [--force] [--dry-run]" >&2; exit 64; }
+app="" name="" repo="" built_dirty="" channel_opt="" force=0 dry=0
+usage() { echo "usage: ota-upload.sh <App.app> --name <prefix> [--repo <dir>] [--built-dirty 0|1] [--channel main|branch] [--force] [--dry-run]" >&2; exit 64; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --name) [ $# -ge 2 ] || usage; name=$2; shift 2 ;;
     --repo) [ $# -ge 2 ] || usage; repo=$2; shift 2 ;;
     --built-dirty) [ $# -ge 2 ] && [[ "$2" =~ ^[01]$ ]] || usage; built_dirty=$2; shift 2 ;;
+    --channel) [ $# -ge 2 ] && [[ "$2" =~ ^(main|branch)$ ]] || usage; channel_opt=$2; shift 2 ;;
     --force) force=1; shift ;;
     --dry-run) dry=1; shift ;;
-    -h | --help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "ota-upload: unknown option $1" >&2; exit 64 ;;
     *) app=$1; shift ;;
   esac
@@ -75,7 +80,14 @@ if [ -n "$repo" ] && full=$(git -C "$repo" rev-parse --verify --quiet "$commit^{
     [ -z "$(git -C "$repo" status --porcelain --untracked-files=no 2>/dev/null)" ] || dirty=1
 fi
 sha=${commit:0:8}
-file=$name-$sha$([ "$dirty" = 1 ] && echo -dirty).ipa
+# bug-e2b: a clean build of a commit not on the repository's main is marked "-branch", so it is never offered as the
+# newer build (a branch's commit count can be higher than main's).
+channel=branch
+[ "$dirty" = 1 ] || channel=${channel_opt:-$(release_channel "$repo" "$commit")}
+suffix=""
+[ "$dirty" = 1 ] && suffix=-dirty
+[ "$dirty" = 0 ] && [ "$channel" != main ] && suffix=-branch
+file=$name-$sha$suffix.ipa
 published=$dir/$file
 
 if [ "$dry" = 1 ]; then

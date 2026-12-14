@@ -929,6 +929,9 @@ a small banner at the top says "Build N is ready" with *What's new* (opens `BugK
 *Install* (the build's `itms-services://` link: iOS asks, then installs over the web) and a close button. Closing it
 hides that build (by commit) for good; a later build shows again.
 
+- **Main's builds only** (bug-e2b): a build the Cockpit marks with a `channel` other than `main`, or (from a
+  Cockpit that names none) one named `…-branch` or `…-dirty`, is neither listed by Updates nor offered by the banner;
+  both order main's builds by build number, never by file date. The uploaders name a build not on main `-branch`.
 - **Newer** means a higher build number when both are whole numbers (the highest is offered), so a re-published older
   build that sorts first, or a cable build ahead of the Cockpit, gets no banner, and a build too old to be listed is
   offered the newest. Without whole numbers, only a build Updates lists as newer than this one. This is why every

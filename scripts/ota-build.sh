@@ -96,7 +96,9 @@ fi
 commit=$(git rev-parse --verify HEAD) || exit 1
 sha=${commit:0:8}
 count=$(release_commit_count "$repo" "$commit") || exit 1
-file=$name-$sha.ipa
+# bug-e2b: a commit not on the repository's main is published as <name>-<sha8>-branch.ipa, never offered as newer.
+channel=$(release_channel "$repo" "$commit")
+file=$name-$sha$([ "$channel" = main ] || echo -branch).ipa
 archive=$derived/Archives/$name-$sha.xcarchive
 out=$derived/Export/$name-$sha-dev
 packages=$derived/SourcePackages

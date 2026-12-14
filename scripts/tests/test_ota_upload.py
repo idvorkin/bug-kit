@@ -42,6 +42,9 @@ def setup(tmp_path: Path, info: dict, signed: bool = True):
 
 
 def run(app, env, *args):
+    # Without --repo nothing says the commit is main's, so these name it (bug-e2b); the channel tests below don't.
+    if "--repo" not in args and "--channel" not in args:
+        args = (*args, "--channel", "main")
     return subprocess.run(["/bin/bash", str(SCRIPT), str(app), "--name", "demo", *args], capture_output=True, text=True,
                           env=env, timeout=20)
 
@@ -108,6 +111,7 @@ def make_repo(tmp_path: Path, dirty: bool) -> tuple[Path, str]:
     (repo / "a.txt").write_text("a\n")
     subprocess.run([*git, "add", "a.txt"], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "one"], check=True)
+    subprocess.run([*git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)  # merged to main
     if dirty:
         (repo / "a.txt").write_text("b\n")
     head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -233,3 +237,25 @@ def test_a_failed_touch_is_not_reported_as_published(tmp_path):
     out = run(app, env)
     assert out.returncode == 1
     assert "already on" not in out.stdout
+
+
+def test_a_clean_build_not_on_main_is_marked_branch(tmp_path):
+    # bug-e2b: a lane's branch build can have a higher commit count than main's; it must never be offered as newer.
+    repo, head = make_repo(tmp_path, dirty=False)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=test@localhost"]
+    (repo / "a.txt").write_text("branch\n")
+    subprocess.run([*git, "commit", "-q", "-am", "two"], check=True)
+    branch_head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    app, builds, env = setup(tmp_path, {"BugKitCommit": branch_head})
+    out = subprocess.run(["/bin/bash", str(SCRIPT), str(app), "--name", "demo", "--repo", str(repo)],
+                         capture_output=True, text=True, env=env, timeout=20)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert [p.name for p in builds.iterdir()] == [f"demo-{branch_head[:8]}-branch.ipa"]
+
+
+def test_without_a_repo_or_a_channel_a_build_is_marked_branch(tmp_path):
+    app, builds, env = setup(tmp_path, {"BugKitCommit": SHA})
+    out = subprocess.run(["/bin/bash", str(SCRIPT), str(app), "--name", "demo"],
+                         capture_output=True, text=True, env=env, timeout=20)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert [p.name for p in builds.iterdir()] == ["demo-89c1cabb-branch.ipa"]

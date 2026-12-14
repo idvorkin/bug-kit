@@ -182,9 +182,10 @@ private let index = CockpitBuildIndex(builds: [
   let decoded = try BugKitUpdates.decodeIndex(Data(json.utf8))
   #expect(decoded.builds[0].dirty == true)
   #expect(BugKitUpdates.commit(of: decoded.builds[0]) == "cccc3333")
-  // The dirty build of this commit counts as this build.
+  // bug-e2b: a dirty build is no build of main's, so Updates neither lists nor offers it.
+  #expect(!decoded.builds[0].isMain)
   let running = BugKitRunningBuild(bundleID: bundle, commit: "cccc3333", dirty: true)
-  #expect(BugKitUpdates.status(running: running, index: decoded) == .upToDate(decoded.builds[0]))
+  #expect(BugKitUpdates.status(running: running, index: decoded) == .noBuilds)
 }
 
 @Test func aBuildWithNoShaIsNeverCountedAsNewer() throws {

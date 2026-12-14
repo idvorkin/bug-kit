@@ -137,6 +137,10 @@ skipped when the script is absent.
 - **Named by the bundle's own commit** (the first of `BugKitCommit`, `GitSha` or `BUGKIT_COMMIT` in its Info.plist
   that is a commit, so an `unknown` stamp is skipped), not the checkout's HEAD. A build from uncommitted changes
   becomes `<prefix>-<sha8>-dirty.ipa` and replaces the last one of that name, so it never passes for the clean commit.
+- **Main's builds only are offered** (bug-e2b): a clean build whose commit isn't on the checkout's `origin/main` (or
+  any build without `--repo`, unless `--channel main` says so) is published as `<prefix>-<sha8>-branch.ipa`, and
+  `ota-build.sh` does the same for a HEAD not on main. Updates and the automatic banner list only main's builds, so a
+  lane's branch build, whose commit count can be higher than main's, is on the page but never offered as newer.
 - **Already there:** the file is touched rather than copied, so the page, which shows the newest per app per day,
   puts it on top.
 - **Never fails the deploy.** `deploy-all.sh` starts it in the background with its output closed (a caller's `tee`
