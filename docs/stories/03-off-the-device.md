@@ -512,6 +512,8 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Scenario:** A release
 - **Given:** a tag `v0.4.14`
 - **When:** `scripts/bump-apps.py 0.4.14` runs
-- **Then:** it lists each app's pin and lockfile files and writes nothing; with `--apply` each clean app gets a
-  `bugkit-0.4.14` branch whose pin and lockfile name that tag, other packages untouched, nothing pushed; an app with
-  uncommitted work is skipped and named, and the run exits 1.
+- **Then:** it lists the pin and lockfile files it would change on each app's default branch and writes nothing; with
+  `--apply` each app gets a fresh worktree from its default branch with a `bugkit-0.4.14` branch whose pin and lockfile
+  name that tag, other packages untouched, nothing pushed, and the app's own checkout untouched even when dirty or on a
+  feature branch; an app whose branch already exists or whose commit fails is named, the rest still run, and the run
+  exits 1. An unknown `--only` name exits 2.

@@ -30,10 +30,18 @@ its own payload, so apps on different patches still interoperate.
 
 ## Moving the apps
 
-`scripts/bump-apps.py <version>` lists, per app in `~/.config/bug-kit/apps.json`, the pin and lockfile files it would
-change. `--apply` puts the change on a `bugkit-<version>` branch with one commit in each app (it never pushes; each
-app's pipeline validates it), skipping and naming any app with uncommitted work. `--only a,b` narrows it; `--pin minor`
-also turns an exact pin into an up-to-next-minor one.
+`scripts/bump-apps.py <version>` fetches each app in `~/.config/bug-kit/apps.json` (`BUG_KIT_CONFIG`) and lists the
+pin and lockfile files it would change on the app's default branch (`origin/HEAD`, else `main`). `--apply` never
+touches the app's own checkout, so a dirty one or one on a feature branch does not matter: it makes a fresh worktree
+from the default branch on a `bugkit-<version>` branch (under a temporary folder, or `BUG_KIT_BUMP_DIR`), edits it there
+and commits once. It never pushes: run the app's pipeline from that worktree, and `git worktree remove` it once the
+app's PR merges. An app whose branch already exists, or whose commit fails, is named and the others still run.
+`--only a,b` narrows it (an unknown name exits 2); `--pin minor` also turns an exact pin into an up-to-next-minor one.
+
+Lockfiles: beside a `Package.swift` pin the script runs `swift package resolve`, so `Package.resolved` is SwiftPM's
+own. Where the pin is only in an XcodeGen `project.yml`, it sets BugKit's version and revision in the workspace's
+`Package.resolved` and drops its stale `originHash`; the app's first build rewrites that lockfile, to commit in the
+same PR.
 
 ## Scripts from one place
 

@@ -2,16 +2,19 @@
 """Move every app onto one BugKit release (bead bug-unc): one command instead of seven hand edits.
 
     scripts/bump-apps.py 0.4.14                    # what it would change in each app (nothing is written)
-    scripts/bump-apps.py 0.4.14 --apply            # a branch and a commit in each app; nothing is pushed
+    scripts/bump-apps.py 0.4.14 --apply            # a worktree, a branch and a commit per app; nothing is pushed
     scripts/bump-apps.py 0.4.14 --only context-grabber,audio-debugger --pin minor --apply
 
-The apps are the ones in ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG), each with its `repo`. In each app it finds
-BugKit's pin in tracked `project.yml` (XcodeGen: exactVersion, minorVersion, from, majorVersion) and `Package.swift`
-(exact:, from:, .upToNextMinor(from:)) files, and BugKit's entry in tracked `Package.resolved` lockfiles, whose
-version and revision it sets to the tag's (read from this BugKit checkout, BUG_KIT_REPO overrides). `--pin minor`
-also turns an exact pin into an up-to-next-minor one; `--pin exact` the other way. With `--apply` each app must be
-clean; the change goes on a new branch `bugkit-<version>` with one commit, for the app's own pipeline to validate and
-push. Exit 0 when every app was handled, 1 when one was skipped or failed, 2 on bad arguments.
+The apps are the ones in ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG), each with its `repo`. The app's own checkout
+is never touched: each app's origin is fetched and its default branch (origin/HEAD, else main) is read. In it the
+script finds BugKit's pin in tracked `project.yml` (XcodeGen: exactVersion, minorVersion, from, majorVersion) and
+`Package.swift` (exact:, from:, .upToNextMinor(from:)) files, and BugKit's entry in tracked `Package.resolved`
+lockfiles, whose version and revision it sets to the tag's (read from this BugKit checkout, BUG_KIT_REPO overrides)
+and whose stale `originHash` it drops. `--pin minor` also turns an exact pin into an up-to-next-minor one; `--pin
+exact` the other way. With `--apply` the change goes on a new branch `bugkit-<version>` in a fresh worktree of the app
+(under a temporary folder, or BUG_KIT_BUMP_DIR) with one commit; `swift package resolve` rewrites the lockfile beside
+each changed Package.swift. The app's pipeline runs from that worktree; remove it once the app's PR merges. Exit 0
+when every app was handled, 1 when one was skipped or failed, 2 on bad arguments or an unknown --only name.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 URL = "github.com/idvorkin/bug-kit"
@@ -41,7 +45,7 @@ def tag_revision(version: str) -> str:
 
 def bump_yaml(text: str, version: str, pin: str | None) -> str:
     """The BugKit package's version key in an XcodeGen project.yml, block or inline form."""
-    keys = "exactVersion|minorVersion|majorVersion|from|version"
+    keys = "exactVersion|minorVersion|majorVersion|from"
 
     def key_for(old: str) -> str:
         if pin == "minor":
@@ -75,18 +79,27 @@ def bump_resolved(text: str, version: str, revision: str) -> str:
         if URL in str(pin.get("location", "")):
             pin["state"] = {**pin.get("state", {}), "revision": revision, "version": version}
             pin["state"].pop("branch", None)
+    data.pop("originHash", None)
     out = json.dumps(data, indent=2, separators=(",", " : "))
     return out + ("\n" if text.endswith("\n") else "")
 
 
-def plan(repo: Path, version: str, revision: str, pin: str | None) -> dict[Path, str]:
-    changes: dict[Path, str] = {}
-    for name in git(repo, "ls-files").splitlines():
-        path = repo / name
-        base = path.name
-        if base not in ("project.yml", "Package.swift", "Package.resolved") or not path.is_file():
+def default_branch(repo: Path) -> str:
+    try:
+        return git(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    except subprocess.CalledProcessError:
+        return "origin/main"
+
+
+def plan(repo: Path, ref: str, version: str, revision: str, pin: str | None) -> dict[str, str]:
+    """New contents of each tracked pin or lockfile at `ref` that the bump changes, by path in the repo."""
+    changes: dict[str, str] = {}
+    for name in git(repo, "ls-tree", "-r", "--name-only", ref).splitlines():
+        base = Path(name).name
+        if base not in ("project.yml", "Package.swift", "Package.resolved"):
             continue
-        text = path.read_text()
+        text = subprocess.run(["git", "-C", str(repo), "show", f"{ref}:{name}"], check=True, capture_output=True,
+                              text=True).stdout
         if URL not in text:
             continue
         if base == "project.yml":
@@ -96,23 +109,54 @@ def plan(repo: Path, version: str, revision: str, pin: str | None) -> dict[Path,
         else:
             new = bump_resolved(text, version, revision)
         if new != text:
-            changes[path] = new
+            changes[name] = new
     return changes
+
+
+def apply(repo: Path, name: str, ref: str, version: str, changes: dict[str, str]) -> bool:
+    branch = f"bugkit-{version}"
+    if subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
+                      capture_output=True).returncode == 0:
+        print(f"   skipped {name}: branch {branch} already exists in {repo}")
+        return False
+    parent = Path(os.environ["BUG_KIT_BUMP_DIR"]) if os.environ.get("BUG_KIT_BUMP_DIR") else \
+        Path(tempfile.mkdtemp(prefix=f"bugkit-{version}-"))
+    tree = parent / name
+    git(repo, "worktree", "add", "-q", "-b", branch, str(tree), ref)
+    for path, text in changes.items():
+        (tree / path).write_text(text)
+    staged = list(changes)
+    for path in changes:
+        if Path(path).name == "Package.swift":
+            folder = (tree / path).parent
+            subprocess.run(["swift", "package", "resolve"], cwd=folder, check=True, capture_output=True, text=True)
+            if (folder / "Package.resolved").exists():
+                staged.append(str((folder / "Package.resolved").relative_to(tree)))
+    git(tree, "add", "--", *sorted(set(staged)))
+    git(tree, "commit", "-q", "-m", f"chore: BugKit {version}")
+    print(f"   committed on {branch} in {tree}: run the app's pipeline from there to validate and push it;"
+          f" after its PR merges, git -C {repo} worktree remove {tree}")
+    if any(Path(p).name == "project.yml" for p in changes):
+        print("   the app's first build rewrites its Package.resolved (originHash): commit that in the same PR")
+    return True
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Move every app onto one BugKit release.")
     parser.add_argument("version", help="the release, without the v: 0.4.14")
-    parser.add_argument("--apply", action="store_true", help="write a branch and a commit in each app")
+    parser.add_argument("--apply", action="store_true", help="a worktree, a branch and a commit in each app")
     parser.add_argument("--only", help="comma-separated app names from apps.json")
     parser.add_argument("--pin", choices=["minor", "exact"], help="also change the pin's form")
-    parser.add_argument("--config", default=os.environ.get("BUG_KIT_CONFIG", "~/.config/bug-kit/apps.json"))
     args = parser.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
         parser.error("version must look like 0.4.14")
     revision = tag_revision(args.version)
-    apps = json.loads(Path(args.config).expanduser().read_text())["apps"]
+    config = Path(os.environ.get("BUG_KIT_CONFIG", "~/.config/bug-kit/apps.json")).expanduser()
+    apps = json.loads(config.read_text())["apps"]
     only = set(args.only.split(",")) if args.only else None
+    unknown = sorted((only or set()) - {app["name"] for app in apps})
+    if unknown:
+        parser.error(f"not in {config}: {', '.join(unknown)}")
     failed = False
     for app in apps:
         if only is not None and app["name"] not in only or not app.get("repo"):
@@ -122,29 +166,20 @@ def main() -> int:
             print(f"== {app['name']}: skipped, no checkout at {repo}")
             failed = True
             continue
-        changes = plan(repo, args.version, revision, args.pin)
-        if not changes:
-            print(f"== {app['name']}: already on {args.version} (or no BugKit pin found)")
-            continue
-        print(f"== {app['name']}: " + ", ".join(str(p.relative_to(repo)) for p in sorted(changes)))
-        if not args.apply:
-            continue
-        if git(repo, "status", "--porcelain", "--untracked-files=no"):
-            print(f"   skipped: {repo} has uncommitted changes")
-            failed = True
-            continue
-        branch = f"bugkit-{args.version}"
         try:
-            git(repo, "switch", "-c", branch)
-        except subprocess.CalledProcessError as error:
-            print(f"   skipped: cannot make branch {branch}: {error.stderr.strip()}")
+            git(repo, "fetch", "-q", "origin")
+            ref = default_branch(repo)
+            changes = plan(repo, ref, args.version, revision, args.pin)
+            if not changes:
+                print(f"== {app['name']}: {ref} already on {args.version} (or no BugKit pin found)")
+                continue
+            print(f"== {app['name']}: {ref}: " + ", ".join(sorted(changes)))
+            if args.apply and not apply(repo, app["name"], ref, args.version, changes):
+                failed = True
+        except (subprocess.CalledProcessError, OSError) as error:
+            detail = getattr(error, "stderr", None) or str(error)
+            print(f"   failed {app['name']}: {str(detail).strip()}")
             failed = True
-            continue
-        for path, text in changes.items():
-            path.write_text(text)
-        git(repo, "add", *[str(p) for p in changes])
-        git(repo, "commit", "-q", "-m", f"chore: BugKit {args.version}")
-        print(f"   committed on {branch}: run the app's pipeline to validate and push it")
     return 1 if failed else 0
 
 

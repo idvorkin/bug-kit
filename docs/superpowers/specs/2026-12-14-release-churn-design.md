@@ -37,7 +37,7 @@ committed, and one command moves every app onto a release.
   run the clone's scripts.
 - **Given** the clone's scripts are older than the version the app asks for **Then** the build fails saying to pull.
 - **Given** a release tag **When** the bump command runs without `--apply` **Then** it lists each app's files it would
-  change and writes nothing; with `--apply` each app has a `bugkit-<version>` branch whose pin and lockfile name that
-  release, and other packages are untouched.
+  change on the app's default branch and writes nothing; with `--apply` each app has a `bugkit-<version>` branch, in a
+  fresh worktree from its default branch, whose pin and lockfile name that release, and other packages are untouched.
 - **Given** a day with three merges, one of them scripts only **Then** at most one tag is made that day, and none for
   the scripts.
