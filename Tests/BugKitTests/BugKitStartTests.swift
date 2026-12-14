@@ -75,10 +75,12 @@ struct BugKitStartTests {
     defer { try? FileManager.default.removeItem(at: store.documents) }
     let crashes = Crashes()
     let first = BugKitLaunch.launch(
-      prefix: "app", log: nil, logFields: [:], store: store, installCrashes: { folder, _ in crashes.folders.append(folder) },
+      prefix: "app", log: nil, logFields: [:], store: store,
+      installCrashes: { folder, _ in crashes.folders.append(folder) },
       makeDelivery: nil, foreground: Notification.Name("test.foreground"), center: NotificationCenter())
     let second = BugKitLaunch.launch(
-      prefix: "app", log: nil, logFields: [:], store: store, installCrashes: { folder, _ in crashes.folders.append(folder) },
+      prefix: "app", log: nil, logFields: [:], store: store,
+      installCrashes: { folder, _ in crashes.folders.append(folder) },
       makeDelivery: nil, foreground: Notification.Name("test.foreground"), center: NotificationCenter())
     #expect(first === second && crashes.folders.count == 1)
     let logs = try FileManager.default.contentsOfDirectory(atPath: store.documents.appendingPathComponent("logs").path)
@@ -117,7 +119,8 @@ struct BugKitStartTests {
     #expect(
       launch.log.url.deletingLastPathComponent().resolvingSymlinksInPath().path
         == store.documents.appendingPathComponent("logs").resolvingSymlinksInPath().path)
-    #expect(try events(foreign).contains { $0["type"] as? String == "error" && $0["where"] as? String == "bugkit_start_log" })
+    #expect(
+      try events(foreign).contains { $0["type"] as? String == "error" && $0["where"] as? String == "bugkit_start_log" })
     let start = try #require(try events(launch.log).first { $0["type"] as? String == "bugkit_start" })
     #expect(start["opened_log"] as? Bool == true)
   }

@@ -45,8 +45,9 @@ final class BugKitLaunch: @unchecked Sendable {
     }
     let logs = store.documents.appendingPathComponent("logs", isDirectory: true)
     var usable = given
-    if let given, given.url.deletingLastPathComponent().resolvingSymlinksInPath().path
-      != logs.resolvingSymlinksInPath().path
+    if let given,
+      given.url.deletingLastPathComponent().resolvingSymlinksInPath().path
+        != logs.resolvingSymlinksInPath().path
     {
       given.event(
         "error",
