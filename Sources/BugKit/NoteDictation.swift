@@ -165,7 +165,9 @@ public struct DictationJoin: Equatable, Sendable {
     private static let microphoneKey = "bugkit.dictation_microphone"
     private let logger: BugLogger
     private let factory: @MainActor @Sendable () -> any BugDictationProvider
-    private let capture: any DictationCapture
+    /// `nonisolated(unsafe)` only so the nonisolated `deinit` can hand it to the main actor; it is used on the main
+    /// actor alone.
+    nonisolated(unsafe) private let capture: any DictationCapture
     private let permissions: DictationPermissions
     private let defaults: UserDefaults
     let hostMicrophoneBusy: @MainActor () -> Bool
