@@ -42,34 +42,34 @@ def setup(tmp_path: Path, info: dict, signed: bool = True):
 
 
 def run(app, env, *args):
-    # Without --repo nothing says the commit is main's, so these name it (bug-e2b); the channel tests below don't.
-    if "--repo" not in args and "--channel" not in args:
-        args = (*args, "--channel", "main")
     return subprocess.run(["/bin/bash", str(SCRIPT), str(app), "--name", "demo", *args], capture_output=True, text=True,
                           env=env, timeout=20)
 
 
 def test_publishes_the_bundle_named_by_its_commit(tmp_path):
-    app, builds, env = setup(tmp_path, {"BugKitCommit": SHA})
-    out = run(app, env)
+    repo, head = make_repo(tmp_path, dirty=False)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": head})
+    out = run(app, env, "--repo", str(repo))
     assert out.returncode == 0, out.stdout + out.stderr
-    ipa = builds / "demo-89c1cabb.ipa"
+    ipa = builds / f"demo-{head[:8]}.ipa"
     with zipfile.ZipFile(ipa) as z:
         names = z.namelist()
         assert "Payload/Demo App.app/Info.plist" in names
-        assert plistlib.loads(z.read("Payload/Demo App.app/Info.plist"))["BugKitCommit"] == SHA
+        assert plistlib.loads(z.read("Payload/Demo App.app/Info.plist"))["BugKitCommit"] == head
     assert not [p for p in builds.iterdir() if p.name.endswith(".part")]
-    assert "demo-89c1cabb.ipa ->" in (tmp_path / "ota.log").read_text()
+    assert f"demo-{head[:8]}.ipa ->" in (tmp_path / "ota.log").read_text()
 
 
 def test_an_existing_build_is_touched_not_copied_again(tmp_path):
-    app, builds, env = setup(tmp_path, {"GitSha": SHA[:8]})
-    (builds / "demo-89c1cabb.ipa").write_text("earlier")
-    os.utime(builds / "demo-89c1cabb.ipa", (1, 1))
-    out = run(app, env)
+    repo, head = make_repo(tmp_path, dirty=False)
+    app, builds, env = setup(tmp_path, {"GitSha": head[:8]})
+    ipa = builds / f"demo-{head[:8]}.ipa"
+    ipa.write_text("earlier")
+    os.utime(ipa, (1, 1))
+    out = run(app, env, "--repo", str(repo))
     assert out.returncode == 0, out.stderr
-    assert (builds / "demo-89c1cabb.ipa").read_text() == "earlier"
-    assert (builds / "demo-89c1cabb.ipa").stat().st_mtime > 1
+    assert ipa.read_text() == "earlier"
+    assert ipa.stat().st_mtime > 1
     assert "already on" in out.stdout
 
 
@@ -137,12 +137,13 @@ def test_a_gitsha_build_from_a_clean_checkout_takes_the_clean_name(tmp_path):
 
 
 def test_a_home_relative_dir_is_the_login_home(tmp_path):
-    app, builds, env = setup(tmp_path, {"BugKitCommit": SHA})
-    (builds / "demo-89c1cabb.ipa").write_text("earlier")
-    out = run(app, {**env, "OTA_DIR": "~/builds"})
+    repo, head = make_repo(tmp_path, dirty=False)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": head})
+    (builds / f"demo-{head[:8]}.ipa").write_text("earlier")
+    out = run(app, {**env, "OTA_DIR": "~/builds"}, "--repo", str(repo))
     assert out.returncode == 0, out.stdout + out.stderr
     assert "already on" in out.stdout
-    assert [p.name for p in builds.iterdir()] == ["demo-89c1cabb.ipa"]
+    assert [p.name for p in builds.iterdir()] == [f"demo-{head[:8]}.ipa"]
 
 
 def test_an_option_missing_its_value_is_a_usage_error(tmp_path):
@@ -194,10 +195,11 @@ def test_a_build_from_a_dirty_tree_stays_dirty_after_the_checkout_is_cleaned(tmp
 
 def test_an_unknown_bugkit_commit_falls_through_to_gitsha(tmp_path):
     # Context Grabber through deploy-all: no BUGKIT_COMMIT passed, so the bundle says "unknown" beside a real GitSha.
-    app, builds, env = setup(tmp_path, {"BugKitCommit": "unknown", "GitSha": SHA[:8]})
-    out = run(app, env)
+    repo, head = make_repo(tmp_path, dirty=False)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": "unknown", "GitSha": head[:8]})
+    out = run(app, env, "--repo", str(repo))
     assert out.returncode == 0, out.stdout + out.stderr
-    assert [p.name for p in builds.iterdir()] == ["demo-89c1cabb.ipa"]
+    assert [p.name for p in builds.iterdir()] == [f"demo-{head[:8]}.ipa"]
 
 
 def test_a_hanging_copy_stops_at_the_limit_and_says_why(tmp_path):
@@ -213,14 +215,15 @@ def test_a_hanging_copy_stops_at_the_limit_and_says_why(tmp_path):
 
 @pytest.mark.parametrize("operation", ["test", "touch", "mv"])
 def test_a_hanging_remote_command_is_unconfirmed(tmp_path, operation):
-    app, builds, env = setup(tmp_path, {"BugKitCommit": SHA})
-    ipa = builds / "demo-89c1cabb.ipa"
+    repo, head = make_repo(tmp_path, dirty=False)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": head})
+    ipa = builds / f"demo-{head[:8]}.ipa"
     if operation == "touch":
         ipa.write_text("earlier")
         os.utime(ipa, (1, 1))
     ssh = Path(env["PATH"].split(":")[0]) / "ssh"
     ssh.write_text(ssh.read_text().replace("cd ", f'case "$last" in {operation}\\ *) sleep 30;; esac\ncd ', 1))
-    out = run(app, {**env, "OTA_REMOTE_TIMEOUT": "2"})
+    out = run(app, {**env, "OTA_REMOTE_TIMEOUT": "2"}, "--repo", str(repo))
     assert out.returncode == 75, out.stdout + out.stderr
     assert "unconfirmed" in out.stdout and "already on" not in out.stdout
     if operation == "touch":
@@ -230,11 +233,12 @@ def test_a_hanging_remote_command_is_unconfirmed(tmp_path, operation):
 
 
 def test_a_failed_touch_is_not_reported_as_published(tmp_path):
-    app, builds, env = setup(tmp_path, {"BugKitCommit": SHA})
-    (builds / "demo-89c1cabb.ipa").write_text("earlier")
+    repo, head = make_repo(tmp_path, dirty=False)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": head})
+    (builds / f"demo-{head[:8]}.ipa").write_text("earlier")
     ssh = Path(env["PATH"].split(":")[0]) / "ssh"
     ssh.write_text(ssh.read_text().replace("cd ", 'case "$last" in touch\\ *) exit 255;; esac\ncd ', 1))
-    out = run(app, env)
+    out = run(app, env, "--repo", str(repo))
     assert out.returncode == 1
     assert "already on" not in out.stdout
 
@@ -247,15 +251,13 @@ def test_a_clean_build_not_on_main_is_marked_branch(tmp_path):
     subprocess.run([*git, "commit", "-q", "-am", "two"], check=True)
     branch_head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     app, builds, env = setup(tmp_path, {"BugKitCommit": branch_head})
-    out = subprocess.run(["/bin/bash", str(SCRIPT), str(app), "--name", "demo", "--repo", str(repo)],
-                         capture_output=True, text=True, env=env, timeout=20)
+    out = run(app, env, "--repo", str(repo))
     assert out.returncode == 0, out.stdout + out.stderr
     assert [p.name for p in builds.iterdir()] == [f"demo-{branch_head[:8]}-branch.ipa"]
 
 
-def test_without_a_repo_or_a_channel_a_build_is_marked_branch(tmp_path):
+def test_without_a_repo_a_build_is_marked_branch(tmp_path):
     app, builds, env = setup(tmp_path, {"BugKitCommit": SHA})
-    out = subprocess.run(["/bin/bash", str(SCRIPT), str(app), "--name", "demo"],
-                         capture_output=True, text=True, env=env, timeout=20)
+    out = run(app, env)
     assert out.returncode == 0, out.stdout + out.stderr
     assert [p.name for p in builds.iterdir()] == ["demo-89c1cabb-branch.ipa"]
