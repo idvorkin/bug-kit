@@ -12,6 +12,8 @@
     private let load: @Sendable (URL) async throws -> Data
     @Environment(\.openURL) private var openURL
     @State private var result: Result<BugKitUpdateStatus, BugKitUpdatesFailure>?
+    /// The list the status came from, for the branch-build wording (bug-0fb).
+    @State private var index: CockpitBuildIndex?
 
     /// `cockpit`: the Cockpit's base URL (the app's own setting); nil shows "Can't reach the Cockpit".
     public init(
@@ -76,7 +78,13 @@
         buildList(newer, title: "Newer builds")
       case .notListed(let builds):
         Section {
-          Text("This build isn't on the Cockpit (a local build, or older than its page keeps).")
+          if let index, BugKitUpdates.isBranchBuild(running: running, index: index) {
+            Text("This is a branch build. Updates offers main's builds only.")
+          } else {
+            Text(
+              "This build isn't one of main's builds on the Cockpit (a local or branch build, or older than its page keeps)."
+            )
+          }
           if let newest = builds.first {
             installButton(newest.build, title: "Install the newest", id: "bugkit-updates-install-newest")
           }
@@ -93,8 +101,14 @@
         .accessibilityIdentifier("bugkit-updates-cant-compare")
         buildList(builds, title: "Builds on the Cockpit")
       case .noBuilds:
-        Section { Text("The Cockpit has no builds of this app.") }
-          .accessibilityIdentifier("bugkit-updates-no-builds")
+        Section {
+          if let index, BugKitUpdates.onlyBranchBuilds(running: running, index: index) {
+            Text("The Cockpit has only branch builds of this app; Updates offers main's builds only.")
+          } else {
+            Text("The Cockpit has no builds of this app.")
+          }
+        }
+        .accessibilityIdentifier("bugkit-updates-no-builds")
       }
     }
 
@@ -146,7 +160,9 @@
     }
 
     private func refresh() async {
-      let outcome = await BugKitUpdates.check(cockpit: cockpit, running: running, load: load)
+      let fetched = await BugKitUpdates.fetchIndex(cockpit: cockpit, running: running, load: load)
+      index = try? fetched.get()
+      let outcome = fetched.map { BugKitUpdates.status(running: running, index: $0) }
       result = outcome
       var fields: [String: JSONValue] = ["action": .string("check_updates")]
       switch outcome {

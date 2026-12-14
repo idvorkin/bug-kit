@@ -174,6 +174,11 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - the Updates row is there and checks that Cockpit, for this app's own bundle id, with no other code in the app;
   - an app without the setting (absent, blank, an unexpanded build setting, or not an http/https address) shows no Updates row at all, rather than a row that can only say "Can't reach the Cockpit"
 
+- **Scenario:** Only branch builds, or this is one (bug-0fb)
+- **Given:** the Cockpit lists builds of this app but none of main's, or this build is one it lists as a branch's
+- **When:** I open Updates
+- **Then:** it says the Cockpit has only branch builds of this app (not "no builds"), or that this is a branch build and Updates offers main's builds only (not "isn't on the Cockpit")
+
 - **Scenario:** No Cockpit, or it can't be read
 - **Given:** the app passes its Cockpit address to the Updates row itself and has none, or (with either form of the row) the read fails or returns something unreadable
 - **Then:** it says "Can't reach the Cockpit" with a copyable error (the address, the reason), never a wall of errors, and Retry tries again; nothing is filed automatically, since being offline is expected
@@ -187,7 +192,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Summary:** The app checks the Cockpit by itself and a small banner offers a newer build: "Build N is ready: What's new · Install"
 - **From:** Igor, 2026-12-14 ("every app should check the Cockpit for a newer build and offer to install it … that one, I can install over the web"); spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
 - **Status:**
-  - `BugKitUpdateMonitor` (Foundation: the throttle, the offer rule, dismissal, the log) and `.bugKitUpdates(…)` (the banner, iOS; nothing elsewhere). Verified on the host by `UpdateMonitorTests` (macOS, so the modifier's no-op off iOS compiles); the banner by typecheck (generic iOS, watchOS and Mac Catalyst builds). Merged in [3fa41bd](https://github.com/idvorkin/bug-kit/commit/3fa41bd) (#190), released as v0.4.13; CI's Swift 6 iOS and watchOS compile passed. Only main's builds, one order (bug-e2b): `CockpitBuild.isMain` (the Cockpit's `channel`, else the name), `builds(for:in:)` by build number; the uploaders' `-branch` mark; host `UpdateMonitorTests`, `UpdatesTests`, `test_ota_upload.py`, `test_release_scripts.py`. Still to do: a device check once an app with two published builds adopts it.
+  - `BugKitUpdateMonitor` (Foundation: the throttle, the offer rule, dismissal, the log) and `.bugKitUpdates(…)` (the banner, iOS; nothing elsewhere). Verified on the host by `UpdateMonitorTests` (macOS, so the modifier's no-op off iOS compiles); the banner by typecheck (generic iOS, watchOS and Mac Catalyst builds). Merged in [3fa41bd](https://github.com/idvorkin/bug-kit/commit/3fa41bd) (#190), released as v0.4.13; CI's Swift 6 iOS and watchOS compile passed. A remembered offer must be main's, and Updates names branch-only and branch builds (bug-0fb): host `UpdateMonitorTests`. Only main's builds, one order (bug-e2b): `CockpitBuild.isMain` (the Cockpit's `channel`, else the name), `builds(for:in:)` by build number; the uploaders' `-branch` mark; host `UpdateMonitorTests`, `UpdatesTests`, `test_ota_upload.py`, `test_release_scripts.py`. Still to do: a device check once an app with two published builds adopts it.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -218,7 +223,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** Only main's builds (bug-e2b)
 - **Given:** the Cockpit also lists a branch build (named `-branch` or `-dirty`, or with a channel other than `main`) with a higher build number than main's newest
-- **Then:** neither the banner nor Updates offers or lists it; both name the same newest main build, ordered by build number, not by when its file was last written
+- **Then:** neither the banner nor Updates offers or lists it; both name the same newest main build, ordered by build number, not by when its file was last written; a branch build an older version of the app remembered as its offer isn't shown either (bug-0fb)
 
 - **Scenario:** Build numbers that can't be compared
 - **Given:** this build or the listed ones have no whole-number build number
