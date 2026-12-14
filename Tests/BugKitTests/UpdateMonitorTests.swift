@@ -1,0 +1,258 @@
+// Stories 036 and 037: the automatic update check. Expectations come from the stories' scenarios: the 30-minute
+// throttle, which build is offered, dismissal per build, the log and the once-only announcement.
+
+import Foundation
+import Testing
+@testable import BugKit
+
+private let bundleID = "com.example.app"
+private let cockpit = URL(string: "https://cockpit.example")!
+
+private func listed(
+  _ name: String, sha: String?, number: String?, at: String, bundle: String = bundleID, install: Bool = true
+) -> CockpitBuild {
+  CockpitBuild(
+    name: name, bundleID: bundle, version: "1.0", build: number, sha: sha, builtAt: at,
+    install: install ? "itms-services://?action=download-manifest&url=https://cockpit.example/\(name).plist" : nil)
+}
+
+private func running(_ sha: String?, number: String) -> BugKitRunningBuild {
+  BugKitRunningBuild(bundleID: bundleID, version: "1.0", build: number, commit: sha)
+}
+
+private func json(_ builds: [CockpitBuild]) -> Data {
+  try! JSONEncoder().encode(CockpitBuildIndex(builds: builds))
+}
+
+/// Counts the reads and serves whatever `body` holds now.
+private final class Server: @unchecked Sendable {
+  private let lock = NSLock()
+  private var _body: Result<Data, Error>
+  private var _reads = 0
+  init(_ builds: [CockpitBuild]) { _body = .success(json(builds)) }
+  var reads: Int { lock.withLock { _reads } }
+  func serve(_ builds: [CockpitBuild]) { lock.withLock { _body = .success(json(builds)) } }
+  func fail() { lock.withLock { _body = .failure(URLError(.notConnectedToInternet)) } }
+  func load(_ url: URL) throws -> Data {
+    try lock.withLock {
+      _reads += 1
+      return try _body.get()
+    }
+  }
+}
+
+private final class Log: @unchecked Sendable {
+  private let lock = NSLock()
+  private var _events: [[String: JSONValue]] = []
+  var events: [[String: JSONValue]] { lock.withLock { _events } }
+  func record(_ event: String, _ fields: [String: JSONValue]) {
+    lock.withLock { _events.append(fields.merging(["event": .string(event)]) { $1 }) }
+  }
+}
+
+private final class Clock: @unchecked Sendable {
+  var now = Date(timeIntervalSince1970: 1_800_000_000)
+}
+
+private func defaults() -> UserDefaults {
+  let name = "UpdateMonitorTests-\(UUID().uuidString)"
+  let defaults = UserDefaults(suiteName: name)!
+  defaults.removePersistentDomain(forName: name)
+  return defaults
+}
+
+@MainActor
+private func monitor(
+  _ server: Server, running build: BugKitRunningBuild, defaults: UserDefaults, clock: Clock, log: Log? = nil,
+  cockpit url: URL? = cockpit
+) -> BugKitUpdateMonitor {
+  BugKitUpdateMonitor(
+    cockpit: url, running: build, logger: log.map { log in { @Sendable event, fields in log.record(event, fields) } },
+    load: { [server] in try server.load($0) }, defaults: defaults, now: { clock.now })
+}
+
+private let old = listed("app-aaaa1111", sha: "aaaa1111", number: "100", at: "2026-12-01T00:00:00Z")
+private let mid = listed("app-bbbb2222", sha: "bbbb2222", number: "110", at: "2026-12-02T00:00:00Z")
+private let new = listed("app-cccc3333", sha: "cccc3333", number: "120", at: "2026-12-03T00:00:00Z")
+
+// MARK: The offer rule
+
+@Test func offersTheHighestNumberedNewerBuild() {
+  let index = CockpitBuildIndex(builds: [old, new, mid])
+  #expect(BugKitUpdates.offer(running: running("aaaa1111", number: "100"), index: index)?.name == new.name)
+}
+
+@Test func aRepublishedOlderBuildSortingFirstIsNotOffered() {
+  // The older build was touched later, so it sorts first on the Cockpit.
+  let touched = listed("app-aaaa1111", sha: "aaaa1111", number: "100", at: "2026-12-09T00:00:00Z")
+  let index = CockpitBuildIndex(builds: [touched, mid])
+  #expect(BugKitUpdates.offer(running: running("bbbb2222", number: "110"), index: index) == nil)
+}
+
+@Test func aCableBuildAheadOfTheCockpitGetsNoOffer() {
+  let index = CockpitBuildIndex(builds: [old, mid, new])
+  #expect(BugKitUpdates.offer(running: running("dddd4444", number: "130"), index: index) == nil)
+}
+
+@Test func aBuildThatAgedOffTheCockpitIsOfferedTheNewest() {
+  let index = CockpitBuildIndex(builds: [mid, new])
+  #expect(BugKitUpdates.offer(running: running("99990000", number: "90"), index: index)?.name == new.name)
+}
+
+@Test func anEqualNumberIsNeverOffered() {
+  let same = listed("app-eeee5555", sha: "eeee5555", number: "120", at: "2026-12-04T00:00:00Z")
+  let index = CockpitBuildIndex(builds: [same, new])
+  #expect(BugKitUpdates.offer(running: running("cccc3333", number: "120"), index: index) == nil)
+}
+
+@Test func withoutWholeNumbersOnlyABuildListedAsNewerIsOffered() {
+  let a = listed("app-aaaa1111", sha: "aaaa1111", number: nil, at: "2026-12-01T00:00:00Z")
+  let b = listed("app-bbbb2222", sha: "bbbb2222", number: nil, at: "2026-12-02T00:00:00Z")
+  let index = CockpitBuildIndex(builds: [a, b])
+  #expect(BugKitUpdates.offer(running: running("aaaa1111", number: "?"), index: index)?.name == b.name)
+  // Not listed and no numbers: nothing can be called newer.
+  #expect(BugKitUpdates.offer(running: running("ffff0000", number: "?"), index: index) == nil)
+}
+
+@Test func anUnstampedBuildNumberOfOneDoesNotCompare() {
+  // A cable build that kept the template's "1", of a commit the Cockpit doesn't list: nothing can be called newer.
+  #expect(
+    BugKitUpdates.offer(running: running("ffff0000", number: "1"), index: CockpitBuildIndex(builds: [old, new])) == nil)
+  // Listed by commit, it goes by the commit order.
+  #expect(
+    BugKitUpdates.offer(running: running("aaaa1111", number: "1"), index: CockpitBuildIndex(builds: [old, new]))?.name
+      == new.name)
+}
+
+@Test func anotherAppsBuildOrOneWithoutAnInstallLinkOrCommitIsNotOffered() {
+  let other = listed("other-ffff", sha: "ffff9999", number: "999", at: "2026-12-05T00:00:00Z", bundle: "com.other")
+  let noLink = listed("app-noLink", sha: "abab1212", number: "500", at: "2026-12-05T00:00:00Z", install: false)
+  let noSha = listed("app-nosha", sha: nil, number: "600", at: "2026-12-05T00:00:00Z")
+  let index = CockpitBuildIndex(builds: [other, noLink, noSha, old])
+  #expect(BugKitUpdates.offer(running: running("aaaa1111", number: "100"), index: index) == nil)
+}
+
+@Test func theLabelNamesTheBuildNumber() {
+  #expect(BugKitUpdates.label(new) == "Build 120")
+}
+
+// MARK: The throttle
+
+@MainActor @Test func checksAtMostEveryThirtyMinutes() async {
+  let server = Server([old, new])
+  let clock = Clock()
+  let check = monitor(server, running: running("aaaa1111", number: "100"), defaults: defaults(), clock: clock)
+  #expect(await check.checkIfDue(.launch)?.name == new.name)
+  clock.now += 29 * 60
+  #expect(await check.checkIfDue(.foreground)?.name == new.name)
+  #expect(server.reads == 1)
+  clock.now += 60
+  await check.checkIfDue(.foreground)
+  #expect(server.reads == 2)
+}
+
+@MainActor @Test func theThrottleAndTheOfferAreSharedAcrossWindowsAndRelaunches() async {
+  let server = Server([old, new])
+  let clock = Clock()
+  let store = defaults()
+  let build = running("aaaa1111", number: "100")
+  await monitor(server, running: build, defaults: store, clock: clock).checkIfDue(.launch)
+  clock.now += 10 * 60
+  let relaunched = monitor(server, running: build, defaults: store, clock: clock)
+  #expect(!relaunched.isDue)
+  #expect(relaunched.offer?.name == new.name)
+  #expect(await relaunched.checkIfDue(.launch)?.name == new.name)
+  #expect(server.reads == 1)
+}
+
+@MainActor @Test func aFailedCheckCountsAndKeepsTheRememberedOffer() async {
+  let server = Server([old, new])
+  let clock = Clock()
+  let log = Log()
+  let check = monitor(server, running: running("aaaa1111", number: "100"), defaults: defaults(), clock: clock, log: log)
+  await check.checkIfDue(.launch)
+  server.fail()
+  clock.now += 31 * 60
+  #expect(await check.checkIfDue(.foreground)?.name == new.name)
+  clock.now += 5 * 60
+  await check.checkIfDue(.foreground)
+  #expect(server.reads == 2)
+  let failure = log.events.last
+  #expect(failure?["status"] == .string("unreachable"))
+  #expect(failure?["error"] == .string("Can't reach the Cockpit"))
+  #expect(failure?["trigger"] == .string("foreground"))
+  #expect(failure?["url"] == .string("https://cockpit.example/builds/index.json?bundle=com.example.app"))
+  #expect(failure?["reason"] != nil)
+}
+
+@MainActor @Test func withoutACockpitNothingIsCheckedOrLogged() async {
+  let server = Server([old, new])
+  let log = Log()
+  let check = monitor(
+    server, running: running("aaaa1111", number: "100"), defaults: defaults(), clock: Clock(), log: log, cockpit: nil)
+  #expect(await check.checkIfDue(.launch) == nil)
+  #expect(server.reads == 0)
+  #expect(log.events.isEmpty)
+}
+
+@MainActor @Test func eachCheckLogsItsTriggerOutcomeAndOffer() async {
+  let server = Server([old, mid, new])
+  let log = Log()
+  let check = monitor(
+    server, running: running("aaaa1111", number: "100"), defaults: defaults(), clock: Clock(), log: log)
+  await check.checkIfDue(.launch)
+  let event = log.events.last
+  #expect(event?["event"] == .string("updates"))
+  #expect(event?["action"] == .string("auto_check"))
+  #expect(event?["trigger"] == .string("launch"))
+  #expect(event?["status"] == .string("behind"))
+  #expect(event?["behind"] == .int(2))
+  #expect(event?["offer"] == .string(new.name))
+}
+
+@MainActor @Test func installingTheOfferedBuildRetiresIt() async {
+  let server = Server([old, new])
+  let clock = Clock()
+  let store = defaults()
+  await monitor(server, running: running("aaaa1111", number: "100"), defaults: store, clock: clock).checkIfDue(.launch)
+  // The new build is now running, inside the 30 minutes: the remembered offer is no longer newer.
+  let updated = monitor(server, running: running("cccc3333", number: "120"), defaults: store, clock: clock)
+  #expect(updated.offer == nil)
+}
+
+// MARK: Dismissal
+
+@MainActor @Test func dismissingHidesThatBuildOnlyUntilANewerOneIsListed() async {
+  let server = Server([old, mid])
+  let clock = Clock()
+  let store = defaults()
+  let build = running("aaaa1111", number: "100")
+  let check = monitor(server, running: build, defaults: store, clock: clock)
+  #expect(await check.checkIfDue(.launch)?.name == mid.name)
+  check.dismiss()
+  #expect(check.offer == nil)
+  clock.now += 31 * 60
+  #expect(await check.checkIfDue(.foreground) == nil)
+  // Across a relaunch too.
+  #expect(monitor(server, running: build, defaults: store, clock: clock).offer == nil)
+  server.serve([old, mid, new])
+  clock.now += 31 * 60
+  #expect(await check.checkIfDue(.foreground)?.name == new.name)
+}
+
+// MARK: Story 037: announced once
+
+@MainActor @Test func aBackgroundCheckAnnouncesEachBuildOnceAndNeverADismissedOne() async {
+  let server = Server([old, mid])
+  let clock = Clock()
+  let check = monitor(server, running: running("aaaa1111", number: "100"), defaults: defaults(), clock: clock)
+  #expect(await check.backgroundCheck()?.name == mid.name)
+  clock.now += 31 * 60
+  #expect(await check.backgroundCheck() == nil)
+  server.serve([old, mid, new])
+  clock.now += 31 * 60
+  #expect(await check.checkIfDue(.foreground)?.name == new.name)
+  check.dismiss()
+  clock.now += 31 * 60
+  #expect(await check.backgroundCheck() == nil)
+}
