@@ -587,11 +587,13 @@ Missing evidence stays local and logs `bug_delivery_pending`, without keeping re
 or save tries again. Evidence that can never be staged (over the limits below, or a path outside the store) is
 given up on once: the outbox writes `skipped/<id>.json` with the reason, logs `bug_delivery_skipped`, and no
 later launch contacts CloudKit for it. The report stays local for the device pull. A report CloudKit refuses for
-good at upload, for a reason about that record (a missing or changed evidence file, a record over the limits, a
-rejected value), is skipped the same way with `reason: rejected` and the error's `code`, and the outbox goes on with
-the next report, so one refused report never holds the queue (bead bug-5mr). Only the account (signed out,
-restricted), its quota, the entitlement and the container's configuration stop the queue. A corrupt queued payload
-or one of those permanent errors logs `bug_delivery_stopped` and needs attention. Limits: 100 attachments, 20 MB total unencoded evidence, 30 MB
+good at upload with an error CloudKit names as about that record (`assetFileNotFound`, `assetFileModified`,
+`limitExceeded`, `constraintViolation`, `serverRecordChanged`, or a `partialFailure` whose item errors are all in
+that list) is skipped the same way with `reason: rejected` and the error's `code`, and the outbox goes on with the
+next report, so one refused report never holds the queue (bead bug-5mr). Every other refusal stops the queue: the
+account, its quota, the entitlement, the container's configuration, a schema mismatch (`invalidArguments`) and any
+error not in that list. A corrupt queued payload or one of those permanent errors logs `bug_delivery_stopped` and
+needs attention; once it is fixed, every queued report is sent. Limits: 100 attachments, 20 MB total unencoded evidence, 30 MB
 encoded asset. Large video reports use the local/device fallback; trim evidence before saving if cloud delivery
 is required. Account bindings prevent silently delivering an old outbox into a different iCloud account.
 Do not erase them casually; finish the original account's queue or explicitly archive its store first.

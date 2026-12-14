@@ -368,8 +368,10 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
   met the same report first at every later start)
 - **Issues:** bug-5mr
 - **Status:** `CloudReportOutbox` and `NativeCloudReportTransport.rejectsOnlyThisReport`, verified on the host by
-  `aReportTheServiceRejectsForGoodIsSkippedAndTheNextOnesStillGo`, `anAccountQuotaOrEntitlementErrorStillStopsTheQueue`
-  and `nativeTransportStopsTheQueueOnlyForAccountQuotaEntitlementOrConfiguration`. A real CloudKit rejection on a
+  `aReportTheServiceRejectsForGoodIsSkippedAndTheNextOnesStillGo`, `anAccountQuotaOrEntitlementErrorStillStopsTheQueue`,
+  `aSchemaMismatchStopsTheQueueInsteadOfSkippingEveryReport`,
+  `nativeTransportStopsTheQueueOnlyForAccountQuotaEntitlementOrConfiguration` and
+  `nativeTransportSkipsAPartialFailureOnlyWhenEveryItemIsAboutItsRecord`. A real CloudKit rejection on a
   device has not been seen yet.
 
 #### Use Case:
@@ -379,8 +381,9 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 
 #### Acceptance Criteria:
 - **Scenario:** CloudKit refuses one report for good
-- **Given:** two reports wait in the outbox, and the service refuses the first for a reason about that record (its
-  evidence file is gone or changed, the record is over CloudKit's limits, a value is rejected)
+- **Given:** two reports wait in the outbox, and the service refuses the first with an error about that record:
+  `assetFileNotFound`, `assetFileModified`, `limitExceeded`, `constraintViolation` or `serverRecordChanged` (or a
+  `partialFailure` whose item errors are all in that list)
 - **When:** the outbox sends
 - **Then:**
   - the first is marked skipped (`skipped/<id>.json` with `reason: rejected` and the error's code), logged as
@@ -388,8 +391,9 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
   - the second is sent in the same pass;
   - both reports stay on the device for the cable pull.
 
-- **Scenario:** The account, its quota or the entitlement is the problem
+- **Scenario:** The account, its quota, the entitlement, the schema or anything else is the problem
 - **Given:** the upload fails because iCloud is signed out or restricted, its storage is full, the build is not
-  entitled for the container, or the container is misconfigured
+  entitled for the container, the container or its schema is misconfigured (`invalidArguments`), or CloudKit returns
+  any other error not in the per-record list
 - **Then:** the queue stops as before (`bug_delivery_stopped`, or a retry for the errors CloudKit says to retry),
   nothing is marked skipped, and every report is sent once the problem is fixed.

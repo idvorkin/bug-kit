@@ -30,7 +30,15 @@ private actor FakeCloudTransport: CloudReportTransport {
   func reject(_ id: UUID) { rejecting.insert(id) }
   func stopWith(_ error: (any Error)?) { stopping = error }
   func tried() -> [UUID] { attempts }
-  nonisolated func rejectsOnlyThisReport(_ error: any Error) -> Bool { error as? FakeRejection == .thisRecord }
+  nonisolated func rejectsOnlyThisReport(_ error: any Error) -> Bool {
+    if error as? FakeRejection == .thisRecord { return true }
+    #if canImport(CloudKit)
+      return NativeCloudReportTransport(containerIdentifier: "iCloud.com.example.BugKitReports")
+        .rejectsOnlyThisReport(error)
+    #else
+      return false
+    #endif
+  }
 }
 
 private enum FakeRejection: Error, Equatable { case thisRecord }
@@ -797,18 +805,45 @@ private extension CloudFixture {
   @Test func nativeTransportStopsTheQueueOnlyForAccountQuotaEntitlementOrConfiguration() {
     let transport = NativeCloudReportTransport(containerIdentifier: "iCloud.com.example.BugKitReports")
     for code: CKError.Code in [
-      .assetFileNotFound, .assetFileModified, .limitExceeded, .invalidArguments,
-      .constraintViolation, .serverRecordChanged, .unknownItem,
+      .assetFileNotFound, .assetFileModified, .limitExceeded, .constraintViolation, .serverRecordChanged,
     ] {
       #expect(transport.rejectsOnlyThisReport(CKError(code)), "\(code) is about this record")
     }
     for code: CKError.Code in [
-      .notAuthenticated, .quotaExceeded, .missingEntitlement, .permissionFailure,
-      .badContainer, .managedAccountRestricted, .accountTemporarilyUnavailable, .networkFailure, .operationCancelled,
+      .notAuthenticated, .quotaExceeded, .missingEntitlement, .permissionFailure, .badContainer,
+      .managedAccountRestricted, .accountTemporarilyUnavailable, .networkFailure, .operationCancelled,
+      .invalidArguments, .unknownItem, .referenceViolation, .partialFailure,
     ] {
       #expect(!transport.rejectsOnlyThisReport(CKError(code)), "\(code) stops the queue or is retried")
     }
     #expect(!transport.rejectsOnlyThisReport(CloudDeliveryError.invalidAcknowledgement))
     #expect(!transport.rejectsOnlyThisReport(CloudDeliveryError.notEntitled))
+  }
+
+  @Test func nativeTransportSkipsAPartialFailureOnlyWhenEveryItemIsAboutItsRecord() {
+    let transport = NativeCloudReportTransport(containerIdentifier: "iCloud.com.example.BugKitReports")
+    func partial(_ codes: [CKError.Code]) -> CKError {
+      let items = Dictionary(
+        uniqueKeysWithValues: codes.enumerated().map { (CKRecord.ID(recordName: "r\($0.offset)"), CKError($0.element)) })
+      return CKError(.partialFailure, userInfo: [CKPartialErrorsByItemIDKey: items])
+    }
+    #expect(transport.rejectsOnlyThisReport(partial([.assetFileNotFound, .limitExceeded])))
+    #expect(!transport.rejectsOnlyThisReport(partial([.assetFileNotFound, .quotaExceeded])))
+    #expect(!transport.rejectsOnlyThisReport(partial([.limitExceeded, .invalidArguments])))
+  }
+
+  @Test func aSchemaMismatchStopsTheQueueInsteadOfSkippingEveryReport() async throws {
+    let f = CloudFixture(); defer { f.clean() }
+    let transport = FakeCloudTransport()
+    let queue = try await f.optedIn(transport)
+    var first = try f.report(); first.id = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    var second = try f.report(); second.id = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+    try f.store.append(first); try f.store.append(second)
+    await transport.stopWith(CKError(.invalidArguments))
+    do { _ = try await queue.flush(); Issue.record("A schema mismatch should stop the queue") } catch {}
+    #expect(await transport.tried() == [first.id])
+    #expect(!FileManager.default.fileExists(atPath: f.outboxRoot.appendingPathComponent("skipped").path))
+    await transport.stopWith(nil)
+    #expect(try await queue.flush() == 2)
   }
 #endif

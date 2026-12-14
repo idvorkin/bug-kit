@@ -180,22 +180,18 @@
       }
     }
 
-    /// bug-5mr: what stops the whole queue is the account, its quota, the entitlement or the container's
-    /// configuration, and what is retried; every other CloudKit refusal is about this one record (a missing or
-    /// changed asset, a record over the limits, a rejected value) and only that report is skipped.
+    /// bug-5mr: only a refusal CloudKit names as about this one record (a missing or changed asset, a record over the
+    /// limits, a constraint or a changed server record) skips the report; a partial failure counts only when every
+    /// item error does. Everything else, a schema mismatch (invalidArguments) or unknownItem included, stops the queue.
     func rejectsOnlyThisReport(_ error: any Error) -> Bool {
       guard let error = error as? CKError, retryDelay(for: error, attempt: 0) == nil else { return false }
-      if error.code == .partialFailure, let errors = error.partialErrorsByItemID, !errors.isEmpty {
-        return errors.values.allSatisfy { rejectsOnlyThisReport($0) }
-      }
       switch error.code {
-      case .notAuthenticated, .accountTemporarilyUnavailable, .managedAccountRestricted, .quotaExceeded,
-        .missingEntitlement, .permissionFailure, .badContainer, .badDatabase, .incompatibleVersion,
-        .serverRejectedRequest, .zoneNotFound, .userDeletedZone, .operationCancelled, .internalError,
-        .partialFailure, .networkFailure, .networkUnavailable, .serviceUnavailable, .requestRateLimited,
-        .zoneBusy, .serverResponseLost:
-        return false
-      default: return true
+      case .assetFileNotFound, .assetFileModified, .limitExceeded, .constraintViolation, .serverRecordChanged:
+        return true
+      case .partialFailure:
+        guard let errors = error.partialErrorsByItemID, !errors.isEmpty else { return false }
+        return errors.values.allSatisfy { rejectsOnlyThisReport($0) }
+      default: return false
       }
     }
   }
