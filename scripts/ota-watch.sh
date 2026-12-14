@@ -54,7 +54,7 @@ one() { # <checkout>
   repo=$(cd "$1" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || { say "$1: not a git checkout"; return; }
   name=$(basename "$repo") dir=$state/$name
   mkdir -p "$dir" || return
-  if ! timeout 120 git -C "$repo" fetch -q origin main 2>/dev/null; then
+  if ! git -C "$repo" fetch -q origin main 2>/dev/null; then
     say "$name: fetching origin/main failed; next pass"
     return
   fi
