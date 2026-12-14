@@ -219,8 +219,10 @@ its provisioned headless Mac reader. See [the per-app and Mac setup](../integrat
 A poll runs the helper first, bounds it to 180 seconds, consumes complete downloads from the config's `inbox`
 and then tries devices. No paired device and failed device discovery cannot prevent cloud intake; a discovery
 failure is counted as an error. Failed cloud sync cannot prevent device fallback or consuming earlier complete
-downloads, but remains an error in health/status. Configure one listener per state/inbox and run it in the
-Mac's login session.
+downloads, but remains an error in health/status. Configure one always-on listener per state/inbox and run it in the
+Mac's login session. A second one on the same state cannot double-file: polls take a lock beside `seen.json`, so a
+`--once` run waits for a poll in flight (up to 10 minutes, then `listener_busy` and exit 1), and the always-on loop
+skips a tick (`poll_skipped`) while a `--once` run holds it.
 
 Cloud events: `cloudkit_poll`, `cloudkit_downloaded` (key/bundle), `cloudkit_report_pending` (key = the failed
 report UUID, or null when the record name is not a UUID; reason = `download or evidence validation failed`,
