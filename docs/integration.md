@@ -23,7 +23,8 @@
    call it opens the session log (or takes the app's own, `log:`), installs crash capture, prunes logs older than
    30 days except reported ones, makes iCloud delivery for `cloudKitContainer:` and records its opt-in boundary
    before any report can be saved, makes the reporter, and starts delivery at launch and again at every foreground.
-   Everything lives under `store.documents` (pass `store:` for an App Group): the log in its `logs`, crash files in
+   After delivery's first start it prunes reports iCloud confirmed more than 30 days ago (see
+   [private CloudKit delivery](#private-cloudkit-delivery)). Everything lives under `store.documents` (pass `store:` for an App Group): the log in its `logs`, crash files in
    its `crashes`. An app's own `log:` must be in that `logs` folder; a log anywhere else gets an `error` line
    (`where: "bugkit_start_log"`) and a new log is opened in the store instead. If recording the opt-in boundary
    fails, `bugkit_start` logs an `error` (`where: "bugkit_start_delivery"`) and, while it keeps failing, reports
