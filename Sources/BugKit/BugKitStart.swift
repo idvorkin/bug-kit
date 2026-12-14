@@ -1,7 +1,7 @@
 import Foundation
 
 /// Delivery that `BugKit.start` prepares at launch and starts again on every foreground (CloudKit's).
-public protocol BugKitStartableDelivery: BugReportDelivery {
+protocol BugKitStartableDelivery: BugReportDelivery {
   func start() async
 }
 
@@ -33,9 +33,9 @@ final class BugKitLaunch: @unchecked Sendable {
   /// The process's launch: the first call sets everything up; a later one returns the first and logs that it did.
   static func launch(
     prefix: String, log given: SessionLog?, logFields: [String: JSONValue], store: BugStore,
-    installCrashes: (@escaping BugLogger) -> Void = { CrashReports.shared.install(logger: $0) },
+    installCrashes: (URL, @escaping BugLogger) -> Void = { CrashReports.shared.install(folder: $0, logger: $1) },
     makeDelivery: ((BugStore, @escaping BugLogger) -> any BugKitStartableDelivery)?,
-    foreground: Notification.Name?, center: NotificationCenter = .default
+    foreground: Notification.Name, center: NotificationCenter = .default
   ) -> BugKitLaunch {
     lock.lock()
     defer { lock.unlock() }
@@ -43,9 +43,22 @@ final class BugKitLaunch: @unchecked Sendable {
       current.log.event("bugkit_start", ["again": true])
       return current
     }
-    let log = given ?? SessionLog(prefix: prefix, documents: store.documents, fields: logFields)
+    let logs = store.documents.appendingPathComponent("logs", isDirectory: true)
+    var usable = given
+    if let given, given.url.deletingLastPathComponent().resolvingSymlinksInPath().path
+      != logs.resolvingSymlinksInPath().path
+    {
+      given.event(
+        "error",
+        [
+          "where": "bugkit_start_log", "message": "the log is not in the store's logs folder; opening one there",
+          "store": .string(store.documents.path),
+        ])
+      usable = nil
+    }
+    let log = usable ?? SessionLog(prefix: prefix, documents: store.documents, fields: logFields)
     let logger = log.logger
-    installCrashes(logger)
+    installCrashes(store.documents.appendingPathComponent("crashes", isDirectory: true), logger)
     let pruned = store.pruneLogs(logger: logger)
     let delivery = makeDelivery?(store, logger)
     let launch = BugKitLaunch(log: log, store: store, delivery: delivery, center: center)
@@ -59,17 +72,15 @@ final class BugKitLaunch: @unchecked Sendable {
         }
         await delivery.start()
       }
-      if let foreground {
-        launch.observer = center.addObserver(forName: foreground, object: nil, queue: nil) { _ in
-          logger("bugkit_delivery_restart", ["reason": "foreground"])
-          Task { await delivery.start() }
-        }
+      launch.observer = center.addObserver(forName: foreground, object: nil, queue: nil) { _ in
+        logger("bugkit_delivery_restart", ["reason": "foreground"])
+        Task { await delivery.start() }
       }
     }
     log.event(
       "bugkit_start",
       [
-        "prefix": .string(prefix), "opened_log": .bool(given == nil), "crashes": true,
+        "prefix": .string(prefix), "opened_log": .bool(usable == nil), "crashes": true,
         "logs_pruned": .int(pruned.count),
         "delivery": .bool(delivery != nil),
       ])
@@ -103,8 +114,10 @@ final class BugKitLaunch: @unchecked Sendable {
   public enum BugKit {
     @MainActor private static var session: BugKitSession?
 
-    /// Sets BugKit up at launch in one call (bug-buu): opens a session log (or takes `log`), installs crash capture,
-    /// prunes logs older than 30 days except reported ones, makes cloud delivery for `cloudKitContainer` and records
+    /// Sets BugKit up at launch in one call (bug-buu): everything lives under `store.documents`. Opens a session log
+    /// there (or takes `log`, which must be in `store.documents/logs`; another log gets an `error` line and one is
+    /// opened there instead), installs crash capture in `store.documents/crashes`, prunes logs older than 30 days
+    /// except reported ones, makes cloud delivery for `cloudKitContainer` and records
     /// its opt-in boundary, makes the reporter, and starts delivery now and again at every foreground. Attach
     /// `session.reporter` with `.bugReporting(_:)`, which also runs the simulator launch hooks once. A second call in
     /// the same process returns the first session.
@@ -127,23 +140,19 @@ final class BugKitLaunch: @unchecked Sendable {
         session.log.event("bugkit_start", ["again": true])
         return session
       }
-      var made: CloudKitReportDelivery?
       let launch = BugKitLaunch.launch(
         prefix: prefix, log: log, logFields: logFields, store: store,
         makeDelivery: cloudKitContainer.map { container in
-          { store, logger in
-            let delivery = CloudKitReportDelivery(containerIdentifier: container, store: store, logger: logger)
-            made = delivery
-            return delivery
-          }
+          { store, logger in CloudKitReportDelivery(containerIdentifier: container, store: store, logger: logger) }
         },
         foreground: UIApplication.willEnterForegroundNotification)
       let sessionLog = launch.log
+      let delivery = launch.delivery as? CloudKitReportDelivery
       var hooks = BugReporterHooks(
         sessionLog: { sessionLog.position }, logger: sessionLog.logger, flushLog: { sessionLog.flush() })
       configure(&hooks, sessionLog)
-      let reporter = BugReporter(hooks: hooks, options: options, store: store, info: info, delivery: made)
-      let session = BugKitSession(log: sessionLog, reporter: reporter, delivery: made)
+      let reporter = BugReporter(hooks: hooks, options: options, store: launch.store, info: info, delivery: delivery)
+      let session = BugKitSession(log: sessionLog, reporter: reporter, delivery: delivery)
       self.session = session
       return session
     }

@@ -580,6 +580,16 @@ An app can give its store, log and crash capture the App Group's `Documents` dir
 - **Then:** reports saved before the first opt-in stay local, later reports are queued, and delivery starts at launch
   and again at each foreground (`bugkit_delivery_restart`); with no container nothing touches CloudKit.
 
+- **Scenario:** The opt-in boundary cannot be recorded
+- **Given:** a container is passed and recording the opt-in boundary keeps failing
+- **Then:** `bugkit_start` logs an `error` (`where: "bugkit_start_delivery"`), and reports are saved locally only and
+  reach the Mac by the cable pull.
+
+- **Scenario:** One storage root
+- **Given:** the app passes a store (an App Group's, say)
+- **Then:** the session log, crash files, the prune and delivery all use that store's folder; an app's own log from
+  anywhere else gets an `error` line (`where: "bugkit_start_log"`) and a log is opened in the store instead.
+
 - **Scenario:** Started twice
 - **Given:** the app calls `BugKit.start` again in the same process
 - **Then:** it gets the first session back: one log, one crash handler, and a `bugkit_start` line with `again: true`.

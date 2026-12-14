@@ -28,9 +28,13 @@ its own way. One call at launch does all of it the same way in every app.
   log instead of having one opened.
 - The call returns the session log, the reporter and the cloud delivery (when there is one). The app attaches the
   reporter to its root view with `.bugReporting(reporter)` as today.
+- Everything lives under one root, the store's documents folder (an App Group's when the app passes that store):
+  the session log in its `logs`, crash files in its `crashes`, the prune and delivery there too. An app's own log
+  must be in that `logs` folder; a log anywhere else gets an `error` line (`where: "bugkit_start_log"`) and a log is
+  opened in the store instead, so a report never names a log the reader cannot find.
 - In that one call, in this order:
   1. a session log is opened (or the app's is used);
-  2. crash capture is installed, so a crash anywhere later in the launch comes back;
+  2. crash capture is installed in the store's `crashes`, so a crash anywhere later in the launch comes back;
   3. logs older than 30 days are pruned, except logs a report names;
   4. when a container is given, cloud delivery is made, and its opt-in boundary is recorded before the report dialog
      can save anything;
@@ -59,7 +63,11 @@ its own way. One call at launch does all of it the same way in every app.
 - **Given** a 40-day-old log no report names **When** the app starts **Then** it is deleted and the log says so.
 - **Given** a container **When** the app starts **Then** reports saved before this first opt-in stay local, every
   later report is queued for iCloud, and delivery starts at launch and again at each foreground.
+- **Given** a container **When** recording the opt-in boundary keeps failing **Then** `bugkit_start` logs an
+  `error` (`where: "bugkit_start_delivery"`), and reports are saved locally only and reach the Mac by the cable pull.
 - **Given** no container **When** the app starts **Then** nothing touches CloudKit.
+- **Given** the app's own log outside the store's `logs` **When** the app starts **Then** that log gets an `error`
+  line and a log is opened in the store.
 - **Given** the app calls `BugKit.start` twice **Then** it gets the same session, with one log and one crash handler.
 - **Given** a simulator launch with `<PREFIX>_BUG="a|b"` **When** the reporter is attached, and the app also calls
   `runLaunchHooks()` **Then** exactly two reports are saved.
