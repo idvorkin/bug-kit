@@ -113,6 +113,9 @@ For Apple dictation, add `NSSpeechRecognitionUsageDescription` and `NSMicrophone
        basedOnDependencyAnalysis: false
    ```
 
+   Script fixes are merged without a tag, so the package checkout can hold old scripts; to run the current ones,
+   find them with `scripts/bugkit-scripts.sh` ([scripts from one place](ops/releasing.md#scripts-from-one-place)).
+
    - It reads the last 30 days of `git log` and the stories in `docs/stories/`, in the "### User Story NNN:" and
      "- **Summary:**" form.
    - A commit counts when its subject starts with "Story NNN:", ends with "(story NNN)", names the story in its

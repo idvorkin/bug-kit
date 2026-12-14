@@ -22,11 +22,11 @@ With BugKit, the command for polling devices directly is `scripts/bugs-monitor.s
 - `check_ok`, when it recovers;
 - `listener_stale <line>`, once, when the check is clean but the listener has stopped polling, and `listener_ok` when it polls again.
 
-An app's justfile finds BugKit without a path of its own, as EA's `bugs-check.sh` does: first `BUG_KIT`, then the SwiftPM checkout a build leaves, then `~/gits/bug-kit`.
+An app's justfile finds BugKit without a path of its own: first `BUG_KIT`, then `~/gits/bug-kit`, then the SwiftPM checkout a build leaves. Script fixes are not tagged, so the clone comes before the checkout ([scripts from one place](releasing.md#scripts-from-one-place)).
 
 ```sh
 bug_kit() {
-  for k in "${BUG_KIT:-}" Build/SourcePackages/checkouts/bug-kit "$HOME/gits/bug-kit"; do
+  for k in "${BUG_KIT:-}" "$HOME/gits/bug-kit" Build/SourcePackages/checkouts/bug-kit; do
     [ -n "$k" ] && [ -x "$k/scripts/pull-reports.sh" ] && { echo "$k"; return; }
   done
   echo "no BugKit checkout: build once, or clone it to ~/gits/bug-kit" >&2; return 2
