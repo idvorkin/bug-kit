@@ -290,3 +290,34 @@ private let new = listed("app-cccc3333", sha: "cccc3333", number: "120", at: "20
   #expect(BugKitUpdates.builds(for: build, in: index).map(\.name) == [new.name, mid.name, touched.name])
   #expect(BugKitUpdates.offer(running: build, index: index)?.name == new.name)
 }
+
+// MARK: bug-0fb
+
+@MainActor @Test func aRememberedBranchOfferIsNotShown() async {
+  // A 0.4.13 build remembered a branch build (higher number) as its offer, without the Cockpit's channel, so its name
+  // looks like main's; this build must not show it.
+  let unmarked = listed("app-dddd4444", sha: "dddd4444", number: "999", at: "2026-12-04T00:00:00Z")
+  let branch = listed("app-dddd4444-branch", sha: "dddd4444", number: "999", at: "2026-12-04T00:00:00Z")
+  let store = defaults()
+  store.set(try! JSONEncoder().encode(unmarked), forKey: "bugkit.updates.offer")
+  let check = monitor(Server([old]), running: running("aaaa1111", number: "100"), defaults: store, clock: Clock())
+  #expect(check.offer == nil)
+  store.set(try! JSONEncoder().encode(branch), forKey: BugKitUpdateMonitor.offerKey)
+  #expect(check.offer == nil)
+  #expect(!BugKitUpdates.isOfferable(branch, running: running("aaaa1111", number: "100")))
+}
+
+@Test func onlyBranchBuildsIsToldApartFromNoBuilds() {
+  let branch = listed("app-dddd4444-branch", sha: "dddd4444", number: "999", at: "2026-12-04T00:00:00Z")
+  let build = running("aaaa1111", number: "100")
+  #expect(BugKitUpdates.onlyBranchBuilds(running: build, index: CockpitBuildIndex(builds: [branch])))
+  #expect(!BugKitUpdates.onlyBranchBuilds(running: build, index: CockpitBuildIndex(builds: [])))
+  #expect(!BugKitUpdates.onlyBranchBuilds(running: build, index: CockpitBuildIndex(builds: [branch, old])))
+}
+
+@Test func aRunningBranchBuildIsRecognised() {
+  let branch = listed("app-dddd4444-branch", sha: "dddd4444", number: "999", at: "2026-12-04T00:00:00Z")
+  let index = CockpitBuildIndex(builds: [branch, old])
+  #expect(BugKitUpdates.isBranchBuild(running: running("dddd4444", number: "999"), index: index))
+  #expect(!BugKitUpdates.isBranchBuild(running: running("aaaa1111", number: "100"), index: index))
+}

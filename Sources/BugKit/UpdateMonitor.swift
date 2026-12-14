@@ -42,9 +42,26 @@ extension BugKitUpdates {
   /// A build may be offered to `running` at all: it installs over the air, names a commit that isn't this build's,
   /// and, when both build numbers are whole numbers, has the higher one.
   static func isOfferable(_ build: CockpitBuild, running: BugKitRunningBuild) -> Bool {
-    guard build.installURL != nil, let sha = commit(of: build), !sameCommit(sha, running.commit) else { return false }
+    // bug-0fb: main's only, also for an offer remembered by an older build (before bug-e2b's filter).
+    guard build.isMain, build.installURL != nil, let sha = commit(of: build), !sameCommit(sha, running.commit) else {
+      return false
+    }
     if let mine = buildNumber(running.build), let theirs = buildNumber(build.build) { return theirs > mine }
     return true
+  }
+
+  /// The Cockpit lists builds of this app, but none of main's (bug-0fb): Updates says so rather than "no builds".
+  public static func onlyBranchBuilds(running: BugKitRunningBuild, index: CockpitBuildIndex) -> Bool {
+    let mine = index.builds.filter { $0.bundleID == running.bundleID }
+    return !mine.isEmpty && !mine.contains(where: \.isMain)
+  }
+
+  /// This build is one the Cockpit lists as a branch's (bug-0fb), so Updates names it a branch build rather than
+  /// "not on the Cockpit".
+  public static func isBranchBuild(running: BugKitRunningBuild, index: CockpitBuildIndex) -> Bool {
+    index.builds.contains { build in
+      build.bundleID == running.bundleID && !build.isMain && sameCommit(commit(of: build), running.commit)
+    }
   }
 
   /// A build number that can be compared: a whole number other than 1, the Xcode template's placeholder that an
@@ -78,7 +95,7 @@ public final class BugKitUpdateMonitor {
   public static let changed = Notification.Name("BugKitUpdateMonitorChanged")
 
   static let lastCheckKey = "bugkit.updates.lastCheck"
-  static let offerKey = "bugkit.updates.offer"
+  static let offerKey = "bugkit.updates.offer.main"
   static let dismissedKey = "bugkit.updates.dismissedCommit"
   static let announcedKey = "bugkit.updates.announcedCommit"
 
