@@ -490,7 +490,7 @@ Part of the [BugKit stories](README.md).
   - a busy simulator of another repo is never shut down, and the app's own is shut down when the check ends.
 
 - **Scenario:** simctl stalls while a lock is held
-- **Given:** a boot, a booted list or a shutdown that never returns
+- **Given:** a boot, a list of the available or booted simulators, or a shutdown that never returns
 - **When:** its time limit passes (600 s for the boot, 120 s for the others; `BUG_KIT_SIM_BOOT_TIMEOUT`,
   `BUG_KIT_SIMCTL_TIMEOUT`)
 - **Then:** the call is stopped and says which call did not finish within how long; a stalled boot is a failed boot

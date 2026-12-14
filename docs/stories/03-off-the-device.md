@@ -358,7 +358,7 @@ way, on a locked Mac, and a newer build always shows a bigger number.
 
 - **Given:** a step that runs while the build or signing lock is held stalls: `ota-build.sh`'s `--before` (limit
   1800 s, `BUG_KIT_BEFORE_TIMEOUT`) or package resolution (900 s, `BUG_KIT_RESOLVE_TIMEOUT`); `deploy-all.sh`'s
-  device list or a launch (120 s, `BUG_KIT_DEVICECTL_TIMEOUT`) or an install (900 s, `BUG_KIT_INSTALL_TIMEOUT`)
+  device list or a launch (120 s, `BUG_KIT_DEVICECTL_TIMEOUT`) or a phone or watch install (900 s, `BUG_KIT_INSTALL_TIMEOUT`)
 - **When:** its limit passes
 - **Then:** the step and everything it started are stopped, the output says which step did not finish within how long,
   and the lock is let go: `ota-build.sh` stops (1) before archiving; `deploy-all.sh` stops (1) at a stalled device
