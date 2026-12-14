@@ -30,8 +30,10 @@ opens the Updates screen.
   repository's main as `<prefix>-<sha8>-branch.ipa` (a build from uncommitted changes stays `-dirty`). A listed build
   is main's when the Cockpit says its channel is `main`, or, from a Cockpit that names no channel, when its name ends
   in neither `-branch` nor `-dirty` and it isn't marked dirty. The banner and the Updates screen list and offer main's
-  builds only, a remembered offer included. When the Cockpit has only branch builds of this app, Updates says so;
-  when this build is a branch build, Updates says that, rather than that it isn't on the Cockpit.
+  builds only, a remembered offer included; an offer remembered before bug-0fb (which may lack the Cockpit's
+  channel) is not read, and the next check finds the offer again. When the Cockpit has only branch builds of this
+  app, Updates says so; when this build is a branch build, Updates says that, rather than that it isn't on the
+  Cockpit.
 - **One order for both.** Main's builds are ordered by build number, highest first (on main the commit count only
   grows), never by when the file was last written (re-publishing an old build touches it). Builds with no usable
   number follow, by date. The banner and the Updates screen use this same list, so they never name different builds.

@@ -95,7 +95,7 @@ public final class BugKitUpdateMonitor {
   public static let changed = Notification.Name("BugKitUpdateMonitorChanged")
 
   static let lastCheckKey = "bugkit.updates.lastCheck"
-  static let offerKey = "bugkit.updates.offer"
+  static let offerKey = "bugkit.updates.offer.main"
   static let dismissedKey = "bugkit.updates.dismissedCommit"
   static let announcedKey = "bugkit.updates.announcedCommit"
 
