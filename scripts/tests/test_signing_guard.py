@@ -24,8 +24,10 @@ def fake_tools(tmp_path, states):
     folder.mkdir()
     state = tmp_path / "states.json"
     state.write_text(json.dumps(states))
-    env = {**os.environ, "PATH": f"{folder}:{os.environ['PATH']}",
-           "GUARD_TEST_ROOT": str(tmp_path)}
+    # Isolated from the real Mac's App Store Connect key (story 029): a temporary HOME, no ASC_* values, and the
+    # build run outside any Git checkout, so only a test that sets up a key gets one.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ASC_") and k != "BUGKIT_ASC_KEY"}
+    env.update(PATH=f"{folder}:{os.environ['PATH']}", GUARD_TEST_ROOT=str(tmp_path), HOME=str(tmp_path))
     tool(folder, "ioreg", '''import json, os, pathlib, sys
 root = pathlib.Path(os.environ['GUARD_TEST_ROOT'])
 assert sys.argv[1:] == ['-n', 'Root', '-d1']
@@ -58,7 +60,7 @@ sys.exit(int(os.environ.get('GUARD_TEST_EXIT', '0')))
 
 
 def guarded(env, *args):
-    return subprocess.run([str(GUARD), "fake-build", *args], env=env,
+    return subprocess.run([str(GUARD), "fake-build", *args], env=env, cwd=env["GUARD_TEST_ROOT"],
                           capture_output=True, text=True, timeout=10)
 
 
@@ -235,3 +237,109 @@ def test_keyed_build_that_fails_with_credentials_message_stops(tmp_path):
     result = guarded(env, "-allowProvisioningUpdates", *key_args(tmp_path))
     assert result.returncode == 78
     assert "do not retry or install" in result.stderr
+
+
+# Story 029: the guard adds the Mac's key to a provisioning build that names none.
+
+def mac_key(tmp_path, key_id="MACKEYID01", issuer="mac-issuer-01", where=None):
+    """A made-up key in the Mac-wide BugKit file under the test's HOME (never a real key)."""
+    folder = where or tmp_path / "keys"
+    folder.mkdir(parents=True, exist_ok=True)
+    key = folder / "AuthKey_MAC.p8"
+    key.write_text("not a real key\n")
+    config = tmp_path / ".config/bug-kit"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "asc-key.local").write_text(f"ASC_KEY_ID={key_id}\nASC_ISSUER_ID={issuer}\nASC_KEY_PATH={key}\n")
+    return key
+
+
+def builds(tmp_path):
+    return [json.loads(x) for x in (tmp_path / "builds.jsonl").read_text().splitlines()]
+
+
+def test_the_macs_key_goes_right_after_allow_provisioning_updates(tmp_path):
+    env = fake_tools(tmp_path, ['"CGSSessionScreenIsLocked" = No'])
+    key = mac_key(tmp_path)
+    result = guarded(env, "-scheme", "App", "-allowProvisioningUpdates", "-allowProvisioningDeviceRegistration", "build")
+    assert result.returncode == 0, result.stderr
+    assert builds(tmp_path) == [["-scheme", "App", "-allowProvisioningUpdates",
+                                 "-authenticationKeyPath", str(key.resolve()), "-authenticationKeyID", "MACKEYID01",
+                                 "-authenticationKeyIssuerID", "mac-issuer-01",
+                                 "-allowProvisioningDeviceRegistration", "build"]]
+    assert "provisioning with the App Store Connect key" in result.stderr
+    for secret in ("MACKEYID01", "mac-issuer-01", "AuthKey_MAC"):
+        assert secret not in result.stderr
+
+
+def test_the_key_from_the_environment_is_used_too(tmp_path):
+    env = fake_tools(tmp_path, ['"CGSSessionScreenIsLocked" = No'])
+    key = tmp_path / "env-key/AuthKey_ENV.p8"
+    key.parent.mkdir()
+    key.write_text("not a real key\n")
+    env.update(ASC_KEY_ID="ENVKEY", ASC_ISSUER_ID="env-issuer", ASC_KEY_PATH=str(key))
+    result = guarded(env, "-allowProvisioningUpdates", "build")
+    assert result.returncode == 0, result.stderr
+    assert builds(tmp_path)[0][1:7] == ["-authenticationKeyPath", str(key.resolve()), "-authenticationKeyID", "ENVKEY",
+                                        "-authenticationKeyIssuerID", "env-issuer"]
+
+
+def test_a_locked_mac_with_the_macs_key_builds_at_once(tmp_path):
+    env = fake_tools(tmp_path, [LOCKED])
+    mac_key(tmp_path)
+    result = guarded(env, "-allowProvisioningUpdates", "build")
+    assert result.returncode == 0, result.stderr
+    assert not (tmp_path / "waited").exists()
+    assert "-authenticationKeyID" in builds(tmp_path)[0]
+
+
+@pytest.mark.parametrize("case", ["no-provisioning", "own-key", "no-key", "turned-off", "unreadable", "in-checkout"])
+def test_the_command_runs_as_given(tmp_path, case):
+    env = fake_tools(tmp_path, ['"CGSSessionScreenIsLocked" = No'])
+    args = ["-allowProvisioningUpdates", "build"]
+    if case != "no-key":
+        key = mac_key(tmp_path)
+    if case == "no-provisioning":
+        args = ["build"]
+    elif case == "own-key":
+        args = ["-allowProvisioningUpdates", *key_args(tmp_path), "build"]
+    elif case == "turned-off":
+        env["BUGKIT_ASC_KEY"] = "0"
+    elif case == "unreadable":
+        key.unlink()
+    elif case == "in-checkout":
+        repo = tmp_path / "checkout"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        mac_key(tmp_path, where=repo)
+    result = guarded(env, *args)
+    assert result.returncode == 0, result.stderr
+    assert builds(tmp_path) == [args]
+    assert "provisioning with the App Store Connect key" not in result.stderr
+
+
+def test_turned_off_on_a_locked_mac_waits_like_any_unkeyed_build(tmp_path):
+    env = fake_tools(tmp_path, [LOCKED, '"CGSSessionScreenIsLocked" = No'])
+    mac_key(tmp_path)
+    env["BUGKIT_ASC_KEY"] = "0"
+    result = guarded(env, "-allowProvisioningUpdates", "build")
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "waited").read_text().splitlines() == ["wait"]
+
+
+def test_an_unkeyed_build_that_loses_the_account_says_to_use_the_key(tmp_path):
+    env = fake_tools(tmp_path, ['"CGSSessionScreenIsLocked" = No'])
+    env.update(GUARD_TEST_OUTPUT="error: No Accounts: Add a new account", GUARD_TEST_EXIT="65")
+    result = guarded(env, "-allowProvisioningUpdates", "build")
+    assert result.returncode == 78
+    assert "do not retry or install" in result.stderr
+    assert "App Store Connect key" in result.stderr and "~/.config/bug-kit/asc-key.local" in result.stderr
+
+
+def test_a_keyed_build_that_loses_the_account_names_the_keys_role(tmp_path):
+    env = fake_tools(tmp_path, ['"CGSSessionScreenIsLocked" = No'])
+    mac_key(tmp_path)
+    env.update(GUARD_TEST_OUTPUT="error: No Accounts: Add a new account", GUARD_TEST_EXIT="65")
+    result = guarded(env, "-allowProvisioningUpdates", "build")
+    assert result.returncode == 78
+    assert "role" in result.stderr
+    assert "MACKEYID01" not in result.stderr

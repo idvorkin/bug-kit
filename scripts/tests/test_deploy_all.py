@@ -127,3 +127,57 @@ def test_the_uploader_is_told_whether_the_build_was_dirty(tmp_path):
         env, _ = setup(tmp_path / flag, dirty=dirty)
         args = uploader_args(dry_run(env).commands)
         assert args[args.index("--built-dirty") + 1] == flag
+
+
+# Story 029: a real (not dry) run with a fake guard, devicectl, pgrep and sleep; nothing is built or installed.
+
+def real_run(tmp_path: Path, guard_output: str, guard_exit: int, other_build: str = ""):
+    env, _ = setup(tmp_path, dirty=False)
+    bin_dir = tmp_path / "bin"
+    (bin_dir / "xcrun").write_text(
+        f'#!/bin/bash\ncase "$*" in *"list devices"*) for a; do last=$a; done; cp "{tmp_path}/devices.json" "$last" ;;\n'
+        f'*) echo "$*" >>"{tmp_path}/xcrun.log" ;; esac\n'
+    )
+    guard = tmp_path / "fake-guard.sh"
+    guard.write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >"{tmp_path}/guard.args"\nprintf "%b\\n" {guard_output!r}\nexit {guard_exit}\n')
+    guard.chmod(0o755)
+    # pgrep: the other signing build once (its command line carries a key), then none.
+    seen = tmp_path / "pgrep.seen"
+    (bin_dir / "pgrep").write_text(
+        f'#!/bin/bash\n[ -n "{other_build}" ] && [ ! -e "{seen}" ] || exit 1\n'
+        f'case "$1" in -fl) echo "4242 {other_build}" ;; *) echo 4242 ;; esac\n'
+        f'[ "$1" = -fl ] || touch "{seen}"\n'
+    )
+    (bin_dir / "sleep").write_text(f'#!/bin/bash\ntouch "{seen}"\n')
+    for name in ("pgrep", "sleep"):
+        (bin_dir / name).chmod(0o755)
+    env.update(BUG_KIT_LOCKED="1", BUG_KIT_SIGNING_GUARD=str(guard), OTA_UPLOAD="0")
+    return subprocess.run([str(SCRIPT), "demo"], capture_output=True, text=True, env=env, timeout=30)
+
+
+def test_a_keyed_build_that_succeeds_despite_the_credentials_line_installs(tmp_path):
+    out = real_run(tmp_path, "DVTDeveloperAccountManager: Failed to load credentials\n** BUILD SUCCEEDED **", 0)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "installed" in out.stdout
+    assert "device install app" in (tmp_path / "xcrun.log").read_text()
+
+
+def test_the_guards_account_stop_stops_the_deploy(tmp_path):
+    out = real_run(tmp_path, "error: No Accounts", 78)
+    assert out.returncode == 78
+    assert "do not retry" in out.stderr
+    assert not (tmp_path / "xcrun.log").exists()
+
+
+def test_the_build_goes_through_the_guard_with_provisioning_updates(tmp_path):
+    real_run(tmp_path, "** BUILD SUCCEEDED **", 0)
+    args = (tmp_path / "guard.args").read_text().split()
+    assert args[0] == "xcodebuild" and "-allowProvisioningUpdates" in args
+
+
+def test_waiting_on_another_signing_build_names_it_by_pid_only(tmp_path):
+    other = "xcodebuild -allowProvisioningUpdates -authenticationKeyID SECRETKEY -authenticationKeyIssuerID SECRETISSUER"
+    out = real_run(tmp_path, "** BUILD SUCCEEDED **", 0, other_build=other)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "4242" in out.stdout
+    assert "SECRETKEY" not in out.stdout + out.stderr and "SECRETISSUER" not in out.stdout + out.stderr

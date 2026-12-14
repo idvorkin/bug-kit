@@ -91,8 +91,10 @@ Never run two `-allowProvisioningUpdates` builds at the same time on one Mac, ac
 - **Inside the lock, also wait for signing builds that did not take it,** using an anchored pattern:
 
   ```sh
-  pgrep -fl '^[^ ]*xcodebuild .*-allowProvisioningUpdates'
+  pgrep -f '^[^ ]*xcodebuild .*-allowProvisioningUpdates'
   ```
+
+  Print the process ids, not the command lines (`-fl`): a signing build's command line carries the App Store Connect key's values (story 029).
 
   A bare `pgrep -f xcodebuild` also matches other agents' shells that merely mention the word. It once counted 30 "builds" and held a build for 20 minutes. To ask whether any xcodebuild is running at all, use `pgrep -x xcodebuild`.
 - **Don't run a simulator test while a signing build runs** (EA). Its waits fail under contention, and a check can read the previous result.

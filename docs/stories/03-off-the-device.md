@@ -248,6 +248,49 @@ Part of the [BugKit stories](README.md).
 - **When:** its output says "No Accounts", or an unkeyed or failed build says "Failed to load credentials"
 - **Then:** the guard exits 78 and nothing is installed or retried; a keyed build that succeeded despite "Failed to load credentials" (xcodebuild logs it on a locked Mac) goes on
 
+### User Story 029:
+
+- **Summary:** Every signing build uses the App Store Connect key when the Mac has one, so no device build depends on Xcode's Apple ID
+- **From:** Igor, 2026-12-14 ("just use the OTA path and be done"): on his Mac, Xcode's account kept being wiped, by
+  locked-screen provisioning builds (#50, #53) and because the Mac stopped saving app preferences on 12-02. Only
+  `ota` and `testflight` carried the key, so cable and network installs still needed the account. Bead bug-cna.
+- **Status:** Host tests (`scripts/tests/test_signing_guard.py`, `scripts/tests/test_deploy_all.py`, fake ioreg,
+  caffeinate, build and guard). Probed on the real Mac before the change, 2026-12-14: an incremental Context Grabber
+  build for the iPad, carrying the key and run through the guard, succeeded with Xcode's account list empty. Its
+  cached profiles already covered the iPad, so it signed without contacting the portal, and the unified log showed
+  no read of Xcode's account or the data-protection keychain.
+
+**As** the person whose Mac keeps losing Xcode's Apple ID, **I want** every build that may contact the developer
+portal to sign with the App Store Connect key whenever the Mac has one, **so that** installing on my phone and iPad
+never stops on a missing account.
+
+#### Acceptance Criteria:
+
+- **Given:** the key's three values are in the environment or in the Mac's BugKit key file, and a build command asks
+  for provisioning updates without naming a key
+- **When:** the signing guard runs it
+- **Then:** the build runs with the key added, the guard says it is using the key, and the key's values are never
+  printed
+
+- **Given:** a build that already names a key, a build that doesn't ask for provisioning updates, no key on the Mac,
+  or a key file that can't be read or sits inside a Git checkout
+- **When:** the signing guard runs it
+- **Then:** it runs the command exactly as given, as before
+
+- **Given:** the person turns the key off for one build (to sign in with the account, say)
+- **When:** the signing guard runs it
+- **Then:** it runs without the key, waiting for an unlock as an unkeyed build does
+
+- **Given:** a build without the key fails with "No Accounts" or "Failed to load credentials"
+- **When:** the guard stops it (exit 78)
+- **Then:** besides "stop, don't retry", it says to set up the App Store Connect key, and where
+
+- **Given:** the network install of every device runs a keyed build that succeeds although xcodebuild logged
+  "Failed to load credentials"
+- **When:** the build finishes
+- **Then:** it goes on to install, and stops with 78 only when the guard did; while it waits for another signing build,
+  it names that build by process id, never by its command line (which now carries the key's values)
+
 ### User Story 048:
 
 - **Summary:** One copy of the release scripts publishes any app over the air, with a build number every build carries

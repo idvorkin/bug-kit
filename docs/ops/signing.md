@@ -40,6 +40,9 @@ The apps hit each of these:
 
 ## Fixing it
 
+0. **First, use the key** ([story 029](#every-signing-build-uses-the-key-story-029)): put `ASC_KEY_ID`, `ASC_ISSUER_ID`
+   and `ASC_KEY_PATH` in `~/.config/bug-kit/asc-key.local` (mode 0600, the `.p8` outside every repository). Every
+   guarded build then signs without the account, and the steps below are only for what the key's role can't do.
 1. Have the person sign in at **Xcode › Settings › Accounts**. There is no command-line sign-in.
 2. Unlock the Mac, then run the build that needs the portal, **first and alone**, under the lock and
    `scripts/signing-guard.sh`. It registers the device or adds the capability, and Xcode caches the new profile.
@@ -109,6 +112,34 @@ not a keyed build that succeeded.
 account creates team keys; give it the smallest role that lets `xcodebuild` update profiles. The `.p8`
 downloads once; keep it outside every repository, readable only by its owner (mode 0600). Its id and issuer id
 are not secrets in themselves, but keep all three off chat threads and out of commits.
+
+### Every signing build uses the key (story 029)
+
+Since 2026-12-14 the guard adds the key itself: when a build command passes `-allowProvisioningUpdates`
+and names no `-authenticationKey*` flag, the guard loads the key (`scripts/asc-key.sh`: `ASC_KEY_ID`,
+`ASC_ISSUER_ID` and `ASC_KEY_PATH` in the environment, else `~/.config/bug-kit/asc-key.local`, KEY=value lines,
+mode 0600) and puts the three flags right after `-allowProvisioningUpdates`. It says
+`signing_guard: provisioning with the App Store Connect key` and never prints the values. So every app's device
+recipe and `deploy-all.sh` sign with the key once the Mac has that file, with no change to the recipe; a build that
+passes its own key (`ota-build.sh`, an app's `ota`/`testflight`) is left as it is. Without a usable key nothing
+changes. `BUGKIT_ASC_KEY=0` turns it off for one build, for the case that really needs the account (signing in again,
+then one build first and alone).
+
+**What the key path reads.** Probed 2026-12-14 on Igor's Mac with Xcode's account list empty: an incremental device
+build of Context Grabber for the iPad, carrying the key, went through the guard to `BUILD SUCCEEDED`. Its unified log
+(`/usr/bin/log show --predicate 'processID == <xcodebuild pid>'`, filtered as above) has no line from
+`DVTDeveloperAccountManager`, no `com.apple.dt.Xcode.KeychainService`, no `Xcode-Username` and no `-25308`. Its only
+security traffic is the file-based login keychain (CSSM), where codesign finds its identity. That build's cached
+profiles already covered the iPad, so it didn't contact the portal; a build that does (a new device or entitlement)
+authenticates with the key's JWT. The 12-01 locked export still logged `Failed to load credentials … missing
+Xcode-Username`: xcodebuild may look for an account and log the miss, but it doesn't need the account, and a missing
+account doesn't fail it. The locked-screen wait stays for every unkeyed build. Keyed builds have skipped it since
+story 028. With the key in place, a locked screen no longer puts the account at risk, because the build never asks
+the data-protection keychain for it.
+
+**The key's role** still bounds what it can do: a **Developer** key provisions development profiles for devices
+already registered. Registering a new device (`--register`) or a distribution export may need App Manager or Admin.
+If a keyed build stops on "No Accounts", the key's role is the first thing to check.
 
 **Codesign itself** uses the identity in the login keychain. Check `security show-keychain-info` on it: a
 keychain that locks on sleep or after a timeout would fail codesign on a locked Mac even with the key. A login
