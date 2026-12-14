@@ -99,8 +99,9 @@ their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. 
     - Two reports saved together (Log it and another, with the first save still writing) each opened
       `bugs.jsonl`, sought to the same end and wrote. The later write overwrote the earlier one (MM mmn-cfr, fixed
       in 5f6d03a).
-    - `BugStore.append` holds one process-wide lock and writes with `O_APPEND`. A host test runs 64 appends at once
-      and expects 64 valid lines.
+    - `BugStore.append` holds a process-wide lock, then the cross-process file lock
+      ([report format](report-format.md)), and writes with `O_APPEND`. A host test runs 64 appends at once and
+      expects 64 valid lines.
     - Folders are unique too: `-2`, `-3` are added within one second, and the directory create itself is the
       "taken" test (MM story 061).
 

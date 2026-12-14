@@ -364,9 +364,13 @@ Given a MetricKit hang whose termination reason contains LF or CRLF, symbolicati
 - **From:** the bug-kit review of 2026-12-14, finding 9 (nothing but unreferenced logs was ever pruned, and the Mac's
   reader listed every record ever uploaded every five minutes), approved by Igor the same day. Spec:
   [2026-12-14-report-retention-design.md](../superpowers/specs/2026-12-14-report-retention-design.md).
-- **Issues:** bug-4w0
+- **Issues:** bug-4w0; bug-3zg (the prune's rewrite of the index locked against its own process only, so an
+  extension's report appended meanwhile could be lost)
 - **Status:** `CloudKitReportDelivery.pruneDelivered`, `BugStore.removeReports` and the reader's dated listing,
-  verified on the host by `ReportRetentionTests` (fake transport and source). The real query by creation time needs the
+  verified on the host by `ReportRetentionTests` (fake transport and source). The rewrite and every append hold one
+  file lock across processes (bug-3zg), verified on the Mac host by `BugStoreLockTests` against a second process:
+  `anotherProcessesAppendDuringARewriteIsKept` and `anAppendWaitsForAnotherProcessesRewrite`, each failing every run
+  without the lock. The real query by creation time needs the
   index in the CloudKit Console; until it exists the reader lists everything, as before. A device and the real
   container have not run it yet.
 
@@ -385,6 +389,11 @@ Given a MetricKit hang whose termination reason contains LF or CRLF, symbolicati
 - **Scenario:** A report that never left
 - **Given:** a report saved 90 days ago whose upload never succeeded, or an index line the app cannot read
 - **Then:** it is kept
+
+- **Scenario:** A report saved by another process during the prune
+- **Given:** the app's prune has read the index and not yet replaced it
+- **When:** an extension saves a report
+- **Then:** the extension's save waits for the prune, and its line is in the index afterwards
 
 - **Scenario:** The Mac's reader
 - **Given:** the reader finished a good poll at 10:00

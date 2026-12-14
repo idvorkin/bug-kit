@@ -6,6 +6,11 @@
 to that root. The default root is app-container `Documents` on iOS/watchOS and app-specific Application Support on
 macOS; see [macOS storage](integration.md#macos-storage-and-command-line-tools).
 
+Every process that writes `bugs.jsonl` (an app and its extensions share one root) holds an exclusive `flock(2)` on
+`bugs.jsonl.lock` beside it while it appends a line or rewrites the file, so a rewrite never loses another process's
+line (bug-3zg). The lock file is empty and never replaced; the index may be replaced whole by a rewrite. Readers take
+no lock: an append is one `O_APPEND` write and a rewrite is an atomic rename.
+
 ```json
 {"app":"Exercise Analyzer","build":"1.0 (42)","bundle":"com.example.app","commit":"ab4f1a5",
  "context":{"exercise":"kettlebell-swing","playhead":12.5},"device":"iPhone18,1 iOS 27.0",
