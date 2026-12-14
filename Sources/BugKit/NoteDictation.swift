@@ -165,7 +165,9 @@ public struct DictationJoin: Equatable, Sendable {
     private static let microphoneKey = "bugkit.dictation_microphone"
     private let logger: BugLogger
     private let factory: @MainActor @Sendable () -> any BugDictationProvider
-    private let capture: any DictationCapture
+    /// `nonisolated(unsafe)` only so the nonisolated `deinit` can hand it to the main actor; it is used on the main
+    /// actor alone.
+    nonisolated(unsafe) private let capture: any DictationCapture
     private let permissions: DictationPermissions
     private let defaults: UserDefaults
     let hostMicrophoneBusy: @MainActor () -> Bool
@@ -216,6 +218,31 @@ public struct DictationJoin: Equatable, Sendable {
           self.logger("dictation_mic_taken", event.fields.merging(["where": "interruption"]) { _, fixed in fixed })
           self.endCapture(why: "mic_taken")
         }
+      }
+    }
+
+    /// bug-28f: a dictation dropped while busy (the view or model that owned it went away mid-dictation, and nobody
+    /// called `stop`) still ends "once, by any path": capture stops, the audio session is put back, the provider is
+    /// cancelled, `dictation_stop` is logged with `why: deinit`, and a floor the app granted is handed back once.
+    /// Its tasks hold it weakly, so nothing else would. On the main thread (where the last reference to a main-actor
+    /// object almost always goes) it happens before `deinit` returns; elsewhere, on the main actor right after.
+    deinit {
+      startTask?.cancel(); audioTask?.cancel(); resultTask?.cancel(); finishTask?.cancel()
+      // A provider is held from start until the dictation ends (`halt` or `complete` clear it), so it says "busy"
+      // without reading the published flags, which a nonisolated deinit cannot.
+      let release = holdsHostMicrophone ? hostReleaseMicrophone : nil
+      guard provider != nil || release != nil else { return }
+      let capture = self.capture, backend = provider, logger = self.logger
+      let end: @MainActor () -> Void = {
+        capture.stop(); capture.restore()
+        logger("dictation_stop", ["why": "deinit"])
+        release?()
+        Task { await backend?.cancel() }
+      }
+      if Thread.isMainThread {
+        MainActor.assumeIsolated { end() }
+      } else {
+        Task { @MainActor in end() }
       }
     }
 
