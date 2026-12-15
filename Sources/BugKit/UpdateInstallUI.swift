@@ -55,9 +55,7 @@
         guard self.tap == current else {
           log(BugKitUpdates.installOpenFields(build: build, accepted: accepted))
           if accepted {
-            log(
-              BugKitInstallOutcome(accepted: true, leftApp: self.leftApp)
-                .promptFields(build: build, leftApp: self.leftApp, superseded: true))
+            log(BugKitInstallOutcome.noPrompt.promptFields(build: build, leftApp: false, superseded: true))
           }
           return
         }
