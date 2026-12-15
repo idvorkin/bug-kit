@@ -360,19 +360,86 @@ private actor LoopbackCloud: CloudReportTransport, CloudReportSource {
   var bad = try f.report(); bad.files = ["bugs/sample/not-yet.txt"]
   try f.store.append(bad)
   await #expect(throws: (any Error).self) { try await queue.enqueue(bad, documents: f.documents) }
+  // bug-fcm: wait for the retry loop to end, never a clock: it ends once it has given up, so one account check
+  // proves it stopped retrying.
   await queue.start()
-  try await Task.sleep(for: .milliseconds(200))
+  await queue.untilIdle()
   #expect(await transport.checks() == 1)
   #expect(await transport.count() == 0)
   try Data("arrived".utf8).write(to: f.documents.appendingPathComponent("bugs/sample/not-yet.txt"))
   await queue.start()
-  for _ in 0..<100 where await transport.count() == 0 { try await Task.sleep(for: .milliseconds(10)) }
+  await queue.untilIdle()
   #expect(await transport.data(bad.id) != nil)
   let next = try f.report(); try f.store.append(next)
   try await queue.enqueue(next, documents: f.documents)
-  for _ in 0..<100 where await transport.count() < 2 { try await Task.sleep(for: .milliseconds(10)) }
+  await queue.untilIdle()
   #expect(await transport.data(next.id) != nil)
   await queue.stop()
+}
+
+/// bug-fcm: holds one report's upload open until the test lets it go, so a test can act while a pass is in flight.
+private actor GatedCloud: CloudReportTransport {
+  let held: UUID
+  var uploads: [UUID: Data] = [:]
+  private var started: CheckedContinuation<Void, Never>?
+  private var hasStarted = false
+  private var gate: CheckedContinuation<Void, Never>?
+  init(holding id: UUID) { held = id }
+  func accountID() -> String { "owner" }
+  func upload(_ report: BugReport, payload: URL) async throws {
+    if report.id == held {
+      hasStarted = true; started?.resume(); started = nil
+      await withCheckedContinuation { gate = $0 }
+    }
+    uploads[report.id] = try Data(contentsOf: payload)
+  }
+  /// Returns once the held upload has begun.
+  func heldUploadStarted() async {
+    if hasStarted { return }
+    await withCheckedContinuation { started = $0 }
+  }
+  func release() { gate?.resume(); gate = nil }
+  func data(_ id: UUID) -> Data? { uploads[id] }
+}
+
+@Test(.timeLimit(.minutes(1))) func startDuringAnInFlightPassIsNotLost() async throws {
+  let f = CloudFixture(); defer { f.clean() }
+  _ = try await f.optedIn(GatedCloud(holding: UUID()))
+  var bad = try f.report(); bad.files = ["bugs/sample/not-yet.txt"]
+  let good = try f.report()
+  try f.store.append(bad); try f.store.append(good)
+  let transport = GatedCloud(holding: good.id)
+  let queue = CloudReportOutbox(store: f.store, root: f.outboxRoot, transport: transport, logger: { _, _ in })
+  await queue.start()
+  // The pass has tried to stage `bad` and is now uploading `good`: the evidence lands and start() asks again.
+  await transport.heldUploadStarted()
+  try Data("arrived".utf8).write(to: f.documents.appendingPathComponent("bugs/sample/not-yet.txt"))
+  await queue.start()
+  await transport.release()
+  await queue.untilIdle()
+  #expect(await transport.data(good.id) != nil)
+  #expect(await transport.data(bad.id) != nil)
+}
+
+@Test(.timeLimit(.minutes(1))) func startWhileAnAppFlushIsInFlightIsNotLost() async throws {
+  let f = CloudFixture(); defer { f.clean() }
+  _ = try await f.optedIn(GatedCloud(holding: UUID()))
+  var bad = try f.report(); bad.files = ["bugs/sample/not-yet.txt"]
+  let good = try f.report()
+  try f.store.append(bad); try f.store.append(good)
+  let transport = GatedCloud(holding: good.id)
+  let queue = CloudReportOutbox(store: f.store, root: f.outboxRoot, transport: transport, logger: { _, _ in })
+  // An app flush has tried to stage `bad` and is uploading `good`; the evidence lands and start() joins that drain.
+  let appFlush = Task { try await queue.flush() }
+  await transport.heldUploadStarted()
+  try Data("arrived".utf8).write(to: f.documents.appendingPathComponent("bugs/sample/not-yet.txt"))
+  await queue.start()
+  try await Task.sleep(for: .milliseconds(50))
+  await transport.release()
+  _ = try await appFlush.value
+  await queue.untilIdle()
+  #expect(await transport.data(good.id) != nil)
+  #expect(await transport.data(bad.id) != nil)
 }
 
 private final class CloudEvents: @unchecked Sendable {

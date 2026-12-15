@@ -163,6 +163,8 @@ actor CloudReportOutbox: BugReportDelivery {
   let logger: BugLogger
   private var flushing: Task<Int, Error>?
   private var retrying: Task<Void, Never>?
+  /// start() was called while a pass was running: run another pass before going idle.
+  private var again = false
   private let sleep: @Sendable (TimeInterval) async throws -> Void
 
   init(
@@ -197,27 +199,35 @@ actor CloudReportOutbox: BugReportDelivery {
     do { _ = try preexistingReports() } catch {
       logger("bug_delivery_pending", ["transport": "cloudkit", "reason": "opt-in boundary could not be recorded"])
     }
-    guard retrying == nil else { return }
+    // bug-fcm: a pass already running may have tried this evidence before it landed; ask it for one more pass
+    // rather than dropping the call.
+    guard retrying == nil else { again = true; return }
     retrying = Task { await self.retryUntilIdle() }
   }
 
   func stop() { retrying?.cancel() }
 
+  /// Returns once the retry loop has ended: nothing left to send, or delivery stopped. Lets tests wait on the
+  /// outbox's own state rather than on a clock.
+  func untilIdle() async { await retrying?.value }
+
   private func retryUntilIdle() async {
-    defer { retrying = nil }
+    defer { retrying = nil; again = false }
     var attempt = 0
     while !Task.isCancelled {
+      again = flushing != nil
       do {
         _ = try await flush()
         // Unstageable evidence stays local and logged; enqueue or the next start() stages it again.
         let queued =
           (try? FileManager.default.contentsOfDirectory(at: pending, includingPropertiesForKeys: nil))?
           .contains { $0.pathExtension == "json" } ?? false
-        if !queued { return }
+        if !queued && !again { return }
         attempt = 0
       } catch {
         if Task.isCancelled { return }
         guard let delay = transport.retryDelay(for: error, attempt: attempt) else {
+          if again { continue }  // start() asked again during this pass: give it its own try before stopping
           logger(
             "bug_delivery_stopped",
             ["transport": "cloudkit", "reason": "configuration, account or evidence requires attention"])
@@ -348,9 +358,11 @@ actor CloudReportOutbox: BugReportDelivery {
   /// Call at app launch/foreground or when connectivity returns. One upload pass is shared by concurrent calls.
   func flush() async throws -> Int {
     if let flushing { return try await flushing.value }
-    let task = Task { try await self.drain() }
+    let task = Task {
+      defer { flushing = nil }
+      return try await drain()
+    }
     flushing = task
-    defer { flushing = nil }
     return try await task.value
   }
 
