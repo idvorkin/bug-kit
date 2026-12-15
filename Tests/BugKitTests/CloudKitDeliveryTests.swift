@@ -421,6 +421,27 @@ private actor GatedCloud: CloudReportTransport {
   #expect(await transport.data(bad.id) != nil)
 }
 
+@Test(.timeLimit(.minutes(1))) func startWhileAnAppFlushIsInFlightIsNotLost() async throws {
+  let f = CloudFixture(); defer { f.clean() }
+  _ = try await f.optedIn(GatedCloud(holding: UUID()))
+  var bad = try f.report(); bad.files = ["bugs/sample/not-yet.txt"]
+  let good = try f.report()
+  try f.store.append(bad); try f.store.append(good)
+  let transport = GatedCloud(holding: good.id)
+  let queue = CloudReportOutbox(store: f.store, root: f.outboxRoot, transport: transport, logger: { _, _ in })
+  // An app flush has tried to stage `bad` and is uploading `good`; the evidence lands and start() joins that drain.
+  let appFlush = Task { try await queue.flush() }
+  await transport.heldUploadStarted()
+  try Data("arrived".utf8).write(to: f.documents.appendingPathComponent("bugs/sample/not-yet.txt"))
+  await queue.start()
+  try await Task.sleep(for: .milliseconds(50))
+  await transport.release()
+  _ = try await appFlush.value
+  await queue.untilIdle()
+  #expect(await transport.data(good.id) != nil)
+  #expect(await transport.data(bad.id) != nil)
+}
+
 private final class CloudEvents: @unchecked Sendable {
   private let lock = NSLock()
   private var items: [(String, [String: JSONValue])] = []

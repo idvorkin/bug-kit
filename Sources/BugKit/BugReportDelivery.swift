@@ -215,7 +215,7 @@ actor CloudReportOutbox: BugReportDelivery {
     defer { retrying = nil; again = false }
     var attempt = 0
     while !Task.isCancelled {
-      again = false
+      again = flushing != nil
       do {
         _ = try await flush()
         // Unstageable evidence stays local and logged; enqueue or the next start() stages it again.
@@ -358,9 +358,11 @@ actor CloudReportOutbox: BugReportDelivery {
   /// Call at app launch/foreground or when connectivity returns. One upload pass is shared by concurrent calls.
   func flush() async throws -> Int {
     if let flushing { return try await flushing.value }
-    let task = Task { try await self.drain() }
+    let task = Task {
+      defer { flushing = nil }
+      return try await drain()
+    }
     flushing = task
-    defer { flushing = nil }
     return try await task.value
   }
 
