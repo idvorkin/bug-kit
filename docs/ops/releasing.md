@@ -44,7 +44,8 @@ Pins: in an XcodeGen `project.yml` the `packages:` map is read entry by entry, s
 key order, block or inline `{ … }`, quoted or not, and no other package is touched. In a `Package.swift`,
 `.package(url:…)` or `.package(name:url:…)` with `exact:`, `from:` or `.upToNextMinor(from:)`.
 
-Lockfiles: beside a changed `Package.swift` the script runs `swift package resolve bug-kit --version <version>` and
+Lockfiles: beside a changed `Package.swift` the script runs a plain `swift package resolve` of the edited manifest (the
+named form, `resolve bug-kit --version`, fails in a fresh worktree that has resolved nothing yet: bug-3tv) and
 checks that the lockfile then names that version, else it commits nothing for that app. Beside a changed `project.yml`
 it edits only the lockfile of the project that file generates (`<name>.xcodeproj` or `<name>.xcworkspace`): BugKit's
 version and revision, and it drops the stale `originHash`; the app's first build rewrites that lockfile, to commit in

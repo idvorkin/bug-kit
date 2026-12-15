@@ -12,8 +12,8 @@ in tracked `project.yml` files (XcodeGen's `packages:` map read entry by entry: 
 majorVersion, block or inline, in any key order) and `Package.swift` files (exact:, from:, .upToNextMinor(from:), an
 optional name:). Beside a changed project.yml it sets BugKit's entry in the generated project's tracked lockfile to
 the tag's version and revision (read from this BugKit checkout, BUG_KIT_REPO overrides) and drops its stale
-`originHash`; beside a changed Package.swift `swift package resolve bug-kit --version <v>` rewrites the tracked
-lockfile, and the result must name that version. No other lockfile is touched, and an app where no pin moves is
+`originHash`; beside a changed Package.swift a plain `swift package resolve` of the edited manifest rewrites the
+tracked lockfile, and the result must name that version. No other lockfile is touched, and an app where no pin moves is
 reported, never committed as a lockfile-only bump. `--pin minor` also turns an exact pin into an up-to-next-minor one; `--pin
 exact` the other way. With `--apply` the change goes on a new branch `bugkit-<version>` in a fresh worktree of the app
 (under a temporary folder, or BUG_KIT_BUMP_DIR) with one commit; `swift package resolve` rewrites the lockfile beside
@@ -230,9 +230,9 @@ def apply(repo: Path, name: str, commit: str, version: str, changes: dict[str, s
     staged = list(changes)
     for lockfile in resolved_by_swift:
         folder = (tree / lockfile).parent
-        # Pinned to the release asked for, then checked: a range could resolve to a newer patch (bug-rvk).
-        subprocess.run(["swift", "package", "resolve", "bug-kit", "--version", version], cwd=folder, check=True,
-                       capture_output=True, text=True)
+        # A plain resolve of the edited manifest: the named form (`resolve bug-kit --version`) fails in a fresh worktree,
+        # which has resolved nothing yet (bug-3tv). Checked below: a range could resolve to a newer patch (bug-rvk).
+        subprocess.run(["swift", "package", "resolve"], cwd=folder, check=True, capture_output=True, text=True)
         got = resolved_version(tree / lockfile)
         if got != version:
             print(f"   failed {name}: {lockfile} resolved BugKit to {got}, not {version}; nothing committed in {tree}")
