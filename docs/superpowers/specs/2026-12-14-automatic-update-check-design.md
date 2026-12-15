@@ -48,6 +48,19 @@ opens the Updates screen.
   *What's new*, *Install* and a close button, at the top of the app.
   - *What's new* opens the Updates screen (story 035) for this app, which lists what each newer build added.
   - *Install* opens the build's over-the-air install link; iOS asks, then installs over the web.
+  - **When Install does nothing** (bug-cz4: Igor tapped Install on build 5359 five times and saw no prompt). Apple
+    supports opening the link from inside the app ("You can also use openURL from within the app to install the
+    update", Apple's *Distribute proprietary in-house apps to Apple devices*), so the app opens it itself first, and
+    then watches whether iOS took it:
+    - **iOS refuses the link:** the app says so under the banner (or at the top of Updates) as a copyable error with
+      the link and the refusal, and opens the Cockpit's builds page in Safari, where Install works.
+    - **iOS takes the link but no install prompt appears** (the app is still in front a few seconds later): the same
+      copyable error, saying no prompt appeared, with an *Install from Safari* button that opens the builds page.
+    - **The prompt appears** (the app leaves the foreground): nothing more.
+    - These errors are never filed automatically: they are on screen for the person to copy, and the log has them.
+    - The log has two events per tap: `install_open` as soon as iOS answers (the link, whether iOS took it, and the
+      builds page when one was opened), and `install_prompt` after the wait (whether the app left the foreground);
+      a second tap before the wait is over logs the first one as it stood.
   - Closing it hides that build's offer for good (across launches). A later build, with a different commit, shows
     the banner again.
 - **Between checks.** The last offer found is remembered, so a relaunch inside the 30 minutes shows the same banner
@@ -73,6 +86,9 @@ Turning it on needs the app's background-refresh setting as well as the one line
 - No Cockpit named: no check, no banner, no log event.
 - A newer build listed: the banner names its build number; *Install* opens its install link; *What's new* opens
   Updates.
+- Install refused by iOS: a copyable error with the link and the refusal, and the Cockpit's builds page opens in
+  Safari. Install taken but no prompt within a few seconds: the same error with *Install from Safari*. Each tap logs
+  `install_open`, then `install_prompt`.
 - Two checks inside 30 minutes: the second does nothing; one after 30 minutes checks again. A failed check counts.
 - Dismissed build: no banner for it on any later check or launch; a newer one shows again.
 - A re-published older build sorting first, or a cable build ahead of the Cockpit: no banner.

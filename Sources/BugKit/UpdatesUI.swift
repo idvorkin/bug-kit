@@ -14,6 +14,7 @@
     @State private var result: Result<BugKitUpdateStatus, BugKitUpdatesFailure>?
     /// The list the status came from, for the branch-build wording (bug-0fb).
     @State private var index: CockpitBuildIndex?
+    @StateObject private var installs = BugKitInstallTracker()
 
     /// `cockpit`: the Cockpit's base URL (the app's own setting); nil shows "Can't reach the Cockpit".
     public init(
@@ -30,6 +31,11 @@
           LabeledContent("Commit", value: running.shortCommit ?? "Unknown")
           if running.dirty {
             Text("Includes local changes.").font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        if installs.problem != nil {
+          Section {
+            BugKitInstallProblemView(tracker: installs, logger: logger) { logger?("ui", $0) }
           }
         }
         switch result {
@@ -149,10 +155,10 @@
     /// `id`: the accessibility identifier; a build's own row uses `bugkit-updates-install-<name>`, so the status
     /// section's "Install the newest" names itself apart.
     @ViewBuilder private func installButton(_ build: CockpitBuild, title: String, id: String? = nil) -> some View {
-      if let url = build.installURL {
+      if build.installURL != nil {
         Button(title) {
           logger?("ui", ["action": .string("install_update"), "build": .string(build.name)])
-          openURL(url)
+          installs.install(build, cockpit: cockpit, running: running, openURL: openURL) { logger?("ui", $0) }
         }
         .buttonStyle(.borderless)
         .accessibilityIdentifier(id ?? "bugkit-updates-install-\(build.name)")

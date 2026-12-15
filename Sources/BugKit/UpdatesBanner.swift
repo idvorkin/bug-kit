@@ -67,6 +67,7 @@
     @State private var offer: CockpitBuild?
     @State private var shown: String?
     @State private var showingWhatsNew = false
+    @StateObject private var installs = BugKitInstallTracker()
 
     /// Holds no state of its own (it is all in UserDefaults), so one per call is the same as a shared one.
     @MainActor private var monitor: BugKitUpdateMonitor {
@@ -109,6 +110,25 @@
     }
 
     private func banner(_ build: CockpitBuild) -> some View {
+      VStack(alignment: .leading, spacing: 6) {
+        bannerRow(build)
+        BugKitInstallProblemView(tracker: installs, logger: logger) { logger?("updates", $0) }
+      }
+      .padding(.horizontal, 12).padding(.vertical, 8)
+      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .padding(.horizontal, 12).padding(.vertical, 4)
+      .transition(.move(edge: .top).combined(with: .opacity))
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("bugkit-update-banner")
+      .onAppear {
+        // Once per build per window, not on every redraw.
+        guard shown != build.name else { return }
+        shown = build.name
+        monitor.log("show_update", build)
+      }
+    }
+
+    private func bannerRow(_ build: CockpitBuild) -> some View {
       HStack(spacing: 10) {
         Image(systemName: "arrow.down.app.fill").foregroundStyle(.tint).accessibilityHidden(true)
         Text("\(BugKitUpdates.label(build)) is ready")
@@ -120,10 +140,10 @@
         }
         .font(.subheadline)
         .accessibilityIdentifier("bugkit-update-banner-whats-new")
-        if let url = build.installURL {
+        if build.installURL != nil {
           Button("Install") {
             monitor.log("install_update", build)
-            openURL(url)
+            installs.install(build, cockpit: cockpit, running: running, openURL: openURL) { logger?("updates", $0) }
           }
           .font(.subheadline.weight(.semibold))
           .buttonStyle(.borderedProminent).controlSize(.small)
@@ -137,18 +157,6 @@
         .buttonStyle(.borderless)
         .accessibilityLabel("Close")
         .accessibilityIdentifier("bugkit-update-banner-close")
-      }
-      .padding(.horizontal, 12).padding(.vertical, 8)
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      .padding(.horizontal, 12).padding(.vertical, 4)
-      .transition(.move(edge: .top).combined(with: .opacity))
-      .accessibilityElement(children: .contain)
-      .accessibilityIdentifier("bugkit-update-banner")
-      .onAppear {
-        // Once per build per window, not on every redraw.
-        guard shown != build.name else { return }
-        shown = build.name
-        monitor.log("show_update", build)
       }
     }
   }

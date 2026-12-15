@@ -1040,6 +1040,13 @@ hides that build (by commit) for good; a later build shows again.
   a failure carries `error: "Can't reach the Cockpit"`, `context`, `reason` and `url` (the copyable error Updates
   shows when opened), and puts nothing on screen. `show_update`, `open_whats_new`, `install_update` and
   `dismiss_update` follow the banner.
+- **Install, judged** (bug-cz4): each tap of Install (on the banner or in Updates) opens the link through SwiftUI's
+  `openURL` with its result and logs `install_open` (`url`, `accepted`) as soon as iOS answers, then
+  `install_prompt` (`left_app`: the app resigned active within 6 seconds, the install prompt; `outcome`: `prompted`
+  or `no_prompt`; `superseded` when another tap came first). A refusal (`outcome: refused`) opens the Cockpit's
+  `/builds/` page in Safari by itself (`builds_page_opened`); a refusal or a missing prompt shows a copyable error
+  (never filed automatically) with *Install from Safari* (`open_builds_page`). An app that sets its own `openURL`
+  action above the root view must pass `itms-services` links to the system.
 - It compiles on every platform and does nothing off the iPhone and iPad (Mac Catalyst included), so the line needs no
   `#if`.
 
