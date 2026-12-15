@@ -580,11 +580,15 @@ An app can give its store, log and crash capture the App Group's `Documents` dir
 - **From:** the bug-kit review of 2026-12-14, finding 10 (every app hand-wired eight steps and they drifted: two never
   pruned logs, none prepared delivery before the dialog), approved by Igor the same day. Spec:
   [2026-12-14-bugkit-start-design.md](../superpowers/specs/2026-12-14-bugkit-start-design.md).
-- **Issues:** bug-buu
+- **Issues:** bug-buu, bug-fcm
 - **Status:** `BugKit.start` and `BugKitSession`; verified on the host by `BugKitStartTests` (the log, crash capture,
   the prune, delivery prepared and started and restarted on foreground, one launch per process, the app's own log)
   and by the iOS and watchOS Swift 6 typecheck of `Tests/Adoption/StartAdoption.swift`. The launch hooks' once-per-launch
   guard is verified by typecheck only. No app uses it yet: moving the apps is a follow-up per app.
+  - bug-fcm: a restart that arrives while a delivery pass is running is no longer dropped; the pass runs once more
+    before going idle. Verified on the host by `startDuringAnInFlightPassIsNotLost` (the pass held mid-upload) and
+    `unstageableEvidenceStopsRetryingUntilStartOrNewReport`, which now waits on the outbox instead of a clock
+    (1,000 repetitions each). A device check is still to do.
 
 #### Use Case:
 - **As the** agent adding BugKit to an app, or keeping seven apps in step
@@ -602,6 +606,11 @@ An app can give its store, log and crash capture the App Group's `Documents` dir
 - **Given:** a container is passed
 - **Then:** reports saved before the first opt-in stay local, later reports are queued, and delivery starts at launch
   and again at each foreground (`bugkit_delivery_restart`); with no container nothing touches CloudKit.
+
+- **Scenario:** The app comes back while delivery is still running
+- **Given:** a report's evidence was missing when a delivery pass tried it, and the pass has not finished yet
+- **When:** the evidence lands and the app comes back to the foreground before that pass ends
+- **Then:** the report is sent once that pass ends, without another foreground or another report.
 
 - **Scenario:** The opt-in boundary cannot be recorded
 - **Given:** a container is passed and recording the opt-in boundary keeps failing
