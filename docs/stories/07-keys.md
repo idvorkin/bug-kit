@@ -4,10 +4,11 @@
 
 - **Summary:** One table of keys drives the "?" sheet and the iPad's keyboard commands, so an app lists every key it answers in one place.
 - **From:** Magic Monitor story 026 (the help card) and 062 (the iPad's bare keys); Audio Debugger story 016 (the key sheet, its iPad keyboard commands and the "Keys at a glance" check). Igor's shared-code list, item S8 (2026-12-02).
-- **Issues:** bug-7so, bug-dzk
+- **Issues:** bug-7so, bug-dzk, bug-ia4 (the layout test failed once in a full host run, list not as wide as its clip; cause unconfirmed)
 - **Status:**
   - Built: `KeyHelpTable`, `KeyHelpSection`, `KeyHelpEntry`, `KeyHelpCommand`, `KeyHelpSheet` and `KeyHelpCommandMenu` in BugKit. Host: `KeyHelpTests` (the table's rows, commands, markdown, problems; the commands' key equivalents). Typecheck: the iOS UI compiles. Device: still to do, when an app adopts it.
   - The sheet's height and last row (fix/keyhelp-sheet-7so): host `KeyHelpSheetLayoutTests`, drawn off screen on the Mac with Audio Debugger's rows. Simulator and app checks: in the PR.
+  - The layout test waits for the list to hold still at its end for 0.2 s by state, not a fixed count of waits, and draws again (and says so in the log) when the Mac's scroller style changes mid-drawing (bug-ia4). A hand-posted style change fails 6 of 10 sizes with the old helper and passes with the new one; that a restyle caused the one failure seen is a hypothesis. Full host runs on the Mac under load, and runs with always-shown scrollers from the start, in the PR.
 
 #### Use Case:
 

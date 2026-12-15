@@ -54,42 +54,125 @@
       return view.subviews.lazy.compactMap { scroll(in: $0) }.first
     }
 
+    /// The scroll view's state after a layout pass; equal readings mean nothing moved between two passes.
+    struct Reading: Equatable {
+      var document: CGRect
+      var clip: CGRect
+      var flipped: Bool
+      var style: NSScroller.Style
+
+      /// Where the clip starts when it shows the list's end.
+      var end: CGFloat { flipped ? max(0, document.height - clip.height) : 0 }
+
+      /// Scrolled to the end, with the list as wide as its clip.
+      var atEnd: Bool { abs(clip.minY - end) < 1 && abs(document.width - clip.width) < 1 }
+    }
+
+    /// The Mac's scroller style changed while a drawing was made (bug-ia4): a mouse or trackpad came or went, AppKit
+    /// restyled the scroll view, and the list SwiftUI had laid out for the old style no longer fit its clip (380 wide
+    /// in a 363 clip at 420×400). The test draws again rather than judge a drawing made across two styles.
+    struct Restyled: Error {}
+
+    /// Set when AppKit says the Mac's scroller style changed.
+    final class Flag: @unchecked Sendable {
+      private let lock = NSLock()
+      private var raised = false
+      func raise() { lock.withLock { raised = true } }
+      var isRaised: Bool { lock.withLock { raised } }
+    }
+
+    /// One drawing of the sheet scrolled to its end, and the scroller style it was drawn with (nil: no scroll view).
+    struct Drawing {
+      var image: Data
+      var style: NSScroller.Style?
+    }
+
     /// The sheet's pixels after scrolling as far down as it goes.
-    static func bottom(_ table: KeyHelpTable, _ size: CGSize) throws -> Data {
+    ///
+    /// No scroll view when every row fits. With always-shown scrollers the list can rewrap to the clip's narrower
+    /// width after the first scroll (380 → 363 wide, 676 → 724 tall on GitHub's macOS 15 runner, bug-100). So this
+    /// scrolls as a reader would until the layout reads the same for 0.2 s, at the end and as wide as the clip, and
+    /// asserts on that reading: by state, not by a fixed number of waits, so a loaded Mac only takes longer
+    /// (bug-ia4).
+    static func bottom(_ table: KeyHelpTable, _ size: CGSize) throws -> Drawing {
       let (window, host) = host(table, size)
       defer { withExtendedLifetime(window) {} }
-      // Let the list take its final height before its end is worked out.
-      RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-      // No scroll view when every row fits. The list can still grow after the first scroll: with always-shown
-      // scrollers it rewraps to the clip's narrower width late (380 → 363 wide, 676 → 724 tall), which left 420×400
-      // 32 points short on GitHub's macOS 15 runner (bug-100) and made two drawings of one table differ. So scroll
-      // again, as a reader would, until the list fits the clip's width and the end holds still.
-      for _ in 0..<10 {
-        guard let scroll = scroll(in: host), let document = scroll.documentView else { break }
-        let clip = scroll.contentView.bounds
-        let top = max(0, document.frame.height - clip.height)
-        let target = document.isFlipped ? top : 0
-        if abs(clip.minY - target) < 1 && abs(document.frame.width - clip.width) < 1 { break }
-        scroll.contentView.scroll(to: CGPoint(x: 0, y: target))
-        scroll.reflectScrolledClipView(scroll.contentView)
+      let restyled = Flag()
+      let watch = NotificationCenter.default.addObserver(
+        forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: nil
+      ) { _ in restyled.raise() }
+      defer { NotificationCenter.default.removeObserver(watch) }
+      // Timed on a clock that stops while the Mac sleeps: a laptop in clamshell sleep dark-wakes every minute or so,
+      // and a wall-clock deadline expired across one such sleep with the test only 17 s in (bug-ia4).
+      let clock = SuspendingClock()
+      let deadline = clock.now.advanced(by: .seconds(20))
+      // One pass's reading; nil inside when there is no scroll view.
+      struct Pass: Equatable { var reading: Reading? }
+      var last: Pass?
+      var since = clock.now
+      var settled: Pass?
+      while clock.now < deadline {
         host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        let scroll = scroll(in: host)
+        let now: Reading? = scroll.flatMap { scroll in
+          scroll.documentView.map {
+            Reading(
+              document: $0.frame, clip: scroll.contentView.bounds, flipped: $0.isFlipped, style: scroll.scrollerStyle)
+          }
+        }
+        if restyled.isRaised { throw Restyled() }
+        // Held for 0.2 s, the wait bug-100's fix gave a late rewrap, before it counts as settled.
+        if last != Pass(reading: now) {
+          last = Pass(reading: now)
+          since = clock.now
+        } else if now?.atEnd ?? true, since.duration(to: clock.now) >= .milliseconds(200) {
+          settled = last
+          break
+        }
+        if let scroll, let now, !now.atEnd {
+          scroll.contentView.scroll(to: CGPoint(x: 0, y: now.end))
+          scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
       }
-      host.layoutSubtreeIfNeeded()
-      let list = scroll(in: host)
-      try #require(list != nil || size.height > 400, "no scroll view at \(size), where the rows can't fit")
-      if let list {
-        let document = try #require(list.documentView)
-        let clip = list.contentView.bounds
-        let end = document.isFlipped ? max(0, document.frame.height - clip.height) : 0
-        try #require(abs(clip.minY - end) < 1, "not at the end: document \(document.frame), clip \(clip), end \(end)")
-        try #require(
-          abs(document.frame.width - clip.width) < 1,
-          "list not as wide as its clip: document \(document.frame), clip \(clip)")
+      guard let settled else {
+        if restyled.isRaised { throw Restyled() }
+        throw Unsettled(size: size, last: last?.reading)
       }
+      let reading = settled.reading
+      try #require(reading != nil || size.height > 400, "no scroll view at \(size), where the rows can't fit")
       let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
       host.cacheDisplay(in: host.bounds, to: image)
-      return try #require(image.tiffRepresentation)
+      if restyled.isRaised { throw Restyled() }
+      return Drawing(image: try #require(image.tiffRepresentation), style: reading?.style)
+    }
+
+    /// The list never held still at its end, as wide as its clip, within the deadline.
+    struct Unsettled: Error, CustomStringConvertible {
+      var size: CGSize
+      var last: Reading?
+      var description: String {
+        guard let last else { return "no scroll view settled at \(size)" }
+        return "not at the end, or not as wide as its clip, at \(size): document \(last.document), clip \(last.clip), "
+          + "scroller style \(last.style.rawValue)"
+      }
+    }
+
+    /// The tables drawn at one size with one scroller style: drawn again, up to three times, when the Mac's style
+    /// changed while they were drawn (bug-ia4), so the comparisons are never between two styles.
+    static func bottoms(_ tables: [KeyHelpTable], _ size: CGSize) throws -> [Data] {
+      for _ in 0..<3 {
+        let drawings: [Drawing]
+        // Said out loud, so a real restyle leaves a trace in the test log.
+        do { drawings = try tables.map { try bottom($0, size) } } catch is Restyled {
+          print("KeyHelpSheetLayoutTests: scroller style changed while drawing at \(size); drawing again (bug-ia4)")
+          continue
+        }
+        let styles = drawings.map { $0.style.map { "\($0.rawValue)" } ?? "none" }
+        if Set(styles).count == 1 { return drawings.map(\.image) }
+        print("KeyHelpSheetLayoutTests: drawings at \(size) used scroller styles \(styles); drawing again (bug-ia4)")
+      }
+      throw Restyled()
     }
   }
 
@@ -98,9 +181,9 @@
   @Test(arguments: [CGFloat(420), 560], [CGFloat(400), 550, 600, 650, 800])
   func lastKeyIsReachable(width: CGFloat, height: CGFloat) throws {
     let size = CGSize(width: width, height: height)
-    let one = try Drawn.bottom(Drawn.table("AAAA"), size)
-    #expect(try one == Drawn.bottom(Drawn.table("AAAA"), size), "drawing is repeatable")
-    #expect(try one != Drawn.bottom(Drawn.table("WWWW"), size), "the last row is not shown")
+    let drawn = try Drawn.bottoms([Drawn.table("AAAA"), Drawn.table("AAAA"), Drawn.table("WWWW")], size)
+    #expect(drawn[0] == drawn[1], "drawing is repeatable")
+    #expect(drawn[0] != drawn[2], "the last row is not shown")
   }
 
   /// The sheet's own size when offered `offer`.
