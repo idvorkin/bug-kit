@@ -58,8 +58,9 @@ opens the Updates screen.
       copyable error, saying no prompt appeared, with an *Install from Safari* button that opens the builds page.
     - **The prompt appears** (the app leaves the foreground): nothing more.
     - These errors are never filed automatically: they are on screen for the person to copy, and the log has them.
-    - The log has one `install_open` event per tap: the link, whether iOS took it, whether the app left the
-      foreground, and the builds page when one was opened.
+    - The log has two events per tap: `install_open` as soon as iOS answers (the link, whether iOS took it, and the
+      builds page when one was opened), and `install_prompt` after the wait (whether the app left the foreground);
+      a second tap before the wait is over logs the first one as it stood.
   - Closing it hides that build's offer for good (across launches). A later build, with a different commit, shows
     the banner again.
 - **Between checks.** The last offer found is remembered, so a relaunch inside the 30 minutes shows the same banner
@@ -87,7 +88,7 @@ Turning it on needs the app's background-refresh setting as well as the one line
   Updates.
 - Install refused by iOS: a copyable error with the link and the refusal, and the Cockpit's builds page opens in
   Safari. Install taken but no prompt within a few seconds: the same error with *Install from Safari*. Each tap logs
-  `install_open`.
+  `install_open`, then `install_prompt`.
 - Two checks inside 30 minutes: the second does nothing; one after 30 minutes checks again. A failed check counts.
 - Dismissed build: no banner for it on any later check or launch; a newer one shows again.
 - A re-published older build sorting first, or a cable build ahead of the Cockpit: no banner.

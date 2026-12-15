@@ -90,7 +90,6 @@
         }
         .task { await check(.launch) }
         .onChange(of: scenePhase) { _, phase in
-          installs.sceneChanged(phase)
           switch phase {
           case .active: Task { await check(.foreground) }
           case .background:

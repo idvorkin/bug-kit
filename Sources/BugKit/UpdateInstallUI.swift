@@ -1,7 +1,7 @@
 //  Install, judged (story 036, bug-cz4), the SwiftUI side shared by the banner and Updates: open the build's link
-//  through SwiftUI's `openURL` with its result, watch for the app leaving the foreground (the install prompt), log
-//  `install_open`, and on a refusal or a missing prompt show a copyable error with *Install from Safari*. A refusal
-//  also opens the Cockpit's builds page by itself. The judging is `BugKitInstallOutcome` (Foundation, host-tested).
+//  through SwiftUI's `openURL` with its result, watch for the app resigning active (the install prompt), log
+//  `install_open` and `install_prompt`, and on a refusal or a missing prompt show a copyable error with *Install
+//  from Safari*. A refusal also opens the Cockpit's builds page by itself. The judging is `BugKitInstallOutcome` (Foundation, host-tested).
 
 #if canImport(UIKit) && os(iOS)
   import SwiftUI
@@ -9,12 +9,25 @@
   @MainActor final class BugKitInstallTracker: ObservableObject {
     @Published private(set) var problem: BugProblem?
     @Published private(set) var buildsPage: URL?
+    /// The tap whose prompt is being waited for, and whether the app has resigned active since.
+    private var pending: (build: CockpitBuild, log: ([String: JSONValue]) -> Void)?
     private var leftApp = false
     private var waiting: Task<Void, Never>?
+    // Set once in init and read only by deinit, to remove it.
+    nonisolated(unsafe) private var observer: NSObjectProtocol?
 
-    /// Any phase but active, while a tap is waiting, means the install prompt took the foreground.
-    func sceneChanged(_ phase: ScenePhase) {
-      if phase != .active { leftApp = true }
+    init() {
+      // The install prompt is a system alert, so the app resigns active under it. Observed directly, not through
+      // scenePhase, which a sheet (Updates opened from the banner) may not pass on.
+      observer = NotificationCenter.default.addObserver(
+        forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.leftApp = true }
+      }
+    }
+
+    deinit {
+      if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
     func install(
@@ -23,7 +36,14 @@
     ) {
       guard let url = build.installURL else { return }
       let page = BugKitUpdates.buildsPage(cockpit: cockpit, build: build)
+      // A tap before the last one's wait is over: log that one as it stood, so every tap has its event.
+      if let earlier = pending {
+        earlier.log(
+          BugKitInstallOutcome(accepted: true, leftApp: leftApp)
+            .promptFields(build: earlier.build, leftApp: leftApp, superseded: true))
+      }
       waiting?.cancel()
+      pending = nil
       problem = nil
       buildsPage = nil
       leftApp = false
@@ -34,21 +54,25 @@
           self.problem = outcome.problem(build: build, running: running, buildsPage: page)
           self.buildsPage = page
           guard let page else {
-            log(outcome.fields(build: build, accepted: false, leftApp: false, buildsPage: nil, openedBuildsPage: nil))
+            log(BugKitUpdates.installOpenFields(build: build, accepted: false))
             return
           }
           openURL(page) { opened in
             log(
-              outcome.fields(build: build, accepted: false, leftApp: false, buildsPage: page, openedBuildsPage: opened))
+              BugKitUpdates.installOpenFields(build: build, accepted: false, buildsPage: page, openedBuildsPage: opened)
+            )
           }
           return
         }
+        log(BugKitUpdates.installOpenFields(build: build, accepted: true))
+        self.pending = (build, log)
         self.waiting = Task { [weak self] in
           try? await Task.sleep(nanoseconds: UInt64(BugKitUpdates.installPromptWait * 1_000_000_000))
           guard let self, !Task.isCancelled else { return }
           let left = self.leftApp
           let outcome = BugKitInstallOutcome(accepted: true, leftApp: left)
-          log(outcome.fields(build: build, accepted: true, leftApp: left, buildsPage: page, openedBuildsPage: nil))
+          self.pending = nil
+          log(outcome.promptFields(build: build, leftApp: left))
           self.problem = outcome.problem(build: build, running: running, buildsPage: page)
           self.buildsPage = self.problem == nil ? nil : page
         }

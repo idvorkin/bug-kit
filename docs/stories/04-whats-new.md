@@ -194,7 +194,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Issues:** bug-cz4 (Install did nothing on the phone, grabber 5349 to 5359, 2026-12-14)
 - **Status:**
   - `BugKitUpdateMonitor` (Foundation: the throttle, the offer rule, dismissal, the log) and `.bugKitUpdates(…)` (the banner, iOS; nothing elsewhere). Verified on the host by `UpdateMonitorTests` (macOS, so the modifier's no-op off iOS compiles); the banner by typecheck (generic iOS, watchOS and Mac Catalyst builds). Merged in [3fa41bd](https://github.com/idvorkin/bug-kit/commit/3fa41bd) (#190), released as v0.4.13; CI's Swift 6 iOS and watchOS compile passed. A remembered offer must be main's, and Updates names branch-only and branch builds (bug-0fb): host `UpdateMonitorTests`. Only main's builds, one order (bug-e2b): `CockpitBuild.isMain` (the Cockpit's `channel`, else the name), `builds(for:in:)` by build number; the uploaders' `-branch` mark; host `UpdateMonitorTests`, `UpdatesTests`, `test_ota_upload.py`, `test_release_scripts.py`. Still to do: a device check once an app with two published builds adopts it.
-  - Install, judged (bug-cz4): `BugKitInstallOutcome` and `BugKitUpdates.buildsPage` (Foundation), `BugKitInstallTracker` (iOS: SwiftUI `openURL` with its result, the scene leaving the foreground as the prompt). Verified on the host by `UpdateInstallTests`; the banner and Updates by typecheck (Swift 6, iOS app and app extension). Still to do: the device check, the first `install_open` from Igor's phone.
+  - Install, judged (bug-cz4): `BugKitInstallOutcome` and `BugKitUpdates.buildsPage` (Foundation), `BugKitInstallTracker` (iOS: SwiftUI `openURL` with its result, the app resigning active as the prompt). Verified on the host by `UpdateInstallTests`; the banner and Updates by typecheck (Swift 6, iOS app and app extension). Still to do: the device check, the first `install_open`/`install_prompt` from Igor's phone, which also shows whether the install alert makes the app resign active.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -213,7 +213,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** a copyable error under the banner (or at the top of Updates) names the link and the refusal, is not filed automatically, and the Cockpit's builds page opens in Safari
 - **And when:** iOS takes the link but the app is still in front a few seconds later (no install prompt)
 - **Then:** the same copyable error says no prompt appeared, with *Install from Safari*, which opens the builds page
-- **And:** every tap logs `install_open` with the link, whether iOS took it, and whether the app left the foreground
+- **And:** every tap logs `install_open` with the link and whether iOS took it, then `install_prompt` with whether the app left the foreground (a tap that supersedes another's wait logs the earlier one first)
 
 - **Scenario:** Checked at most every 30 minutes
 - **Given:** a check ran, whatever its outcome, less than 30 minutes ago

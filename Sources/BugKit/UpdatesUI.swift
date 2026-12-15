@@ -15,7 +15,6 @@
     /// The list the status came from, for the branch-build wording (bug-0fb).
     @State private var index: CockpitBuildIndex?
     @StateObject private var installs = BugKitInstallTracker()
-    @Environment(\.scenePhase) private var scenePhase
 
     /// `cockpit`: the Cockpit's base URL (the app's own setting); nil shows "Can't reach the Cockpit".
     public init(
@@ -58,7 +57,6 @@
       .navigationTitle("Updates")
       .accessibilityIdentifier("bugkit-updates")
       .refreshable { await refresh() }
-      .onChange(of: scenePhase) { _, phase in installs.sceneChanged(phase) }
       .task { await refresh() }
     }
 

@@ -42,23 +42,35 @@ private let running = BugKitRunningBuild(
   #expect(BugKitUpdates.buildsPage(cockpit: nil, build: nothing) == nil)
 }
 
-@Test func installOpenIsLoggedWithTheLinkAndWhatHappened() {
-  let fields = BugKitInstallOutcome.noPrompt.fields(
-    build: offer, accepted: true, leftApp: false, buildsPage: URL(string: "https://c.example.ts.net/builds/"),
-    openedBuildsPage: nil)
+@Test func installOpenIsLoggedAsSoonAsIOSAnswers() {
+  let fields = BugKitUpdates.installOpenFields(build: offer, accepted: true)
   #expect(fields["action"] == .string("install_open"))
   #expect(fields["build"] == .string("grabber-33f057ead"))
   #expect(fields["url"] == .string(offer.install!))
   #expect(fields["accepted"] == .bool(true))
+  #expect(fields["outcome"] == nil)
+  #expect(fields["builds_page"] == nil)
+
+  let refused = BugKitUpdates.installOpenFields(
+    build: offer, accepted: false, buildsPage: URL(string: "https://c.example.ts.net/builds/"),
+    openedBuildsPage: false)
+  #expect(refused["accepted"] == .bool(false))
+  #expect(refused["outcome"] == .string("refused"))
+  #expect(refused["builds_page"] == .string("https://c.example.ts.net/builds/"))
+  #expect(refused["builds_page_opened"] == .bool(false))
+}
+
+@Test func installPromptIsLoggedAfterTheWaitEvenWhenATapSupersedesIt() {
+  let fields = BugKitInstallOutcome.noPrompt.promptFields(build: offer, leftApp: false)
+  #expect(fields["action"] == .string("install_prompt"))
+  #expect(fields["build"] == .string("grabber-33f057ead"))
   #expect(fields["left_app"] == .bool(false))
   #expect(fields["outcome"] == .string("no_prompt"))
-  #expect(fields["builds_page"] == .string("https://c.example.ts.net/builds/"))
-  #expect(fields["builds_page_opened"] == nil)
+  #expect(fields["superseded"] == nil)
 
-  let refused = BugKitInstallOutcome.refused.fields(
-    build: offer, accepted: false, leftApp: false, buildsPage: nil, openedBuildsPage: false)
-  #expect(refused["outcome"] == .string("refused"))
-  #expect(refused["builds_page_opened"] == .bool(false))
+  let superseded = BugKitInstallOutcome.prompted.promptFields(build: offer, leftApp: true, superseded: true)
+  #expect(superseded["outcome"] == .string("prompted"))
+  #expect(superseded["superseded"] == .bool(true))
 }
 
 @Test func aRefusedInstallIsACopyableProblemNeverFiled() throws {
