@@ -191,8 +191,10 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Summary:** The app checks the Cockpit by itself and a small banner offers a newer build: "Build N is ready: What's new · Install"
 - **From:** Igor, 2026-12-14 ("every app should check the Cockpit for a newer build and offer to install it … that one, I can install over the web"); spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
+- **Issues:** bug-cz4 (Install did nothing on the phone, grabber 5349 to 5359, 2026-12-14)
 - **Status:**
   - `BugKitUpdateMonitor` (Foundation: the throttle, the offer rule, dismissal, the log) and `.bugKitUpdates(…)` (the banner, iOS; nothing elsewhere). Verified on the host by `UpdateMonitorTests` (macOS, so the modifier's no-op off iOS compiles); the banner by typecheck (generic iOS, watchOS and Mac Catalyst builds). Merged in [3fa41bd](https://github.com/idvorkin/bug-kit/commit/3fa41bd) (#190), released as v0.4.13; CI's Swift 6 iOS and watchOS compile passed. A remembered offer must be main's, and Updates names branch-only and branch builds (bug-0fb): host `UpdateMonitorTests`. Only main's builds, one order (bug-e2b): `CockpitBuild.isMain` (the Cockpit's `channel`, else the name), `builds(for:in:)` by build number; the uploaders' `-branch` mark; host `UpdateMonitorTests`, `UpdatesTests`, `test_ota_upload.py`, `test_release_scripts.py`. Still to do: a device check once an app with two published builds adopts it.
+  - Install, judged (bug-cz4): `BugKitInstallOutcome` and `BugKitUpdates.buildsPage` (Foundation), `BugKitInstallTracker` (iOS: SwiftUI `openURL` with its result, the scene leaving the foreground as the prompt). Verified on the host by `UpdateInstallTests`; the banner and Updates by typecheck (Swift 6, iOS app and app extension). Still to do: the device check, the first `install_open` from Igor's phone.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -204,6 +206,14 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** an app that names its Cockpit, and the Cockpit lists a build of this app's bundle id with a higher build number than this one
 - **When:** the app launches, or comes back to the foreground
 - **Then:** a banner at the top says "Build N is ready" with What's new (opens Updates), Install (opens the build's install link, so iOS asks and installs over the web) and a close button
+
+- **Scenario:** Install does nothing (bug-cz4)
+- **Given:** I tap Install, on the banner or in Updates
+- **When:** iOS refuses the install link
+- **Then:** a copyable error under the banner (or at the top of Updates) names the link and the refusal, is not filed automatically, and the Cockpit's builds page opens in Safari
+- **And when:** iOS takes the link but the app is still in front a few seconds later (no install prompt)
+- **Then:** the same copyable error says no prompt appeared, with *Install from Safari*, which opens the builds page
+- **And:** every tap logs `install_open` with the link, whether iOS took it, and whether the app left the foreground
 
 - **Scenario:** Checked at most every 30 minutes
 - **Given:** a check ran, whatever its outcome, less than 30 minutes ago
