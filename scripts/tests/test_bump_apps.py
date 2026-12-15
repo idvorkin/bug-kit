@@ -37,12 +37,20 @@ def swiftpm_resolved(version):
          "state": {"revision": "swiftpm", "version": version}}], "version": 3}
 
 
-# `swift package resolve bug-kit --version V`: writes SwiftPM's own lockfile at V, or FAKE_RESOLVED_VERSION.
+# `swift package resolve`, as SwiftPM 6.4 does it (bug-3tv): the named form, `resolve bug-kit --version V`, fails
+# with "dependency 'bug-kit' was not found" in a folder that has resolved nothing yet (a fresh worktree); the plain form
+# resolves the manifest's pin and writes SwiftPM's own lockfile at it, or at FAKE_RESOLVED_VERSION.
 SWIFT_STUB = """#!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
 with open(os.environ["SWIFT_LOG"], "a") as f:
     f.write(os.getcwd() + " " + " ".join(sys.argv[1:]) + "\\n")
-version = os.environ.get("FAKE_RESOLVED_VERSION") or sys.argv[sys.argv.index("--version") + 1]
+if sys.argv[1:3] != ["package", "resolve"]:
+    sys.exit("stub: only `swift package resolve`")
+if len(sys.argv) > 3 and not os.path.isdir(".build/checkouts"):
+    sys.exit("error: dependency '" + sys.argv[3] + "' was not found")
+pin = re.search(r'idvorkin/bug-kit"[^)]*?(?:exact|from):\\s*"([0-9.]+)"', open("Package.swift").read())
+version = os.environ.get("FAKE_RESOLVED_VERSION") or pin.group(1)
+os.makedirs(".build/checkouts/bug-kit", exist_ok=True)
 pins = [{"identity": "bug-kit", "kind": "remoteSourceControl", "location": "https://github.com/idvorkin/bug-kit",
          "state": {"revision": "swiftpm", "version": version}}]
 open("Package.resolved", "w").write(json.dumps({"originHash": "from-swiftpm", "pins": pins, "version": 3}) + "\\n")
@@ -140,7 +148,7 @@ def test_the_resolver_writes_the_lockfile_beside_a_package_swift_pin(tmp_path):
     assert bump(env, "0.4.14", "--only", "demo", "--apply").returncode == 0
     tree = tmp_path / "bumps" / "demo"
     log = (tmp_path / "swift.log").read_text().splitlines()
-    assert [line.split(" ", 1)[1] for line in log] == ["package resolve bug-kit --version 0.4.14"]
+    assert [line.split(" ", 1)[1] for line in log] == ["package resolve"]
     assert Path(log[0].split(" ", 1)[0]).resolve() == tree.resolve()
     assert json.loads(committed(tree, "Package.resolved")) == swiftpm_resolved("0.4.14")
 
