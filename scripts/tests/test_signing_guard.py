@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -10,11 +11,13 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = ROOT / "scripts/signing-guard.sh"
+# The cheap fakes' interpreter: dash starts in about half the time of bash-as-sh (both ship with macOS).
+SH = shutil.which("dash") or "/bin/sh"
 
 
-def tool(folder, name, body):
+def tool(folder, name, body, interpreter=sys.executable):
     path = folder / name
-    path.write_text(f"#!{sys.executable}\n" + body)
+    path.write_text(f"#!{interpreter}\n" + body)
     path.chmod(0o755)
     return path
 
@@ -22,36 +25,46 @@ def tool(folder, name, body):
 def fake_tools(tmp_path, states):
     folder = tmp_path / "bin"
     folder.mkdir()
-    state = tmp_path / "states.json"
-    state.write_text(json.dumps(states))
+    # One state per line: ioreg's Nth call answers the Nth, and the last one from then on.
+    (tmp_path / "states").write_text("".join(f"{s}\n" for s in states))
     # Isolated from the real Mac's App Store Connect key (story 029): a temporary HOME, no ASC_* values, and the
     # build run outside any Git checkout, so only a test that sets up a key gets one.
     env = {k: v for k, v in os.environ.items() if not k.startswith("ASC_") and k != "BUGKIT_ASC_KEY"}
     env.update(PATH=f"{folder}:{os.environ['PATH']}", GUARD_TEST_ROOT=str(tmp_path), HOME=str(tmp_path))
-    tool(folder, "ioreg", '''import json, os, pathlib, sys
+    # bug-4v3: the fakes the guard runs on every poll (ioreg, sleep) and caffeinate are POSIX sh, not Python. A
+    # locked Mac polls 24 times; 49 Python start-ups took the run past the 10 s hang watchdog under load, while
+    # sh starts in a few milliseconds. ioreg answers only once caffeinate has recorded itself, so every test sees
+    # the display assertion in place before the guard's first poll, ordered by that event rather than a clock.
+    tool(folder, "ioreg", '''set -eu
+root=$GUARD_TEST_ROOT
+[ "$*" = "-n Root -d1" ] || { echo "fake ioreg: unexpected arguments: $*" >&2; exit 2; }
+until [ -s "$root/caffeinate.json" ]; do /bin/sleep 0.01; done
+# Shell builtins only, so a poll costs one process: answer state number <calls so far>, the last one from then on.
+calls=0; [ ! -f "$root/ioreg-calls" ] || read -r calls < "$root/ioreg-calls"
+echo $((calls + 1)) > "$root/ioreg-calls"
+i=0; current=
+while IFS= read -r line; do
+  current=$line
+  [ "$i" -lt "$calls" ] || break
+  i=$((i + 1))
+done < "$root/states"
+[ "$current" != error ] || exit 1
+printf '%s\\n' "$current"
+''', interpreter=SH)
+    tool(folder, "caffeinate", '''root=$GUARD_TEST_ROOT
+printf '{"args": ["%s", "%s", "%s"], "pid": %d}\\n' "$1" "$2" "$3" "$$" > "$root/caffeinate.json.part"
+/bin/mv -f "$root/caffeinate.json.part" "$root/caffeinate.json"
+exec /bin/sleep 86400  # same pid: the guard's kill ends it
+''', interpreter=SH)
+    # A guard that keeps polling past its 24 is stopped by the poll count, not by the subprocess watchdog.
+    tool(folder, "sleep", '''[ "$*" = 5 ] || { echo "fake sleep: unexpected arguments: $*" >&2; exit 2; }
+echo wait >> "$GUARD_TEST_ROOT/waited"
+n=0; [ ! -f "$GUARD_TEST_ROOT/sleeps" ] || read -r n < "$GUARD_TEST_ROOT/sleeps"
+n=$((n + 1)); echo "$n" > "$GUARD_TEST_ROOT/sleeps"
+if [ "$n" -gt 24 ]; then echo "fake sleep: the guard polled more than 24 times; stopping it" >&2; kill -TERM "$PPID"; fi
+''', interpreter=SH)
+    tool(folder, "fake-build", '''import json, os, pathlib, sys
 root = pathlib.Path(os.environ['GUARD_TEST_ROOT'])
-assert sys.argv[1:] == ['-n', 'Root', '-d1']
-states = json.loads((root / 'states.json').read_text())
-current = states.pop(0) if len(states) > 1 else states[0]
-(root / 'states.json').write_text(json.dumps(states))
-if current == 'error': sys.exit(1)
-print(current)
-''')
-    tool(folder, "caffeinate", '''import json, os, pathlib, signal, sys
-root = pathlib.Path(os.environ['GUARD_TEST_ROOT'])
-(root / 'caffeinate.json').write_text(json.dumps({'args': sys.argv[1:], 'pid': os.getpid()}))
-signal.pause()
-''')
-    tool(folder, "sleep", '''import os, pathlib, sys
-assert sys.argv[1:] == ['5']
-root = pathlib.Path(os.environ['GUARD_TEST_ROOT'])
-with (root / 'waited').open('a') as f: f.write('wait\\n')
-''')
-    tool(folder, "fake-build", '''import json, os, pathlib, sys, time
-root = pathlib.Path(os.environ['GUARD_TEST_ROOT'])
-for _ in range(100):
-    if (root / 'caffeinate.json').exists(): break
-    time.sleep(.01)
 with (root / 'builds.jsonl').open('a') as f: f.write(json.dumps(sys.argv[1:]) + '\\n')
 if os.environ.get('GUARD_TEST_ECHO_ARGS'):  # like Xcode's "Command line invocation"
     print('Command line invocation:\\n    xcodebuild ' + ' '.join(sys.argv[1:]), file=sys.stderr, flush=True)
