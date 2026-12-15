@@ -13,6 +13,7 @@
     private var pending: (build: CockpitBuild, log: ([String: JSONValue]) -> Void)?
     private var leftApp = false
     private var waiting: Task<Void, Never>?
+    private var tap = 0
     // Set once in init and read only by deinit, to remove it.
     nonisolated(unsafe) private var observer: NSObjectProtocol?
 
@@ -35,7 +36,7 @@
       log: @escaping ([String: JSONValue]) -> Void
     ) {
       guard let url = build.installURL else { return }
-      let page = BugKitUpdates.buildsPage(cockpit: cockpit, build: build)
+      let page = BugKitUpdates.buildsPage(cockpit: cockpit)
       // A tap before the last one's wait is over: log that one as it stood, so every tap has its event.
       if let earlier = pending {
         earlier.log(
@@ -47,8 +48,19 @@
       problem = nil
       buildsPage = nil
       leftApp = false
+      tap += 1
+      let current = tap
       openURL(url) { [weak self] accepted in
         guard let self else { return }
+        guard self.tap == current else {
+          log(BugKitUpdates.installOpenFields(build: build, accepted: accepted))
+          if accepted {
+            log(
+              BugKitInstallOutcome(accepted: true, leftApp: self.leftApp)
+                .promptFields(build: build, leftApp: self.leftApp, superseded: true))
+          }
+          return
+        }
         guard accepted else {
           let outcome = BugKitInstallOutcome.refused
           self.problem = outcome.problem(build: build, running: running, buildsPage: page)

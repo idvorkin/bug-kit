@@ -69,19 +69,8 @@ extension BugKitUpdates {
   /// How long after opening the link the app must have left the foreground for the install prompt to count as shown.
   public static let installPromptWait: TimeInterval = 6
 
-  /// The Cockpit's builds page (`<cockpit>/builds/`), where Safari's Install works. Without a Cockpit, the folder of
-  /// the build's manifest (its own, or the one inside its install link); nil when neither is known.
-  public static func buildsPage(cockpit: URL?, build: CockpitBuild) -> URL? {
-    if let cockpit {
-      return cockpit.appendingPathComponent("builds", isDirectory: true)
-    }
-    let manifest =
-      build.manifest.flatMap { URL(string: $0) }
-      ?? build.installURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
-      .queryItems?.first { $0.name == "url" }?.value.flatMap { URL(string: $0) }
-    guard let manifest, let scheme = manifest.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
-      return nil
-    }
-    return manifest.deletingLastPathComponent()
+  /// The Cockpit's builds page (`<cockpit>/builds/`), where Safari's Install works; nil without a Cockpit.
+  public static func buildsPage(cockpit: URL?) -> URL? {
+    cockpit?.appendingPathComponent("builds", isDirectory: true)
   }
 }

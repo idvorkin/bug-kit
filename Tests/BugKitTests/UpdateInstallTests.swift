@@ -24,22 +24,14 @@ private let running = BugKitRunningBuild(
 @Test func buildsPageIsTheCockpitsBuildsFolder() {
   let cockpit = URL(string: "https://c.example.ts.net")!
   #expect(
-    BugKitUpdates.buildsPage(cockpit: cockpit, build: offer)?.absoluteString == "https://c.example.ts.net/builds/")
+    BugKitUpdates.buildsPage(cockpit: cockpit)?.absoluteString == "https://c.example.ts.net/builds/")
   let trailing = URL(string: "https://c.example.ts.net/")!
   #expect(
-    BugKitUpdates.buildsPage(cockpit: trailing, build: offer)?.absoluteString == "https://c.example.ts.net/builds/")
+    BugKitUpdates.buildsPage(cockpit: trailing)?.absoluteString == "https://c.example.ts.net/builds/")
 }
 
-@Test func buildsPageWithoutACockpitComesFromTheManifest() {
-  #expect(BugKitUpdates.buildsPage(cockpit: nil, build: offer)?.absoluteString == "https://c.example.ts.net/builds/")
-  var noManifest = offer
-  noManifest.manifest = nil
-  // The manifest inside the install link, when the build lists none of its own.
-  #expect(
-    BugKitUpdates.buildsPage(cockpit: nil, build: noManifest)?.absoluteString == "https://c.example.ts.net/builds/")
-  var nothing = noManifest
-  nothing.install = nil
-  #expect(BugKitUpdates.buildsPage(cockpit: nil, build: nothing) == nil)
+@Test func noBuildsPageWithoutACockpit() {
+  #expect(BugKitUpdates.buildsPage(cockpit: nil) == nil)
 }
 
 @Test func installOpenIsLoggedAsSoonAsIOSAnswers() {
