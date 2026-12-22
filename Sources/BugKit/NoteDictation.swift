@@ -476,11 +476,16 @@ public struct DictationJoin: Equatable, Sendable {
       failing message: String, _ fields: [String: JSONValue], why: String, _ generation: UUID
     ) {
       guard owner == generation else { return }
+      // The app hears of each change below as it happens and may call `stop` from there: then this is over.
       fail(message, fields)
-      guard !ending else { return }
+      guard owner == generation, !ending else { return }
       ending = true
       audioTask?.cancel()
-      listening = false; processing = true
+      processing = true
+      // `stop` cleared it, but a published value is stored only after its observers return.
+      guard owner == generation else { processing = false; return }
+      listening = false
+      guard owner == generation else { return }
       capture.stop()
       let backend = provider, results = resultTask
       Task { [weak self] in

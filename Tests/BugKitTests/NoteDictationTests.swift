@@ -1,4 +1,5 @@
 #if os(iOS) || os(macOS)
+  import Combine
   import Foundation
   import Testing
   @testable import BugKit
@@ -1331,6 +1332,42 @@
       #expect(errors.map { $0["where"] } == [.string("recognizer"), .string("finish_timeout")])
       #expect(errors.last?["message"] == .string("Speech recognition took too long. Your note is still here."))
       #expect(await provider.cancellations == 1)
+    }
+
+    enum Observed: CaseIterable { case problem, listening, processing }
+
+    /// An app that cancels from inside its own observer of the failure ends the dictation there and then.
+    @MainActor
+    @Test(arguments: Observed.allCases)
+    func stoppingFromAnObserverOfTheFailureLeavesNothingBusy(_ observed: Observed) async throws {
+      let fixture = try DictationFixture()
+      defer { fixture.cleanup() }
+      let dictation = fixture.dictation
+      dictation.toggle(note: "typed") { fixture.note.value = $0 }
+      try await fixture.until { dictation.listening }
+      var stops = 0
+      let cancel = { @MainActor in
+        guard stops == 0 else { return }
+        stops += 1
+        dictation.stop(why: "cancel")
+      }
+      let observer =
+        switch observed {
+        case .problem: dictation.$problem.filter { $0 != nil }.sink { _ in cancel() }
+        case .listening: dictation.$listening.filter { !$0 }.sink { _ in cancel() }
+        case .processing: dictation.$processing.filter { $0 }.sink { _ in cancel() }
+        }
+      defer { observer.cancel() }
+      await fixture.provider.fail()
+      try await fixture.until { stops == 1 }
+      #expect(!dictation.busy)
+      #expect(dictation.problem == "The speech service stopped unexpectedly")
+      #expect(fixture.events.all.filter { $0.0 == "dictation_stop" }.map { $0.1["why"] } == [.string("cancel")])
+
+      dictation.toggle(note: "typed") { fixture.note.value = $0 }
+      try await fixture.until { dictation.listening }
+      #expect(await dictation.finish(why: "log_it"))
+      #expect(fixture.note.value == "typed spoken final")
     }
 
     enum AudioEnd: CaseIterable { case recognizer, timeout, audioSend, cancel, normal }
