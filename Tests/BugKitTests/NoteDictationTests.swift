@@ -830,7 +830,9 @@
       microphone: (@MainActor () async -> Bool)? = nil,
       hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false },
       hostAcquireMicrophone: (@MainActor () -> Bool)? = nil,
-      hostReleaseMicrophone: (@MainActor () -> Void)? = nil
+      hostReleaseMicrophone: (@MainActor () -> Void)? = nil,
+      finishCap: Duration = .seconds(10),
+      providerFactory: (@MainActor @Sendable () -> any BugDictationProvider)? = nil
     ) throws {
       suite = "BugKit-dictation-\(UUID())"
       defaults = try #require(UserDefaults(suiteName: suite))
@@ -838,7 +840,7 @@
       let events = events
       dictation = NoteDictation(
         logger: { name, fields in MainActor.assumeIsolated { events.all.append((name, fields)) } },
-        providerFactory: { [provider] in provider }, capture: capture,
+        providerFactory: providerFactory ?? { [provider] in provider }, capture: capture,
         permissions: DictationPermissions(
           speech: {
             counts.speech += 1; return true
@@ -848,7 +850,7 @@
           },
           speechStatus: { "authorized" }),
         defaults: defaults, hostMicrophoneBusy: hostMicrophoneBusy, hostAcquireMicrophone: hostAcquireMicrophone,
-        hostReleaseMicrophone: hostReleaseMicrophone)
+        hostReleaseMicrophone: hostReleaseMicrophone, finishCap: finishCap)
     }
     func until(_ predicate: @MainActor () -> Bool) async throws {
       for _ in 0..<2_000 {
@@ -968,5 +970,239 @@
       results?.finish(); results = nil
     }
     func cancel() async { cancellations += 1; results?.finish(); results = nil }
+  }
+
+  // MARK: - bug-gabe: words already received reach the note before a failed dictation ends
+
+  /// Runs `body` while the main thread is held, and lets it go shortly after: what `body` hands over is waiting, and
+  /// whatever its caller does next (a throw) has happened, before anything runs on the main actor.
+  private func withMainBusy(_ body: () async -> Void) async {
+    let held = AsyncStream<Void>.makeStream()
+    let release = DispatchSemaphore(value: 0)
+    DispatchQueue.main.async {
+      held.continuation.finish(); release.wait()
+    }
+    for await _ in held.stream {}
+    await body()
+    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(30)) { release.signal() }
+  }
+
+  /// Deepgram's socket, failing right after two finals the provider has already handed on.
+  private actor FailingSocket: DictationSocket {
+    enum Failure: CaseIterable { case closeStreamSend, audioSend, errorReply, dropAtStop }
+    let failure: Failure
+    private var queue: [Result<URLSessionWebSocketTask.Message, Error>] = []
+    private var waiter: CheckedContinuation<URLSessionWebSocketTask.Message, Error>?
+    private var receives = 0
+    private var chunks = 0
+    init(_ failure: Failure) { self.failure = failure }
+    func open() async throws {}
+    func say(_ words: String, at start: Double) {
+      push(
+        .success(
+          .string(
+            #"{"type":"Results","start":\#(start),"is_final":true,"channel":{"alternatives":[{"transcript":"\#(words)"}]}}"#
+          )))
+    }
+    private func push(_ value: Result<URLSessionWebSocketTask.Message, Error>) {
+      if let waiter { self.waiter = nil; waiter.resume(with: value) } else { queue.append(value) }
+    }
+    private func handOverTheLastWords() async {
+      await withMainBusy {
+        for (start, words) in [(1.0, "more"), (2.0, "last")] {
+          let before = receives
+          say(words, at: start)
+          // The provider asks for the next message once it has passed this one on.
+          while receives == before { await Task.yield() }
+        }
+      }
+    }
+    func send(_ message: URLSessionWebSocketTask.Message) async throws {
+      if case .data = message {
+        chunks += 1
+        guard failure == .audioSend, chunks == 2 else { return }
+        await handOverTheLastWords()
+        throw URLError(.networkConnectionLost)
+      }
+      await handOverTheLastWords()
+      switch failure {
+      case .errorReply: push(.success(.string(#"{"type":"Error"}"#)))
+      case .dropAtStop: push(.failure(URLError(.networkConnectionLost)))
+      case .closeStreamSend, .audioSend: throw URLError(.networkConnectionLost)
+      }
+    }
+    func receive() async throws -> URLSessionWebSocketTask.Message {
+      receives += 1
+      if !queue.isEmpty { return try queue.removeFirst().get() }
+      return try await withCheckedThrowingContinuation { waiter = $0 }
+    }
+    func close() async { waiter?.resume(throwing: CancellationError()); waiter = nil }
+  }
+
+  @MainActor
+  @Test(arguments: FailingSocket.Failure.allCases)
+  fileprivate func wordsAlreadyReceivedReachTheNoteWhenDeepgramFails(_ failure: FailingSocket.Failure) async throws {
+    let socket = FailingSocket(failure)
+    let fixture = try DictationFixture(providerFactory: {
+      DeepgramDictationProvider(credential: { .apiKey("test-only") }, socketFactory: { _, _ in socket })
+    })
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    await socket.say("first", at: 0)
+    try await fixture.until { fixture.note.value == "typed first" }
+    if failure == .audioSend {
+      fixture.capture.send(Data([0, 0]))
+      try await fixture.until { !fixture.dictation.busy }
+    } else {
+      #expect(await fixture.dictation.finish(why: "log_it") == false)
+    }
+    #expect(fixture.note.value == "typed first more last")
+    #expect(!fixture.dictation.busy)
+    let wants: (String, String) =
+      switch failure {
+      case .closeStreamSend: ("Speech recognition could not finish. Your note is still here.", "finish")
+      case .audioSend: ("Speech recognition stopped receiving audio", "audio_send")
+      case .errorReply, .dropAtStop: ("The speech service stopped unexpectedly", "recognizer")
+      }
+    #expect(fixture.dictation.problem == wants.0)
+    #expect(fixture.dictation.problemState["where"] == .string(wants.1))
+    #expect(fixture.events.all.filter { $0.0 == "dictation_error" }.count == 1)
+    #expect(fixture.events.all.filter { $0.0 == "dictation_stop" }.count == 1)
+  }
+
+  /// A service at its worst: each step does what the test says, and `late` speaks whenever the test likes.
+  private actor AwkwardProvider: BugDictationProvider {
+    enum Stop { case timesOut, neverReturns, returnsWhenCancelled }
+    nonisolated let name = "Awkward"
+    nonisolated let requiresSpeechAuthorization = false
+    private let stop: Stop
+    private let cancelHangs: Bool
+    private let cancelError: Error?
+    private var results: AsyncThrowingStream<String, Error>.Continuation?
+    private var hung: [CheckedContinuation<Void, Never>] = []
+    private var chunks = 0
+    init(stop: Stop = .timesOut, cancelHangs: Bool = false, cancelError: Error? = nil) {
+      self.stop = stop; self.cancelHangs = cancelHangs; self.cancelError = cancelError
+    }
+    func start() async throws -> AsyncThrowingStream<String, Error> {
+      let (stream, continuation) = AsyncThrowingStream<String, Error>.makeStream()
+      results = continuation; return stream
+    }
+    func say(_ text: String) { results?.yield(text) }
+    func appendAudio(_ pcm16: Data) async throws {
+      chunks += 1
+      if chunks == 2 { throw TestNoteError.failed }
+    }
+    func finish() async throws {
+      await withMainBusy {
+        say("more"); say("more last")
+        // Longer than the test's cap on a stop, so that has passed too when the main thread is free again.
+        if stop != .timesOut { try? await Task.sleep(for: .milliseconds(120)) }
+      }
+      if stop != .timesOut { await withCheckedContinuation { hung.append($0) } }
+      if stop == .returnsWhenCancelled { return }
+      // Deepgram's and Apple's own time limit: the stream is closed, then the stop fails.
+      results?.finish(); results = nil
+      throw DictationProviderError.finishTimedOut
+    }
+    func cancel() async {
+      if cancelHangs { return await withCheckedContinuation { hung.append($0) } }
+      results?.finish(throwing: cancelError); results = nil
+      if stop == .returnsWhenCancelled { letGo() }
+    }
+    func letGo() { hung.forEach { $0.resume() }; hung = [] }
+  }
+
+  @MainActor
+  @Test func wordsAlreadyReceivedReachTheNoteWhenTheStopTimesOut() async throws {
+    let provider = AwkwardProvider()
+    let fixture = try DictationFixture(providerFactory: { provider })
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    #expect(await fixture.dictation.finish(why: "log_it") == false)
+    #expect(fixture.note.value == "typed more last")
+    #expect(fixture.dictation.problem == "Speech recognition could not finish. Your note is still here.")
+    #expect(!fixture.dictation.busy)
+  }
+
+  @MainActor
+  @Test func aStuckProviderCannotHoldTheNoteOpen() async throws {
+    // The stop, the cancel and the stream all hang: the words it gave are kept, and the dictation still ends.
+    let provider = AwkwardProvider(stop: .neverReturns, cancelHangs: true)
+    let fixture = try DictationFixture(finishCap: .milliseconds(80), providerFactory: { provider })
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    let clock = ContinuousClock(), began = clock.now
+    let finish = Task { await fixture.dictation.finish(why: "log_it") }
+    try await fixture.until { !fixture.dictation.busy }
+    #expect(clock.now - began < .seconds(5))
+    #expect(fixture.note.value == "typed more last")
+    #expect(fixture.dictation.problem == "Speech recognition took too long. Your note is still here.")
+    #expect(fixture.dictation.problemState["where"] == .string("finish_timeout"))
+    await provider.letGo()
+    #expect(await finish.value == false)
+    #expect(fixture.dictation.problemState["where"] == .string("finish_timeout"))
+    #expect(fixture.events.all.filter { $0.0 == "dictation_stop" }.count == 1)
+  }
+
+  @MainActor
+  @Test func aStopThatReturnsAfterItTookTooLongIsStillAFailure() async throws {
+    let provider = AwkwardProvider(stop: .returnsWhenCancelled)
+    let fixture = try DictationFixture(finishCap: .milliseconds(80), providerFactory: { provider })
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    #expect(await fixture.dictation.finish(why: "log_it") == false)
+    #expect(!fixture.dictation.busy)
+    #expect(fixture.note.value == "typed more last")
+    #expect(fixture.dictation.problemState["where"] == .string("finish_timeout"))
+    #expect(fixture.events.last("dictation_stop")?["why"] == .string("timeout"))
+  }
+
+  @MainActor
+  @Test func theFirstFailureIsTheOneShown() async throws {
+    // Ending the service after a failed send makes its stream fail too: that is a consequence, not the news.
+    let provider = AwkwardProvider(cancelError: URLError(.cancelled))
+    let fixture = try DictationFixture(providerFactory: { provider })
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.capture.send(Data([0, 0]))
+    try await fixture.until { !fixture.dictation.busy }
+    #expect(fixture.dictation.problem == "Speech recognition stopped receiving audio")
+    #expect(fixture.dictation.problemState["where"] == .string("audio_send"))
+    #expect(fixture.events.all.filter { $0.0 == "dictation_error" }.count == 1)
+  }
+
+  @MainActor
+  @Test func aCancelWhileTheLastWordsArriveAddsNothingToTheNextDictation() async throws {
+    let old = AwkwardProvider(cancelHangs: true), new = AwkwardProvider()
+    var providers = [old, new]
+    let fixture = try DictationFixture(providerFactory: { providers.removeFirst() })
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    await old.say("kept")
+    try await fixture.until { fixture.note.value == "kept" }
+    fixture.capture.send(Data([0, 0]))
+    try await fixture.until { fixture.dictation.problem != nil }
+    #expect(fixture.dictation.busy)
+    fixture.dictation.stop(why: "cancel")
+    #expect(!fixture.dictation.busy)
+    await old.say("late")
+    fixture.dictation.toggle(note: fixture.note.value) { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    await old.say("later")
+    // Past the time the old one would have ended by.
+    try await Task.sleep(for: .milliseconds(1_300))
+    #expect(fixture.note.value == "kept")
+    #expect(fixture.dictation.listening)
+    #expect(fixture.dictation.problem == nil)
+    await new.say("mine")
+    try await fixture.until { fixture.note.value == "kept mine" }
+    await old.letGo()
   }
 #endif

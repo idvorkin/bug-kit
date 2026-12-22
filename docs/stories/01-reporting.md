@@ -204,7 +204,8 @@ Part of the [BugKit stories](README.md).
   came back to the front, with no reason logged); bug-vxw (#142: a device change settles with one rebuild, as
   context-grabber's call does since its #1698); bug-gpw (a rebuild took the microphone while the app held it); bug-tk1 (a stop put dictation's session back over
   the app's call); bug-7pv (a dictation resumed as the last one ended got the old one's finish back from Log it, and
-  never stopped or handed the floor back)
+  never stopped or handed the floor back); bug-gabe (words the speech service had already sent were dropped when the
+  dictation failed just after them)
 - **Status:**
   - `NoteDictation`, behind `options.dictation` (off by default: it needs the speech and microphone usage strings). Verified by typecheck.
   - `DictationText.merge` is verified on the host by `dictatedWordsGoAfterTheTypedNote`.
@@ -267,6 +268,12 @@ Part of the [BugKit stories](README.md).
     `aDictationStartedAsTheLastOneEndsFinishesItsOwnWords`, which resumes from the release hook to force that moment
     every run. The hook's plumbing through `BugReporterHooks` is verified by the
     iOS typecheck; apps without it compile unchanged.
+  - Words already received when a dictation fails (bug-gabe): they reach the note before it ends, for at most a second,
+    verified on the Mac host with the main thread held busy by `wordsAlreadyReceivedReachTheNoteWhenDeepgramFails`,
+    `wordsAlreadyReceivedReachTheNoteWhenTheStopTimesOut`, `aStuckProviderCannotHoldTheNoteOpen`,
+    `theFirstFailureIsTheOneShown`, `aStopThatReturnsAfterItTookTooLongIsStillAFailure` and
+    `aCancelWhileTheLastWordsArriveAddsNothingToTheNextDictation`. Apple's provider ends a stop the way the timed-out
+    one there does; its own recognizer is a device check, still to do.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
     `DictationRules.backOnPick` and `routeChange`, verified on the host by `backOnThePickNeedsAPickTheTapLeft` and
     `aRouteChangeFollowsTheNewInput`; every route change is logged as `dictation_route_change` (#133), its fields
@@ -303,6 +310,14 @@ Part of the [BugKit stories](README.md).
 - **Then:**
   - the button is off, or the dialog says why in words;
   - the log has `dictation_error` with the reason.
+
+- **Scenario:** Dictation fails just after some words arrived (bead bug-gabe)
+- **Given:** the speech service has sent words that are not in the note yet
+- **When:** the stop can't be sent or times out, the sound can't be sent, or the service answers with an error
+- **Then:**
+  - those words are in the note when the dictation ends, and the dialog says what failed first, not what followed;
+  - a service that never lets go holds the dictation at most about a second longer;
+  - if I cancel meanwhile, what the note shows stays as it is, and nothing late reaches it or my next dictation.
 
 - **Scenario:** Asking who has the microphone never takes it; only starting does (bead bug-0pg)
 - **Given:** the app keeps its own record of who has the microphone, and gives BugKit both a way to ask whether it is
