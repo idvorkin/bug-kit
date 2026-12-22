@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # What's new, made at build time (CG story 148): the app's last month of `git log` plus its stories' summaries,
 # written as the JSON the app bundles and `WhatsNewFeed.decode` reads. Never fails the build: without git history
-# or a compiler the app gets an empty feed and says "nothing new".
+# or a compiler the app gets an empty feed and says "nothing new". A change shown in its commit's own words loses the
+# commit's "feat(chat): " and the bead id at its end (#217).
 #
 #   scripts/whats-new.sh <out.json> [--repo <dir>] [--stories <dir>] [--path <git pathspec>] [--base-url <url>] [--days N]
 #                        [--fixed-reports]
@@ -65,4 +66,6 @@ if [ -n "$fixed_reports" ]; then
     echo "whats-new: no gh; no fixed reports" >&2
   fi
 fi
-"$tool" "$work/log.txt" "$stories" "$out" "$base" "$days" "$issues" || empty "the tool failed"
+# The repo's bead prefix (context_grabber's ids are context-grabber-…), so the ids that end subjects are left out.
+beads=$(sed -n 's/.*"dolt_database": *"\([A-Za-z0-9_-]*\)".*/\1/p' "$repo/.beads/metadata.json" 2>/dev/null | tr _ -)
+"$tool" "$work/log.txt" "$stories" "$out" "$base" "$days" "$issues" "$beads" || empty "the tool failed"

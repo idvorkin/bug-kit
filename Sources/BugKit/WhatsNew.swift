@@ -138,6 +138,12 @@ public enum WhatsNew {
   private static let storyInBody = try! NSRegularExpression(
     pattern: #"\bstor(?:y|ies)\s+(\d{3})\b"#, options: [.caseInsensitive])
 
+  /// "feat(widgets): ", "fix!: ": a conventional commit's type, lowercase as it is typed, so an area label ("Chat: ")
+  /// stays. Any word with a scope counts ("native(chat): "), except a revert, which would then claim its opposite.
+  private static let commitPrefix = try! NSRegularExpression(
+    pattern: #"^(?:(?:feat|fix|docs|test|refactor|chore|build|ci|style|perf)|(?!revert\b)[a-z]+(?=\())"#
+      + #"(?:\([^()]*\))?!?:\s+(?=\S)"#)
+
   /// #246: a subject naming no story still reaches one through the message ("Story 200.") or through the issue
   /// it names, which a story's Issues line lists. Shown under its own words, since it is the change itself.
   public static func parse(subject raw: String, body: String, issueStories: [Int: Int]) -> Parsed? {
@@ -152,7 +158,7 @@ public enum WhatsNew {
     }
     let named = matches(storyInBody, body).flatMap { group($0, 1, body) }.flatMap(Int.init)
     guard let story = named ?? issue.flatMap({ issueStories[$0] }) else { return nil }
-    return Parsed(story: story, text: sentence(text), issue: issue, leading: false)
+    return Parsed(story: story, text: sentence(withoutCommitPrefix(text)), issue: issue, leading: false)
   }
 
   /// Each issue a story's Issues line lists → that story; an issue two stories list goes to the first.
@@ -183,7 +189,7 @@ public enum WhatsNew {
         issue = issue ?? group(i, 1, text).flatMap(Int.init)
         text = remove(i, from: text)
       }
-      return Parsed(story: story, text: sentence(text), issue: issue, leading: true)
+      return Parsed(story: story, text: sentence(withoutCommitPrefix(text)), issue: issue, leading: true)
     }
     if let m = matches(bracketStories, subject), let story = Int(group(m, 1, subject) ?? "") {
       var text = remove(m, from: subject)
@@ -195,7 +201,7 @@ public enum WhatsNew {
         issue = issue ?? group(i, 1, text).flatMap(Int.init)
         text = remove(i, from: text)
       }
-      return Parsed(story: story, text: sentence(text), issue: issue, leading: false)
+      return Parsed(story: story, text: sentence(withoutCommitPrefix(text)), issue: issue, leading: false)
     }
     return nil
   }
@@ -266,10 +272,11 @@ public enum WhatsNew {
   // MARK: The feed
 
   /// Commits newest first (as `git log` gives them) → days newest first, one line per story per day, within
-  /// `days` days of `now`.
+  /// `days` days of `now`. `beadPrefix`: the repo's own bead prefix ("context-grabber"), so an id that ends a
+  /// subject without the word "bead" is left out too.
   public static func build(
     commits: [Commit], stories: [Int: Story], issueStories: [Int: Int] = [:], reportsByIssue: [Int: [String]] = [:],
-    now: Date, days: Int = 30, timeZone: TimeZone = .current
+    beadPrefix: String? = nil, now: Date, days: Int = 30, timeZone: TimeZone = .current
   ) -> [WhatsNewDay] {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = timeZone
@@ -280,6 +287,7 @@ public enum WhatsNew {
     dayFormat.locale = Locale(identifier: "en_US_POSIX")
     dayFormat.dateFormat = "yyyy-MM-dd"
 
+    let beads = trailingBeads(prefix: beadPrefix)
     var order: [String] = []
     var byDay: [String: [WhatsNewItem]] = [:]
     var seen = Set<String>()
@@ -295,13 +303,19 @@ public enum WhatsNew {
         continue
       }
       let story = stories[parsed.story]
-      let text = parsed.leading ? (story?.summary ?? parsed.text) : parsed.text
+      let bracket = matches(beads, parsed.text)
+      let own = bracket.map { sentence(remove($0, from: parsed.text)) } ?? parsed.text
+      let bracketIssue = bracket.flatMap { group($0, 0, parsed.text) }.flatMap { words in
+        matches(hashNumber, words).flatMap { group($0, 1, words) }
+      }
+      .flatMap(Int.init)
+      let text = parsed.leading ? (story?.summary ?? own) : own
       guard !text.isEmpty else { continue }
       if byDay[day] == nil { order.append(day) }
       byDay[day, default: []].append(
         WhatsNewItem(
-          story: parsed.story, text: text, issue: parsed.issue ?? story?.issue, sha: commit.sha, link: story?.link,
-          fixedReports: fixed.isEmpty ? nil : unique(fixed)))
+          story: parsed.story, text: text, issue: parsed.issue ?? bracketIssue ?? story?.issue, sha: commit.sha,
+          link: story?.link, fixedReports: fixed.isEmpty ? nil : unique(fixed)))
     }
     return order.map { WhatsNewDay(day: $0, items: byDay[$0] ?? []) }
   }
@@ -345,11 +359,30 @@ public enum WhatsNew {
     return line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
   }
 
-  /// Trimmed, first letter capitalised, no trailing full stop.
+  private static func withoutCommitPrefix(_ text: String) -> String {
+    matches(commitPrefix, text).map { remove($0, from: text) } ?? text
+  }
+
+  /// "(bead my-app-slpk)" or, with the repo's prefix, "(my-app-slpk, my-app-uwn1)" at the end of a change's words,
+  /// alone or with issues and stories: "(#12, my-app-slpk, story 086)".
+  /// Without the word or the prefix a bracket is left alone: "(hands-free)" looks like an id too.
+  private static func trailingBeads(prefix: String?) -> NSRegularExpression {
+    let id = #"[a-z0-9]+(?:-[a-z0-9]+)+(?:\.\d+)*"#
+    let own = prefix.map { "|" + NSRegularExpression.escapedPattern(for: $0) + #"-[a-z0-9]+(?:\.\d+)*"# } ?? ""
+    let bead = #"(?:beads?\s+\#(id)\#(own))"#
+    let entry = #"(?:\#(bead)|\#(id)|#\d+|(?i:story|stories)\s+\d+)"#
+    let separator = #"\s*[,;]\s*"#
+    return try! NSRegularExpression(
+      pattern: #"\s*\((?=(?:\#(entry)\#(separator))*\#(bead)\s*[,;)])\#(entry)(?:\#(separator)\#(entry))*\)$"#)
+  }
+
+  /// Trimmed, first letter capitalised unless the word has its own capitals ("iPad"), no trailing full stop.
   private static func sentence(_ text: String) -> String {
     var s = text.trimmingCharacters(in: .whitespacesAndNewlines)
     while s.hasSuffix(".") { s.removeLast() }
-    guard let first = s.first else { return s }
+    guard let first = s.first, !s.prefix(while: { $0.isLetter }).dropFirst().contains(where: \.isUppercase) else {
+      return s
+    }
     return first.uppercased() + s.dropFirst()
   }
 
