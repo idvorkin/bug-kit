@@ -184,10 +184,9 @@ public struct DictationJoin: Equatable, Sendable {
     private var startTask: Task<Void, Never>?
     private var audioTask: Task<Void, Never>?
     private var resultTask: Task<Void, Never>?
-    private var finishTask: Task<Bool, Never>?
-    /// bug-gabe: a failed dictation letting the words already received reach the note; whatever fails meanwhile is a
-    /// consequence and says nothing.
-    private var ending: Task<Void, Never>?
+    private var finishTask: Task<Void, Never>?
+    private var finishWaiters: [CheckedContinuation<Bool, Never>] = []
+    private var ending = false
     private var owner = UUID()
     /// This dictation lost the microphone to another app, or is restarting after that and is not listening yet: its
     /// failures are logged and keep the notice, and never become a `problem`.
@@ -238,7 +237,7 @@ public struct DictationJoin: Equatable, Sendable {
       // without reading the published flags, which a nonisolated deinit cannot.
       let release = holdsHostMicrophone ? hostReleaseMicrophone : nil
       guard provider != nil || release != nil else { return }
-      let capture = self.capture, backend = provider, logger = self.logger
+      let capture = self.capture, backend = ending ? nil : provider, logger = self.logger
       let end: @MainActor () -> Void = {
         capture.stop(); capture.restore()
         logger("dictation_stop", ["why": "deinit"])
@@ -387,10 +386,9 @@ public struct DictationJoin: Equatable, Sendable {
               }
             } catch {
               guard !Task.isCancelled else { return }
-              let ending = self?.end(
+              self?.end(
                 failing: "Speech recognition stopped receiving audio",
                 Self.fields(of: error, ["where": "audio_send"]), why: "error", generation)
-              await ending?.value
             }
           }
           self.resultTask = Task { [weak self] in
@@ -401,9 +399,10 @@ public struct DictationJoin: Equatable, Sendable {
               }
               if let self, self.owner == generation, self.listening { self.halt(why: "final") }
             } catch {
-              guard let self, self.owner == generation, self.ending == nil, !Task.isCancelled else { return }
-              self.fail("The speech service stopped unexpectedly", Self.fields(of: error, ["where": "recognizer"]))
-              self.halt(why: "error")
+              guard !Task.isCancelled else { return }
+              self?.end(
+                failing: "The speech service stopped unexpectedly", Self.fields(of: error, ["where": "recognizer"]),
+                why: "error", generation)
             }
           }
         } catch {
@@ -425,47 +424,40 @@ public struct DictationJoin: Equatable, Sendable {
     /// Returns false after a failure or cancellation; a save should then leave the dialog open for retry.
     @discardableResult
     public func finish(why: String) async -> Bool {
-      if let finishTask { return await finishTask.value }
+      if finishTask != nil || ending {
+        return await withCheckedContinuation { finishWaiters.append($0) }
+      }
       guard !starting else { stop(why: why); return false }
       guard let backend = provider else { return !processing }
       let generation = owner
       listening = false; processing = true
       capture.stop(); capture.restore()
       let sender = audioTask, results = resultTask
-      let work = Task { [weak self] () -> Bool in
+      finishTask = Task { [weak self] in
         do {
           await sender?.value
           try Task.checkCancellation()
+          guard self?.owner == generation, self?.ending == false else { return }
           try await backend.finish()
           await results?.value
-          guard let self, self.owner == generation, !Task.isCancelled else { return false }
-          // It took too long and is ending as a failure: returning now does not make it a success.
-          if let ending = self.ending { await ending.value; return false }
+          guard let self, self.owner == generation, !Task.isCancelled, !self.ending else { return }
           self.complete(why: why)
-          return true
         } catch {
-          guard !Task.isCancelled else { return false }
-          let ending = self?.end(
+          guard !Task.isCancelled else { return }
+          self?.end(
             failing: "Speech recognition could not finish. Your note is still here.", ["where": "finish"], why: "error",
             generation)
-          await ending?.value
-          return false
         }
       }
-      finishTask = work
       let timeout = Task { [weak self, cap = finishCap] in
         try? await Task.sleep(for: cap)
         guard let self, !Task.isCancelled, self.owner == generation, self.processing else { return }
-        _ = self.end(
+        self.end(
           failing: "Speech recognition took too long. Your note is still here.", ["where": "finish_timeout"],
           why: "timeout", generation)
       }
-      let success = await work.value
-      timeout.cancel()
-      // bug-7pv: only this finish's own task. The dictation has ended by now (`complete` or `halt` cleared it), and a
-      // new one may already have started in the gap before this resumes; that one's finish is not this one's to clear.
-      if finishTask == work { finishTask = nil }
-      return success
+      defer { timeout.cancel() }
+      return await withCheckedContinuation { finishWaiters.append($0) }
     }
 
     /// Cancel/close stops immediately, invalidates permission/network callbacks, and preserves the current note.
@@ -478,18 +470,19 @@ public struct DictationJoin: Equatable, Sendable {
     func clearNotice() { notice = nil }
 
     /// Ends a dictation that failed. The failure shows at once; then the words the provider had already handed over
-    /// reach the note, for at most a second, before everything stops (bug-gabe). The first failure wins: a later one
-    /// waits for the same end. `stop` in the meantime ends it there and then, and its words go nowhere.
+    /// reach the note, for at most a second, before everything stops (bug-gabe). `stop` in the meantime ends it
+    /// there and then, and its words go nowhere.
     private func end(
       failing message: String, _ fields: [String: JSONValue], why: String, _ generation: UUID
-    ) -> Task<Void, Never>? {
-      guard owner == generation else { return nil }
-      if let ending { return ending }
+    ) {
+      guard owner == generation else { return }
       fail(message, fields)
+      guard !ending else { return }
+      ending = true
       listening = false; processing = true
       capture.stop()
       let backend = provider, results = resultTask
-      let work = Task { [weak self] in
+      Task { [weak self] in
         // Cancelling closes the stream behind what is waiting in it. Either step can hang in a provider that does.
         let (over, signal) = AsyncStream<Void>.makeStream()
         Task {
@@ -503,8 +496,6 @@ public struct DictationJoin: Equatable, Sendable {
         guard let self, self.owner == generation else { return }
         self.halt(why: why)
       }
-      ending = work
-      return work
     }
 
     private func halt(why: String) {
@@ -513,14 +504,16 @@ public struct DictationJoin: Equatable, Sendable {
       startTask?.cancel(); startTask = nil
       audioTask?.cancel(); audioTask = nil
       resultTask?.cancel(); resultTask = nil
+      capture.stop()
+      if finishTask == nil { capture.restore() }
       finishTask?.cancel(); finishTask = nil
-      ending = nil
-      capture.stop(); capture.restore()
-      let backend = provider; provider = nil
+      let backend = ending ? nil : provider; provider = nil
+      ending = false
       Task { await backend?.cancel() }
       listening = false; starting = false; processing = false; refreshingMicrophones = false; onText = nil
       micTaken = false
       if wasBusy { logger("dictation_stop", ["why": .string(why)]) }
+      resolveFinish(false)
       releaseHostMicrophone()
     }
 
@@ -545,7 +538,13 @@ public struct DictationJoin: Equatable, Sendable {
       provider = nil; audioTask = nil; resultTask = nil; finishTask = nil; onText = nil; micTaken = false
       listening = false; starting = false; processing = false
       logger("dictation_stop", ["why": .string(why)])
+      resolveFinish(problem == nil)
       releaseHostMicrophone()
+    }
+
+    private func resolveFinish(_ success: Bool) {
+      let waiters = finishWaiters; finishWaiters.removeAll()
+      for waiter in waiters { waiter.resume(returning: success) }
     }
 
     /// #117: what failed, carried into the copyable problem and the log: the error's own words, and its domain and code,
@@ -558,7 +557,11 @@ public struct DictationJoin: Equatable, Sendable {
     }
 
     private func fail(_ message: String, _ fields: [String: JSONValue]) {
-      if micTaken { notice = Self.micTakenNotice } else { problem = message; problemState = fields }
+      if micTaken {
+        notice = Self.micTakenNotice
+      } else if provider == nil || problem == nil {
+        problem = message; problemState = fields
+      }
       logger("dictation_error", fields.merging(["message": .string(message)]) { first, _ in first })
     }
   }

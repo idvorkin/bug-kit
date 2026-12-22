@@ -271,8 +271,11 @@ Part of the [BugKit stories](README.md).
   - Words already received when a dictation fails (bug-gabe): they reach the note before it ends, for at most a second,
     verified on the Mac host with the main thread held busy by `wordsAlreadyReceivedReachTheNoteWhenDeepgramFails`,
     `wordsAlreadyReceivedReachTheNoteWhenTheStopTimesOut`, `aStuckProviderCannotHoldTheNoteOpen`,
-    `theFirstFailureIsTheOneShown`, `aStopThatReturnsAfterItTookTooLongIsStillAFailure` and
-    `aCancelWhileTheLastWordsArriveAddsNothingToTheNextDictation`. Apple's provider ends a stop the way the timed-out
+    `theFirstFailureIsTheOneShown`, `captureLossKeepsItsProblemWhenFinishFails`,
+    `recognizerFailureBeforeFinishTimeoutKeepsItsProblem`, `aStopThatReturnsAfterItTookTooLongIsStillAFailure`,
+    `aPlainStopCancelsTheProviderOnce` and `aCancelWhileTheLastWordsArriveAddsNothingToTheNextDictation`.
+    All callers waiting for a stop return false by the end of the drain, including when the provider is still hung.
+    Apple's provider ends a stop the way the timed-out
     one there does; its own recognizer is a device check, still to do.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
     `DictationRules.backOnPick` and `routeChange`, verified on the host by `backOnThePickNeedsAPickTheTapLeft` and
@@ -315,8 +318,10 @@ Part of the [BugKit stories](README.md).
 - **Given:** the speech service has sent words that are not in the note yet
 - **When:** the stop can't be sent or times out, the sound can't be sent, or the service answers with an error
 - **Then:**
-  - those words are in the note when the dictation ends, and the dialog says what failed first, not what followed;
-  - a service that never lets go holds the dictation at most about a second longer;
+  - those words are in the note when the dictation ends, and the dialog keeps the first problem and its state,
+    including a microphone interruption before a failed stop. Later failures each have their own log entry;
+  - a service that never lets go holds the dictation at most about a second longer, and all callers awaiting
+    the stop return false even if the service still hangs;
   - if I cancel meanwhile, what the note shows stays as it is, and nothing late reaches it or my next dictation.
 
 - **Scenario:** Asking who has the microphone never takes it; only starting does (bead bug-0pg)
