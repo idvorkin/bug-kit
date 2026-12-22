@@ -54,7 +54,8 @@ public enum SpeechCredential: Sendable {
 
 /// One speech-to-text session. A fresh engine per dictation; `start` before `appendAudio`.
 /// `finish` asks for the last words and returns once they are in (or after a short cap, throwing
-/// `SpeechEngineError.finishTimedOut`); `cancel` drops everything at once. Both end the segment stream.
+/// `SpeechEngineError.finishTimedOut`); `cancel` ends the session without waiting for final words.
+/// Both end the segment stream and allow bounded socket cleanup when applicable.
 public protocol SpeechEngine: Sendable {
   var name: String { get }
   func start(
@@ -101,7 +102,7 @@ public enum SpeechEngineError: Error, Equatable, LocalizedError, Sendable {
   }
 }
 
-/// A log value. VoiceKit logs only counts, durations, flags and modes, never words or keys.
+/// A log value. VoiceKit logs only safe diagnostic fields, never words, credentials, addresses or service reply text.
 public enum SpeechLogValue: Equatable, Sendable {
   case int(Int), double(Double), bool(Bool), mode(String)
 }

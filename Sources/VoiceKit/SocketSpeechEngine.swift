@@ -5,7 +5,7 @@ enum SpeechServiceEvent: Sendable {
   /// The service is ready for sound (services that say so: `SpeechService.announcesReady`).
   case ready
   case result([SpeechSegment])
-  /// A line for the log: counts, durations and modes only.
+  /// A line for the log with safe diagnostic fields, never service-supplied text.
   case note(String, [String: SpeechLogValue])
   /// Everything asked for at the stop is in.
   case finished

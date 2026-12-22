@@ -87,7 +87,7 @@ Scenario: Forced mode finalizes every second
     - stop waits for Metadata, or ends after its cap and says so;
     - a service `Error` message, an unreadable reply and a dropped socket each end the session once with
       `SpeechEngineError`, whose description names no words, no reply body and no key;
-    - every log line carries only counts, durations and modes.
+    - log lines contain no keys or transcripts.
     - a refused key and no network have errors of their own (bead bug-uhm, Igor's answer on igor2-88g.2017), in the
       "refused key and no network" commit: `SpeechSocketFailureTests` refuse a real URLSession WebSocket with HTTP 401
       and 403 from a local server. Once connected, every later drop is a lost connection, whatever the cause (Larry,

@@ -14,7 +14,7 @@ the one copy. For the later Scribe engine and opt-in dictation adapter, see [the
   clone) are all available: wait for the service's final (exact, slowest), commit each word once the next has
   started ("live", about 1.1 s at p90 with no extra errors), and force a final every second ("fast", about 0.9 s,
   a few more errors).
-- Apple's on-device recognizer is the other engine, behind the same calls, for when there is no network or no key.
+- Apple's on-device recognizer uses the same calls, for when there is no network or no key.
 - A dropped connection, a service error and a stop are each reported once, plainly, and never carry the words
   spoken, the service's reply body or the key.
 
@@ -49,5 +49,5 @@ Nothing new by itself. Once an app adopts it:
   from a lost connection (Igor, 2026-12-02, Cockpit ask igor2-88g.2017). See [safe socket diagnostics](../../integration.md#voicekit-speech-to-words-in-an-app-or-a-keyboard).
 - For transport failures, those two errors are only for a session that never connected. Once it has connected, every lost connection is
   reported as a lost connection, whatever the cause (Larry, 2026-12-02, igor2-88g.2014).
-- The session's log lines carry only counts, durations and modes.
+- The session's log lines carry only [safe diagnostic fields](../../integration.md#voicekit-speech-to-words-in-an-app-or-a-keyboard).
 - The library builds for an iOS app extension, with the app-extension restriction on, and for macOS host tests.

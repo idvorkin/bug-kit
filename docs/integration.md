@@ -526,7 +526,7 @@ import VoiceKit
 var options = DeepgramSpeechEngine.Options()
 options.finalization = .live            // or .service (exact, slower) or .forced(every: .seconds(1))
 let engine = DeepgramSpeechEngine(options: options) { event, fields in
-  log(event, fields)                      // counts, durations and modes only
+  log(event, fields)                      // safe diagnostic fields
 }
 let segments = try await engine.start { .apiKey(key) }
 let reader = Task { @MainActor in
@@ -547,7 +547,8 @@ try await reader.value
 
 - Your capture loop feeds 16 kHz mono PCM16 and returns after it has sent the last chunk. Empty chunks are ignored;
   a chunk that ends mid-sample throws `invalidAudio`. The five-second
-  `finish()` deadline covers the stop request and final results.
+  `finish()` deadline covers the stop request and final results. Socket engines allow up to one additional second
+  for socket closure on finish, cancellation or a failed readiness wait.
 - Pass a key or token to each Deepgram `start` call. VoiceKit sends it in the WebSocket handshake to
   `api.deepgram.com` using the `token` or `bearer` subprotocol.
 - `ScribeSpeechEngine` (stories 057, 058) is ElevenLabs' Scribe v3 Live. Give each `start` a new
@@ -561,7 +562,7 @@ try await reader.value
   without repeating audio, within the same finish cap. Outstanding replies or sends at the cap throw
   `finishTimedOut`; the words already shown stay. See the [commit accounting design](superpowers/specs/2026-12-22-voicekit-scribe-design.md#stop)
   for the assumption about when the service commits on its own. An `auth_error` before readiness is `credentialRejected`;
-  after readiness it is `serviceError`. A failed or cancelled readiness wait allows up to one second for socket closure.
+  after readiness it is `serviceError`.
 - After a socket session starts, failures log `speech.error` with `kind`, `results`, whether the connection `opened`,
   and, when available, the handshake's `http` status, the `close` code and URLSession's error number (`net`). Scribe's
   `reply` is a documented error type or a fixed diagnostic label (`undocumented` or `never_ready`). Its `speech.ready`
