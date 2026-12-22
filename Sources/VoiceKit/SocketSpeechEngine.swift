@@ -209,15 +209,22 @@ actor SocketSpeechEngine<Service: SpeechService> {
 
   private func waitForClose(_ session: Session) async {
     guard session.closing != nil else { return }
-    await Task {
-      let clock = ContinuousClock()
-      let deadline = clock.now.advanced(by: .seconds(1))
-      while session.closing != nil, clock.now < deadline {
-        try? await clock.sleep(for: .milliseconds(20))
-      }
-      session.closing?.cancel()
-      session.closing = nil
-    }.value
+    await Task { await self.waitForCloseUntilDeadline(session) }.value
+  }
+
+  private func waitForCloseUntilDeadline(_ session: Session) async {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: .seconds(1))
+    while session.closing != nil, clock.now < deadline {
+      try? await clock.sleep(for: .milliseconds(20))
+    }
+    session.closing?.cancel()
+    session.closing = nil
+  }
+
+  private func close(_ socket: any SpeechSocket, session: Session) async {
+    await socket.close()
+    session.closing = nil
   }
 
   private func end(_ outcome: Result<Void, Error>, session: Session, reply: String? = nil) {
@@ -230,10 +237,7 @@ actor SocketSpeechEngine<Service: SpeechService> {
     let state = session.socket?.state
     if let socket = session.socket {
       session.socket = nil
-      session.closing = Task {
-        await socket.close()
-        session.closing = nil
-      }
+      session.closing = Task { await self.close(socket, session: session) }
     }
     if let began = session.finishStartedAt {
       let capped: Bool
