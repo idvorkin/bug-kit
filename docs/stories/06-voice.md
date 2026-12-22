@@ -235,3 +235,110 @@ Scenario: A call keeps its echo cancellation
   When it uses the picker
   Then the picker changes only which input is asked for
 ```
+
+---
+
+### User Story 057:
+
+- **Summary:** Turn speech into words with ElevenLabs' Scribe v3 Live
+- **From:** bead bug-8zu9. Design: [the Scribe spec](../superpowers/specs/2026-12-22-voicekit-scribe-design.md)
+- **Status:** VoiceKit's `ScribeSpeechEngine`, in this story's commit. Verified on the host by `ScribeSpeechEngineTests`
+  against a fake socket replaying the documented messages. Not yet run: the real service, which alone can show how a
+  stop is timed.
+
+#### Use Case:
+- **As someone** who dictates and is not always heard right by one service
+- **I want to** have another service behind the same button
+- **so that** I can use the one that hears me best
+
+#### Acceptance Criteria:
+
+```gherkin
+Scenario: Words grow, then settle
+  Given a Scribe session that is ready
+  When I speak, and the service revises and then settles what it heard, by itself or when asked
+  Then each guess replaces the last one, and settled words stay as they are when the next stretch begins
+
+Scenario: Stop waits for the last words
+  Given a session with sound the service has not settled
+  When I stop
+  Then the last sound is sent with a request to settle, and the session ends when the settled words arrive
+
+Scenario: The last words never settle
+  Given a stop the service never answers
+  When a few seconds have passed
+  Then the session ends saying it took too long, and the words already shown stay
+
+Scenario: A stop as the service settles by itself
+  Given a stretch long enough for the service to settle on its own
+  When I stop just as it does
+  Then the session waits briefly for the answer to my stop, so the last words are not lost
+
+Scenario: A slow start
+  Given a token or a connection that takes a while
+  When I tap to dictate
+  Then it is starting, not listening, until the service is ready
+  And if the service never gets ready, the start fails with one error and the connection is closed
+```
+
+---
+
+### User Story 058:
+
+- **Summary:** A session's token never leaves the connection it opened
+- **From:** bead bug-8zu9. Design: [the Scribe spec](../superpowers/specs/2026-12-22-voicekit-scribe-design.md)
+- **Status:** in story 057's commit. Verified on the host by `SpeechEngineDictationTests`, with a real URLSession WebSocket
+  refused and dropped by a local server, through to the dictation's log and copyable state. Not yet read in a phone's log.
+
+#### Use Case:
+- **As someone** who copies an error or files a report
+- **I want to** have it say what failed and nothing that opens my account
+- **so that** I can share it
+
+#### Acceptance Criteria:
+
+```gherkin
+Scenario: A refused or dropped connection
+  Given a token in the connection's address
+  When the connection is refused or dropped
+  Then the error, the log and the copyable state name the kind of failure, and the log its status or close code
+  And none of them holds the token, the address or the server's words
+
+Scenario: A key is not a token
+  Given an app that hands Scribe a vendor key by mistake
+  When a session starts
+  Then it fails before any connection is made
+
+Scenario: The app has no token to give
+  Given an app that could not get a token and says why
+  When I start dictating
+  Then the app's own reason is what the copyable state carries
+```
+
+---
+
+### User Story 059:
+
+- **Summary:** Any VoiceKit engine can be BugKit's dictation
+- **From:** bead bug-8zu9. Design: [the Scribe spec](../superpowers/specs/2026-12-22-voicekit-scribe-design.md)
+- **Status:** the `BugKitVoice` product, in story 057's commit. Verified on the host by `SpeechEngineDictationTests`
+  with a fake engine and the real `NoteDictation`. Not yet run in an app.
+
+#### Use Case:
+- **As someone** who builds an app with BugKit's dictation button
+- **I want to** give it a VoiceKit engine
+- **so that** a new service needs no second copy of its protocol
+
+#### Acceptance Criteria:
+
+```gherkin
+Scenario: Spoken words join the note
+  Given an app that gives BugKit's dictation a VoiceKit engine
+  When I speak and stop
+  Then the note shows the whole of what was heard after what was typed, each guess replacing the last
+
+Scenario: Apps that don't use it
+  Given an app that links only BugKit or only VoiceKit
+  When it updates
+  Then it builds unchanged and links nothing more
+```

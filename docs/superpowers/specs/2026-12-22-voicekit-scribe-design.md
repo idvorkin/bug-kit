@@ -1,0 +1,69 @@
+# VoiceKit: ElevenLabs Scribe v3 Live as another speech engine
+
+An app that lets a person choose who turns their speech into words wants a third choice beside Apple and Deepgram:
+ElevenLabs' Scribe v3 Live. It joins [VoiceKit](2026-12-02-voicekit-design.md) behind the same calls. API facts below are
+from ElevenLabs' public documentation, read 2026-12-22; no live call has been made from this repository.
+
+## Goals
+
+- The same start, feed, stop and cancel as Deepgram, with words appearing as they are spoken.
+- No vendor key in the app. The app gives a single-use token for each session, made by its own server.
+- An app whose microphone button is BugKit's dictation can use any VoiceKit engine, Scribe included.
+- The first try against the real service can be judged from the app's own log.
+
+## Non-goals
+
+- Fetching or making tokens: the app's own.
+- Word times, speaker names, entity detection, transcript editing, and term lists (a paid extra).
+- Reconnecting. A dropped session ends; a token works once, so it is never used again.
+- Moving the report dialog's default away from Apple.
+
+## What a user of an app sees
+
+- Words appear while they speak and can be revised until the service settles them; settled words never change.
+- The microphone opens only once the service has said it is ready. While the token or the connection is slow the
+  dictation is starting, not listening, so nobody talks into a session that is not there yet.
+- Stop waits for the last words, for a few seconds at most. If they never come, the words already shown stay and one
+  line says it took too long.
+- A failure is one plain line. The words already shown stay.
+
+## Privacy
+
+- The service takes a session's token in the connection's address. So nothing that leaves the engine holds that
+  address or any part of it: not an error, a log line, or what a problem report copies. Redirects are refused, so the
+  address is never sent to another host.
+- An ElevenLabs API key is refused outright, before anything is sent: it must never be in an address.
+- Every session asks for zero retention. ElevenLabs grants that to enterprise accounts only; for others its
+  documentation says the session goes on and is still logged, after a warning. The engine's log says when that
+  happened. The documentation read gives no per-request way out of training, so an app must not claim one.
+
+## Stop
+
+The engine settles words by asking (the service's *manual* commit), because that is the only stop the documentation
+describes: the last audio goes with a request to commit, and the settled words come back. The service also settles by
+itself after about 36 seconds of speech; those words are kept like any others and the next stretch follows them. If a
+stop lands near that moment, the reply could be the service's own, so the engine waits a second longer for the answer
+to its own request. A stop before any sound ends at once.
+
+## What the log carries
+
+Counts, durations and modes, as for the other engines, plus what settles a first try:
+- the session became ready, and how long that took;
+- zero retention was asked for and refused;
+- on a failure: which kind; whether the connection had opened; the HTTP status of a refused handshake; the close code;
+  the network error's number; and the service's error type, only when it is one of the documented names.
+
+Never the service's own text, a close reason, an address, a token or words.
+
+## Acceptance criteria
+
+- Existing apps build unchanged, and Deepgram sessions behave as before.
+- Audio is sent as the service documents it, in pieces of at least a tenth of a second.
+- Words shown grow and settle in order across several settled stretches; none is repeated or dropped, including when
+  the same words are said twice and when the service settles by itself during a long recording.
+- A refused token, whether refused at the handshake or by a message, is the refused-credential error. Other service
+  errors, an unreadable reply and a lost connection keep the errors they have for Deepgram.
+- A service that connects and never says it is ready ends the start after a cap.
+- With a real local connection that refuses or drops, neither the error, the log nor the dictation's copyable state
+  holds the token, the address or the server's text.
+- An app's own reason for having no token reaches the person unchanged.

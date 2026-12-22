@@ -13,6 +13,8 @@ let package = Package(
     .library(name: "BugKitKeychain", targets: ["BugKitKeychain"]),
     // Speech to words for apps and app extensions: no UI, nothing from BugKit, extension-safe (bug-kit#26).
     .library(name: "VoiceKit", targets: ["VoiceKit"]),
+    // Any VoiceKit engine as BugKit's dictation provider (story 059); only apps that import it link both.
+    .library(name: "BugKitVoice", targets: ["BugKitVoice"]),
     // Traces to an OTLP collector, off until given one; links nothing else, so only apps that import it pay.
     .library(name: "BugKitTracing", targets: ["BugKitTracing"]),
     // The camera feed the Mac apps share (story 080): capture, a clip in its place, the quality setting, the meters.
@@ -25,6 +27,7 @@ let package = Package(
     .target(name: "BugKitKeychain"),
     .target(name: "BugKit", dependencies: ["BugKitKeychain"]),
     .target(name: "VoiceKit"),
+    .target(name: "BugKitVoice", dependencies: ["BugKit", "VoiceKit"]),
     // Header only: atomics for the frame path (Swift's own need iOS 18).
     .target(name: "CBugKitTracing"),
     .target(name: "BugKitTracing", dependencies: ["CBugKitTracing"]),
@@ -33,6 +36,7 @@ let package = Package(
     .target(name: "BugKitPrivateBrowsing"),
     .testTarget(name: "BugKitTests", dependencies: ["BugKit", "BugKitKeychain"]),
     .testTarget(name: "VoiceKitTests", dependencies: ["VoiceKit"]),
+    .testTarget(name: "BugKitVoiceTests", dependencies: ["BugKitVoice", "BugKit", "VoiceKit"]),
     .testTarget(name: "BugKitTracingTests", dependencies: ["BugKitTracing"]),
     .testTarget(name: "BugKitCameraTests", dependencies: ["BugKitCamera", "BugKitCameraCore"]),
     .testTarget(name: "BugKitPrivateBrowsingTests", dependencies: ["BugKitPrivateBrowsing"]),

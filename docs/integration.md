@@ -395,6 +395,18 @@ let reporter = BugReporter(hooks: hooks, options: options)
 
 `fetchDeepgramToken` and `keyStore` are your app's code; BugKit does not provide a token server or store keys. Deepgram receives audio when this provider is selected, so the app's voice-input/privacy text should describe that. No vendor credentials or spoken text are written into dictation event logs. The adapter uses [Deepgram's streaming Listen API](https://developers.deepgram.com/reference/speech-to-text/listen-streaming), with Nova-3 by default, configurable model/language, and [API-key or temporary-token authentication](https://developers.deepgram.com/guides/fundamentals/token-based-authentication). It sends `CloseStream` and drains final results before saving.
 
+To use a [VoiceKit](#voicekit-speech-to-words-in-an-app-or-a-keyboard) engine here, link the `BugKitVoice` product too and
+return a fresh `SpeechEngineDictationProvider` (story 059). An error your `credential` closure throws is shown and
+logged as it is, so it must hold no key or token:
+
+```swift
+dictationProvider: {
+  SpeechEngineDictationProvider(name: "Scribe", engine: ScribeSpeechEngine(log: speechLog)) {
+    .accessToken(try await speechServer.fetchScribeToken())
+  }
+}
+```
+
 To use your own server/library, conform an actor or a Sendable type to `BugDictationProvider`, then return a fresh instance from the same hook. `start()` returns an `AsyncThrowingStream<String, Error>`. Each value is the complete spoken text so far, replacing the previous spoken value. BugKit prefixes the text typed before dictation. Audio chunks passed to `appendAudio` are mono signed little-endian PCM16 at 16 kHz. `finish()` must drain final text and close the stream; `cancel()` must promptly unblock network work and close the stream behind the values already in it: after a failure BugKit calls it, then reads those last words, waiting at most a second for both. The capture queue is bounded; a service that falls behind reports an error rather than dropping words silently.
 
 “Log it” and “Log it and another” wait for the provider's final words. When “Log it and another” is used while dictating, the fresh report starts listening again by itself, in either `options.another` style; a restart that cannot happen (host holds the mic, permission withdrawn) shows the usual dictation problem and each attempted restart is logged as `dictation_carried`. A finish failure keeps the sheet and current note open. Cancel/dismiss invalidates permission, audio and provider callbacks so they cannot write into a later report. The UI shows startup/finish progress and disables duplicate operations.
@@ -502,9 +514,10 @@ guard !PrivateBrowsing.withholds(bundle: bundle, title: title, profile: profile)
 ## VoiceKit: speech to words in an app or a keyboard
 
 VoiceKit is the package's second library (`.product(name: "VoiceKit", package: "bug-kit")`), with no UI and nothing
-from BugKit, so a keyboard extension can link it (bug-kit#26). It is not in 0.3.18 or earlier. Stories 050–052 and 054–056; designs in
-`docs/superpowers/specs/2026-12-02-voicekit-design.md` and
-`docs/superpowers/specs/2026-12-03-voicekit-microphones-design.md`.
+from BugKit, so a keyboard extension can link it (bug-kit#26). It is not in 0.3.18 or earlier. Stories 050–052 and 054–059; designs in
+`docs/superpowers/specs/2026-12-02-voicekit-design.md`,
+`docs/superpowers/specs/2026-12-03-voicekit-microphones-design.md` and
+`docs/superpowers/specs/2026-12-22-voicekit-scribe-design.md`.
 
 ```swift
 import VoiceKit
@@ -536,6 +549,13 @@ try await reader.value
   `finish()` deadline covers the stop request and final results.
 - Pass a key or token to each Deepgram `start` call. VoiceKit sends it in the WebSocket handshake to
   `api.deepgram.com` using the `token` or `bearer` subprotocol.
+- `ScribeSpeechEngine` (stories 057, 058) is ElevenLabs' Scribe v3 Live. Give each `start` a new
+  `.accessToken`: a single-use `realtime_scribe` token your server makes; an `.apiKey` is refused. `start` returns once
+  the service is ready, so open the microphone after it. It asks for zero retention, which ElevenLabs grants to
+  enterprise accounts only: `speech.retention` with `zero: false` in the log means it was not given, so tell people the
+  service may keep the sound. Its words carry no times.
+- A failed session's `speech.error` line also says whether the connection `opened`, the handshake's `http` status, the
+  `close` code, URLSession's error number (`net`) and the service's error type (`reply`, Scribe), when there is one.
 - `AppleSpeechEngine` (iOS) uses `start()` and requires on-device recognition. The app requests speech permission.
 - Keep reading segments while audio flows. If 64 are waiting unread, the next one ends the session with
   `segmentOverflow`; the ones already waiting can still be read.

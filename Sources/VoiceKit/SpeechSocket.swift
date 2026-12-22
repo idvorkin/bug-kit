@@ -17,11 +17,37 @@ protocol SpeechSocket: Sendable {
   func send(_ message: SpeechSocketMessage) async throws
   func receive() async throws -> SpeechSocketMessage
   func close() async
+  /// How far the connection got and how it ended, for the log.
+  var state: SpeechSocketState { get }
 }
 
-/// URLSession's WebSocket. The credential goes in the subprotocol (`token` for a key, `bearer` for a short-lived
-/// token): iOS may drop a hand-set Authorization header from a WebSocket handshake, and a subprotocol keeps it out
-/// of the URL. Ephemeral session: nothing is cached or written.
+extension SpeechSocket {
+  var state: SpeechSocketState { SpeechSocketState() }
+}
+
+/// Numbers and flags only, safe to log: never the address, a header, a close reason or a body.
+struct SpeechSocketState: Equatable, Sendable {
+  var opened = false
+  /// The handshake's HTTP answer.
+  var status: Int?
+  /// The WebSocket close code the other side sent.
+  var closeCode: Int?
+  /// URLSession's error number, for a failure with neither.
+  var networkError: Int?
+
+  var logFields: [String: SpeechLogValue] {
+    var fields: [String: SpeechLogValue] = ["opened": .bool(opened)]
+    if let status { fields["http"] = .int(status) }
+    if let closeCode { fields["close"] = .int(closeCode) }
+    if let networkError { fields["net"] = .int(networkError) }
+    return fields
+  }
+}
+
+/// URLSession's WebSocket. With `credential`, it goes in the subprotocol (`token` for a key, `bearer` for a
+/// short-lived token): iOS may drop a hand-set Authorization header from a WebSocket handshake, and a subprotocol
+/// keeps it out of the URL. Without, the service takes a single-use token in the URL itself; either way no error or
+/// state that leaves here holds the URL. Ephemeral session: nothing is cached or written.
 final class URLSessionSpeechSocket: SpeechSocket, @unchecked Sendable {
   private let session: URLSession
   private let task: URLSessionWebSocketTask
@@ -29,14 +55,18 @@ final class URLSessionSpeechSocket: SpeechSocket, @unchecked Sendable {
 
   var hasConnected: Bool { delegate.hasConnected }
 
-  init(url: URL, credential: SpeechCredential) {
+  convenience init(url: URL, credential: SpeechCredential) {
+    switch credential {
+    case .apiKey(let key): self.init(url: url, protocols: ["token", key])
+    case .accessToken(let token): self.init(url: url, protocols: ["bearer", token])
+    }
+  }
+
+  init(url: URL, protocols: [String] = []) {
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 15
     session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
-    switch credential {
-    case .apiKey(let key): task = session.webSocketTask(with: url, protocols: ["token", key])
-    case .accessToken(let token): task = session.webSocketTask(with: url, protocols: ["bearer", token])
-    }
+    task = session.webSocketTask(with: url, protocols: protocols)
     task.maximumMessageSize = 1_048_576
   }
 
@@ -64,8 +94,16 @@ final class URLSessionSpeechSocket: SpeechSocket, @unchecked Sendable {
 
   /// URLSession's error can quote the address, so only its kind leaves the socket.
   private func failure(_ error: Error) -> SpeechEngineError {
-    SpeechEngineError(
+    delegate.noteFailure((error as? URLError)?.errorCode)
+    return SpeechEngineError(
       socketFailure: error, connected: hasConnected, httpStatus: (task.response as? HTTPURLResponse)?.statusCode)
+  }
+
+  var state: SpeechSocketState {
+    let code = task.closeCode.rawValue
+    return SpeechSocketState(
+      opened: hasConnected, status: (task.response as? HTTPURLResponse)?.statusCode,
+      closeCode: code == 0 ? nil : code, networkError: delegate.networkError)
   }
 
   func close() async {
@@ -77,6 +115,12 @@ final class URLSessionSpeechSocket: SpeechSocket, @unchecked Sendable {
 private final class ListenSessionDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
   private let lock = NSLock()
   private var connected = false
+  private var failure: Int?
+
+  var networkError: Int? { lock.withLock { failure } }
+
+  /// The first failure's number: a later one only says the socket is gone.
+  func noteFailure(_ code: Int?) { lock.withLock { failure = failure ?? code } }
 
   var hasConnected: Bool { lock.withLock { connected } }
 

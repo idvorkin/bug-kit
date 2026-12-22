@@ -98,6 +98,8 @@ jobs:
             -target arm64-apple-ios17.0 -sdk "$sdk" -emit-module-path "$out/VoiceKit.swiftmodule" Sources/VoiceKit/*.swift
           xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -application-extension \
             -target arm64-apple-ios17.0 -sdk "$sdk" -I "$out" Tests/Adoption/VoiceKitExtensionAdoption.swift
+          xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -target arm64-apple-ios17.0 -sdk "$sdk" \
+            -I "$out" -I "$RUNNER_TEMP/adoption/iphoneos" Sources/BugKitVoice/*.swift
       - name: Headless CloudKit reader compilation
         run: |
           command -v xcodegen >/dev/null || brew install xcodegen

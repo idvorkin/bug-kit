@@ -98,6 +98,7 @@ Safari profile, so the Mac apps that note or share what is in front hold back th
 
 VoiceKit, the package's second library, turns speech into words and keeps a picked microphone for apps and keyboard extensions (no UI, nothing
 from BugKit): see [docs/integration.md](docs/integration.md#voicekit-speech-to-words-in-an-app-or-a-keyboard).
+BugKitVoice joins the two: any VoiceKit engine (Deepgram, ElevenLabs Scribe, Apple) as BugKit's dictation.
 
 ## Enable each feature
 
