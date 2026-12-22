@@ -262,23 +262,25 @@ Scenario: Words grow, then settle
 Scenario: Stop waits for the last words
   Given a session with sound the service has not settled
   When I stop
-  Then the last sound is sent with a request to settle, and the session ends when the settled words arrive
+  Then the last sound is sent with a request to settle, and the session ends once the send and settling grace complete
 
 Scenario: The last words never settle
   Given a stop the service never answers
   When a few seconds have passed
-  Then the session ends saying it took too long, and the words already shown stay
+  Then the session ends with a finish failure, the copyable state says it took too long, and the words already shown stay
 
 Scenario: A stop as the service settles by itself
   Given a stretch long enough for the service to settle on its own
   When I stop just as it does
   Then the session waits briefly for the answer to my stop, so the last words are not lost
+  And a new guess cancels that wait for quiet until another commit arrives
+  And a stalled stop send or unsettled words at the deadline cause a timeout
 
 Scenario: A slow start
   Given a token or a connection that takes a while
   When I tap to dictate
   Then it is starting, not listening, until the service is ready
-  And if the service never gets ready, the start fails with one error and the connection is closed
+  And if the service never gets ready or the start is cancelled, it waits a bounded time for the connection to close
 ```
 
 ---
@@ -309,6 +311,12 @@ Scenario: A key is not a token
   When a session starts
   Then it fails before any connection is made
 
+Scenario: The service refuses authentication
+  Given Scribe sends auth_error
+  When the session has not yet become ready
+  Then the error is credentialRejected
+  And after readiness an auth_error is a serviceError with the same documented reply type in the log
+
 Scenario: The app has no token to give
   Given an app that could not get a token and says why
   When I start dictating
@@ -336,6 +344,11 @@ Scenario: Spoken words join the note
   Given an app that gives BugKit's dictation a VoiceKit engine
   When I speak and stop
   Then the note shows the whole of what was heard after what was typed, each guess replacing the last
+
+Scenario: A finish failure
+  Given the engine fails to finish
+  When dictation ends
+  Then the note stays and the copyable state includes the error's description, domain and code
 
 Scenario: Apps that don't use it
   Given an app that links only BugKit or only VoiceKit

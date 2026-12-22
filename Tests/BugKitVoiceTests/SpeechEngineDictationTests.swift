@@ -64,7 +64,26 @@
       XCTAssertFalse(finished)
       XCTAssertEqual(note, "words so far")
       XCTAssertEqual(dictation.problemState["where"], .string("finish"))
+      XCTAssertEqual(dictation.problemState["error"], .string(SpeechEngineError.finishTimedOut.localizedDescription))
       XCTAssertEqual(events.all.filter { $0.0 == "dictation_error" }.count, 1)
+    }
+
+    func testAFinishFailureCopiesTheErrorKindWithoutTheFailingAddress() async throws {
+      let address = URL(string: "wss://api.elevenlabs.io/v1/speech-to-text/realtime?token=\(token)")!
+      let error = URLError(
+        .networkConnectionLost,
+        userInfo: [NSURLErrorFailingURLErrorKey: address, NSURLErrorFailingURLStringErrorKey: address.absoluteString])
+      let dictation = dictation(FakeEngine(lastWords: nil, finishError: error))
+      dictation.toggle(note: "") { _ in }
+      try await wait("listening") { dictation.listening }
+      let finished = await dictation.finish(why: "tap")
+      XCTAssertFalse(finished)
+      XCTAssertEqual(dictation.problem, "Speech recognition could not finish. Your note is still here.")
+      XCTAssertEqual(dictation.problemState["where"], .string("finish"))
+      XCTAssertEqual(dictation.problemState["error"], .string(error.localizedDescription))
+      XCTAssertEqual(dictation.problemState["domain"], .string(NSURLErrorDomain))
+      XCTAssertEqual(dictation.problemState["code"], .int(URLError.networkConnectionLost.rawValue))
+      assertNothingPrivate(dictation)
     }
 
     func testASlowTokenIsStartingNotListeningAndTheMicrophoneStaysShut() async throws {
@@ -191,9 +210,13 @@
   private actor FakeEngine: SpeechEngine {
     nonisolated let name = "fake"
     private let lastWords: String?
+    private let finishError: Error
     private var continuation: AsyncThrowingStream<SpeechSegment, Error>.Continuation?
     private(set) var starts = 0
-    init(lastWords: String?) { self.lastWords = lastWords }
+    init(lastWords: String?, finishError: Error = SpeechEngineError.finishTimedOut) {
+      self.lastWords = lastWords
+      self.finishError = finishError
+    }
     func start(
       credential: (@Sendable () async throws -> SpeechCredential)?
     ) async throws
@@ -208,8 +231,8 @@
     func appendAudio(_ pcm16: Data) async throws {}
     func finish() async throws {
       guard let lastWords else {
-        continuation?.finish(throwing: SpeechEngineError.finishTimedOut)
-        throw SpeechEngineError.finishTimedOut
+        continuation?.finish(throwing: finishError)
+        throw finishError
       }
       continuation?.yield(SpeechSegment(start: 0, text: lastWords, isFinal: true))
       continuation?.finish()

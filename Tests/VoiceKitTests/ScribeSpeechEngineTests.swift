@@ -14,10 +14,21 @@ private actor FakeScribe: SpeechSocket {
   private(set) var sent: [[String: Any]] = []
   private(set) var closed = false
   private let onCommit: [String]
+  private let stallCommit: Bool
+  private let closeDelay: Duration
+  private let stallClose: Bool
+  private var commitWaiter: CheckedContinuation<Void, Never>?
+  private var closeWaiter: CheckedContinuation<Void, Never>?
 
-  init(ready: Bool = true, onCommit: [String] = []) {
+  init(
+    ready: Bool = true, onCommit: [String] = [], stallCommit: Bool = false,
+    closeDelay: Duration = .zero, stallClose: Bool = false
+  ) {
     replies = ready ? [.success(.string(started))] : []
     self.onCommit = onCommit
+    self.stallCommit = stallCommit
+    self.closeDelay = closeDelay
+    self.stallClose = stallClose
   }
 
   nonisolated func open() {}
@@ -33,7 +44,13 @@ private actor FakeScribe: SpeechSocket {
       let json = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
     else { return XCTFail("Scribe takes JSON text") }
     sent.append(json)
-    if json["commit"] as? Bool == true { push(onCommit.map { .success(.string($0)) }) }
+    if json["commit"] as? Bool == true {
+      push(onCommit.map { .success(.string($0)) })
+      if stallCommit {
+        await withCheckedContinuation { commitWaiter = $0 }
+        throw URLError(.cancelled)
+      }
+    }
   }
 
   func receive() async throws -> SpeechSocketMessage {
@@ -45,9 +62,14 @@ private actor FakeScribe: SpeechSocket {
   }
 
   func close() async {
+    if stallClose { await withCheckedContinuation { closeWaiter = $0 } }
+    try? await Task.sleep(for: closeDelay)
     closed = true
+    commitWaiter?.resume(); commitWaiter = nil
     waiter?.resume(); waiter = nil
   }
+
+  func releaseClose() { closeWaiter?.resume(); closeWaiter = nil }
 
   var audio: Data {
     sent.reduce(into: Data()) { $0 += Data(base64Encoded: $1["audio_base_64"] as? String ?? "") ?? Data() }
@@ -180,9 +202,101 @@ final class ScribeSpeechEngineTests: XCTestCase {
     let engine = engine(socket)
     let all = texts(try await engine.start { .accessToken(token) })
     try await engine.appendAudio(Data(count: 35 * 32_000))
+    let began = ContinuousClock.now
     try await engine.finish()
+    XCTAssertLessThan(ContinuousClock.now - began, .seconds(2))
     let last = try await all.value.last
     XCTAssertEqual(last, "All of it.")
+  }
+
+  func testStopsBeforeDuringAndAfterEitherAutomaticCommit() async throws {
+    enum Timing: CaseIterable { case before, during, after }
+    for secondCommit in [false, true] {
+      for timing in Timing.allCases {
+        let automatic = committed("Automatic.")
+        let socket = FakeScribe(onCommit: timing == .during ? [automatic] : [])
+        let engine = engine(socket, settle: .milliseconds(300))
+        let stream = try await engine.start { .accessToken(token) }
+        var iterator = stream.makeAsyncIterator()
+        var transcript = SpeechTranscript()
+        var pieces = 1
+        if secondCommit {
+          try await engine.appendAudio(Data(count: 44 * 32_000))
+          await socket.say(committed("First."))
+          let first = try await iterator.next()
+          XCTAssertEqual(transcript.update(try XCTUnwrap(first)), "First.")
+          pieces += 1
+        }
+        try await engine.appendAudio(Data(count: (secondCommit ? 29 : 36) * 32_000))
+        if timing == .after { await socket.say(automatic) }
+        if timing == .after {
+          let segment = try await iterator.next()
+          _ = transcript.update(try XCTUnwrap(segment))
+        }
+        let stopping = Task { try await engine.finish() }
+        try await waitForAudio(socket, pieces: pieces + 1)
+        if timing == .before { await socket.say(automatic) }
+        if timing != .after {
+          let segment = try await iterator.next()
+          _ = transcript.update(try XCTUnwrap(segment))
+        }
+        await socket.say(partial("Last"))
+        let guess = try await iterator.next()
+        let prefix = secondCommit ? "First. Automatic." : "Automatic."
+        XCTAssertEqual(transcript.update(try XCTUnwrap(guess)), prefix + " Last")
+        await socket.say(committed("Last words."))
+        let last = try await iterator.next()
+        XCTAssertEqual(transcript.update(try XCTUnwrap(last)), prefix + " Last words.")
+        try await stopping.value
+        let end = try await iterator.next()
+        XCTAssertNil(end)
+      }
+    }
+  }
+
+  func testAPartialDuringGraceRequiresAnotherCommit() async throws {
+    for answers in [true, false] {
+      let socket = FakeScribe(onCommit: [committed("First.")])
+      let engine = engine(socket, finishCap: .milliseconds(900), settle: .milliseconds(200))
+      let stream = try await engine.start { .accessToken(token) }
+      var iterator = stream.makeAsyncIterator()
+      try await engine.appendAudio(Data(count: 36 * 32_000))
+      let stopping = Task { try await engine.finish() }
+      let first = try await iterator.next()
+      XCTAssertEqual(first?.text, "First.")
+      await socket.say(partial("Last"))
+      let guess = try await iterator.next()
+      XCTAssertEqual(guess?.text, "Last")
+      try await Task.sleep(for: .milliseconds(300))
+      let closed = await socket.closed
+      XCTAssertFalse(closed)
+      if answers {
+        await socket.say(committed("Last words."))
+        let last = try await iterator.next()
+        XCTAssertEqual(last?.text, "Last words.")
+        try await stopping.value
+      } else {
+        do { try await stopping.value; XCTFail("expected timeout") } catch {
+          XCTAssertEqual(error as? SpeechEngineError, .finishTimedOut)
+        }
+      }
+    }
+  }
+
+  func testACommitCannotSettleAStalledStopSend() async throws {
+    let socket = FakeScribe(onCommit: [committed("Automatic.")], stallCommit: true)
+    let engine = engine(socket, finishCap: .milliseconds(300), settle: .milliseconds(50))
+    let stream = try await engine.start { .accessToken(token) }
+    try await engine.appendAudio(Data(count: 36 * 32_000))
+    do { try await engine.finish(); XCTFail("expected timeout") } catch {
+      XCTAssertEqual(error as? SpeechEngineError, .finishTimedOut)
+    }
+    var heard: [String] = []
+    do {
+      for try await segment in stream { heard.append(segment.text) }
+      XCTFail("expected timeout")
+    } catch { XCTAssertEqual(error as? SpeechEngineError, .finishTimedOut) }
+    XCTAssertEqual(heard, ["Automatic."])
   }
 
   func testLastWordsThatNeverSettleEndAtTheCapAndTheGuessWasGiven() async throws {
@@ -225,7 +339,7 @@ final class ScribeSpeechEngineTests: XCTestCase {
     _ = try await start.value
     XCTAssertTrue(log.all.contains { $0.0 == "speech.ready" })
 
-    let silent = FakeScribe(ready: false)
+    let silent = FakeScribe(ready: false, closeDelay: .milliseconds(100))
     let failures = LogBox()
     do {
       _ = try await engine(silent, readyCap: .milliseconds(100), log: failures).start { .accessToken(token) }
@@ -245,6 +359,30 @@ final class ScribeSpeechEngineTests: XCTestCase {
     do { _ = try await start.value; XCTFail("expected cancellation") } catch {
       XCTAssertTrue(error is CancellationError)
     }
+  }
+
+  func testCancellingTheStartTaskWaitsForSocketClosure() async throws {
+    let socket = FakeScribe(ready: false, closeDelay: .milliseconds(100))
+    let engine = engine(socket)
+    let start = Task { try await engine.start { .accessToken(token) } }
+    try await Task.sleep(for: .milliseconds(50))
+    start.cancel()
+    do { _ = try await start.value; XCTFail("expected cancellation") } catch {
+      XCTAssertTrue(error is CancellationError)
+    }
+    let closed = await socket.closed
+    XCTAssertTrue(closed)
+  }
+
+  func testStartStillEndsWhenTheSocketCloseStalls() async throws {
+    let socket = FakeScribe(ready: false, stallClose: true)
+    let engine = engine(socket, readyCap: .milliseconds(100))
+    let began = ContinuousClock.now
+    do { _ = try await engine.start { .accessToken(token) }; XCTFail("expected a failure") } catch {
+      XCTAssertEqual(error as? SpeechEngineError, .connectionLost)
+    }
+    XCTAssertLessThan(ContinuousClock.now - began, .seconds(2))
+    await socket.releaseClose()
   }
 
   func testServiceErrorsKeepTheirKindAndLoseTheirText() async throws {
@@ -293,9 +431,16 @@ final class ScribeSpeechEngineTests: XCTestCase {
   func testAnUnreadableReplyAndADropEndTheSession() async throws {
     for (say, expected) in [("not json", SpeechEngineError.unreadableReply), (nil, .connectionLost)] as [(String?, _)] {
       let socket = FakeScribe()
-      let stream = try await engine(socket).start { .accessToken(token) }
+      let engine = engine(socket)
+      do { try await engine.appendAudio(Data(count: 3200)); XCTFail("expected an error") } catch {
+        XCTAssertEqual(error as? SpeechEngineError, .notStarted)
+      }
+      let stream = try await engine.start { .accessToken(token) }
       if let say { await socket.say(say) } else { await socket.drop(URLError(.networkConnectionLost)) }
       do { for try await _ in stream {}; XCTFail("expected an error") } catch {
+        XCTAssertEqual(error as? SpeechEngineError, expected)
+      }
+      do { try await engine.appendAudio(Data(count: 3200)); XCTFail("expected an error") } catch {
         XCTAssertEqual(error as? SpeechEngineError, expected)
       }
     }

@@ -24,7 +24,7 @@ from ElevenLabs' public documentation, read 2026-12-22; no live call has been ma
 - The microphone opens only once the service has said it is ready. While the token or the connection is slow the
   dictation is starting, not listening, so nobody talks into a session that is not there yet.
 - Stop waits for the last words, for a few seconds at most. If they never come, the words already shown stay and one
-  line says it took too long.
+  failure line appears. The copyable state says that the service did not finish in time.
 - A failure is one plain line. The words already shown stay.
 
 ## Privacy
@@ -41,9 +41,11 @@ from ElevenLabs' public documentation, read 2026-12-22; no live call has been ma
 
 The engine settles words by asking (the service's *manual* commit), because that is the only stop the documentation
 describes: the last audio goes with a request to commit, and the settled words come back. The service also settles by
-itself after about 36 seconds of speech; those words are kept like any others and the next stretch follows them. If a
-stop lands near that moment, the reply could be the service's own, so the engine waits a second longer for the answer
-to its own request. A stop before any sound ends at once.
+itself after about 36 seconds of speech; those words are kept like any others and the next stretch follows them. A
+commit received during the stop could be the service's own, so once the stop send completes the engine allows a second
+for any further words. A newer partial cancels that grace until another commit arrives. Each committed stretch has its
+own identity, independent of when audio was submitted. An unanswered stop, a pending stop send or unsettled words at
+the finish cap produce `finishTimedOut`. A stop before any sound ends at once.
 
 ## What the log carries
 
@@ -61,9 +63,12 @@ Never the service's own text, a close reason, an address, a token or words.
 - Audio is sent as the service documents it, in pieces of at least a tenth of a second.
 - Words shown grow and settle in order across several settled stretches; none is repeated or dropped, including when
   the same words are said twice and when the service settles by itself during a long recording.
-- A refused token, whether refused at the handshake or by a message, is the refused-credential error. Other service
-  errors, an unreadable reply and a lost connection keep the errors they have for Deepgram.
-- A service that connects and never says it is ready ends the start after a cap.
+- The model is always `scribe_v3_live`. A refused token at the handshake or an `auth_error` before
+  `session_started` is the refused-credential error. An `auth_error` after readiness is a service error, with
+  `auth_error` as the reply type in the log. Other service errors, an unreadable reply and a lost connection keep
+  the errors they have for Deepgram.
+- A service that connects and never says it is ready ends the start after a cap and waits a bounded time for its
+  socket to close. Cancelling while waiting for readiness also awaits that cleanup.
 - With a real local connection that refuses or drops, neither the error, the log nor the dictation's copyable state
   holds the token, the address or the server's text.
 - An app's own reason for having no token reaches the person unchanged.

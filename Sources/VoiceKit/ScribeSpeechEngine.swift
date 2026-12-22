@@ -8,7 +8,6 @@ import Foundation
 /// One engine per dictation; a session is never reconnected.
 public actor ScribeSpeechEngine: SpeechEngine {
   public struct Options: Sendable {
-    public var model = "scribe_v3_live"
     /// ISO 639-1 or 639-3; nil lets the service work it out.
     public var language: String? = "en"
     public init() {}
@@ -47,8 +46,6 @@ public actor ScribeSpeechEngine: SpeechEngine {
 struct ScribeService: SpeechService {
   /// The documented advice is pieces of 0.1 to 1 s; a microphone gives far smaller ones.
   static let pieceBytes = Int(SpeechAudio.sampleRate) / 10 * SpeechAudio.bytesPerSample
-  /// The service settles a stretch by itself after about 36 s. A stop with this much unsettled may cross one.
-  static let mayHaveSettledItself = 30.0
   /// The documented error types. The service's own text is never read.
   static let errorTypes: Set<String> = [
     "error", "auth_error", "quota_exceeded", "transcriber_error", "input_error", "invalid_request", "commit_throttled",
@@ -60,11 +57,9 @@ struct ScribeService: SpeechService {
   let settle: Duration
   private var ready = false
   private var unsent = Data()
-  private var seconds = 0.0
-  /// Where the stretch being heard began. Scribe gives no times, so it is the sound sent when the last one settled.
+  private var hasAudio = false
   private var stretch = 0.0
   private var stopping = false
-  private var answersOwed = 0
 
   init(options: ScribeSpeechEngine.Options, settle: Duration) { self.options = options; self.settle = settle }
 
@@ -82,7 +77,7 @@ struct ScribeService: SpeechService {
     components.path = "/v1/speech-to-text/realtime"
     components.queryItems =
       [
-        URLQueryItem(name: "model_id", value: options.model), URLQueryItem(name: "audio_format", value: "pcm_16000"),
+        URLQueryItem(name: "model_id", value: "scribe_v3_live"), URLQueryItem(name: "audio_format", value: "pcm_16000"),
         URLQueryItem(name: "commit_strategy", value: "manual"),
         // Zero retention, where the account has it.
         URLQueryItem(name: "enable_logging", value: "false"),
@@ -97,7 +92,7 @@ struct ScribeService: SpeechService {
   }
 
   mutating func audio(_ pcm16: Data) -> SpeechSocketMessage? {
-    seconds += Double(pcm16.count / SpeechAudio.bytesPerSample) / SpeechAudio.sampleRate
+    hasAudio = true
     unsent.append(pcm16)
     guard unsent.count >= Self.pieceBytes else { return nil }
     return piece(commit: false)
@@ -105,8 +100,7 @@ struct ScribeService: SpeechService {
 
   mutating func stop() -> SpeechSocketMessage? {
     stopping = true
-    guard seconds > 0 else { return nil }
-    answersOwed = seconds - stretch >= Self.mayHaveSettledItself ? 2 : 1
+    guard hasAudio else { return nil }
     return piece(commit: true)
   }
 
@@ -128,11 +122,9 @@ struct ScribeService: SpeechService {
       return [.result([SpeechSegment(start: stretch, text: try reply.words(), isFinal: false)])]
     case "committed_transcript":
       let settled = SpeechSegment(start: stretch, text: try reply.words(), isFinal: true)
-      // Always later, so two stretches settled with no sound between them stay two.
-      stretch = max(seconds, stretch + 0.001)
+      stretch += 1
       guard stopping else { return [.result([settled])] }
-      answersOwed -= 1
-      return [.result([settled]), answersOwed > 0 ? .finishedUnlessMore(within: settle) : .finished]
+      return [.result([settled]), .finishedUnlessMore(within: settle)]
     case "warning":
       // Documented for one thing: zero retention was asked for and not given.
       return [.note("speech.retention", ["zero": .bool(false)])]

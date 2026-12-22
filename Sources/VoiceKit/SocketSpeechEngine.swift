@@ -47,6 +47,7 @@ actor SocketSpeechEngine<Service: SpeechService> {
     var periodic: Task<Void, Never>?
     var stopping: Task<Void, Never>?
     var settling: Task<Void, Never>?
+    var finishGrace: Duration?
     var closing: Task<Void, Never>?
     var outcome: Result<Void, Error>?
     var ready = false
@@ -87,7 +88,7 @@ actor SocketSpeechEngine<Service: SpeechService> {
     generation = owner
     if let session {
       end(.failure(CancellationError()), session: session)
-      await session.closing?.value
+      await waitForClose(session)
     }
     try Task.checkCancellation()
     guard generation == owner else { throw CancellationError() }
@@ -135,9 +136,11 @@ actor SocketSpeechEngine<Service: SpeechService> {
         }
         try await clock.sleep(for: .milliseconds(20))
       }
+      try Task.checkCancellation()
     } catch {
       end(.failure(CancellationError()), session: session)
     }
+    if session.outcome != nil { await waitForClose(session) }
     try session.outcome?.get()
     // Stopped before it was ready: over, with nothing heard.
     guard session.outcome == nil else { throw CancellationError() }
@@ -146,7 +149,9 @@ actor SocketSpeechEngine<Service: SpeechService> {
 
   func appendAudio(_ pcm16: Data) async throws {
     guard try SpeechAudio.frameCount(for: pcm16) > 0 else { return }
-    guard let session, let socket = session.socket, session.finishStartedAt == nil else {
+    guard let session else { throw SpeechEngineError.notStarted }
+    try session.outcome?.get()
+    guard let socket = session.socket, session.finishStartedAt == nil else {
       throw SpeechEngineError.notStarted
     }
     if let message = session.service.audio(pcm16) { try await send(message, to: socket, session: session) }
@@ -161,7 +166,13 @@ actor SocketSpeechEngine<Service: SpeechService> {
       if session.finishStartedAt == nil, let socket = session.socket {
         session.finishStartedAt = clock.now
         if let message = session.service.stop() {
-          session.stopping = Task { try? await self.send(message, to: socket, session: session) }
+          session.stopping = Task {
+            do {
+              try await self.send(message, to: socket, session: session)
+              session.stopping = nil
+              self.settleIfPossible(session)
+            } catch {}
+          }
         } else {
           end(.success(()), session: session)
         }
@@ -177,7 +188,7 @@ actor SocketSpeechEngine<Service: SpeechService> {
     } catch {
       end(.failure(CancellationError()), session: session)
     }
-    await session.closing?.value
+    await waitForClose(session)
     try session.outcome?.get()
   }
 
@@ -185,8 +196,21 @@ actor SocketSpeechEngine<Service: SpeechService> {
     generation = UUID()
     if let session {
       end(.failure(CancellationError()), session: session)
-      await session.closing?.value
+      await waitForClose(session)
     }
+  }
+
+  private func waitForClose(_ session: Session) async {
+    guard session.closing != nil else { return }
+    await Task {
+      let clock = ContinuousClock()
+      let deadline = clock.now.advanced(by: .seconds(1))
+      while session.closing != nil, clock.now < deadline {
+        try? await clock.sleep(for: .milliseconds(20))
+      }
+      session.closing?.cancel()
+      session.closing = nil
+    }.value
   }
 
   private func end(_ outcome: Result<Void, Error>, session: Session, reply: String? = nil) {
@@ -196,11 +220,15 @@ actor SocketSpeechEngine<Service: SpeechService> {
     session.periodic?.cancel(); session.periodic = nil
     session.stopping?.cancel(); session.stopping = nil
     session.settling?.cancel(); session.settling = nil
+    session.finishGrace = nil
     // Read before the close below, which puts its own code in place of the service's.
     let state = session.socket?.state
     if let socket = session.socket {
       session.socket = nil
-      session.closing = Task { await socket.close() }
+      session.closing = Task {
+        await socket.close()
+        session.closing = nil
+      }
     }
     if let began = session.finishStartedAt {
       let capped: Bool
@@ -245,6 +273,7 @@ actor SocketSpeechEngine<Service: SpeechService> {
       try session.outcome?.get()
       throw failure
     }
+    try session.outcome?.get()
   }
 
   private func repeatedly(_ message: SpeechSocketMessage, every interval: Duration, session: Session) async {
@@ -282,16 +311,30 @@ actor SocketSpeechEngine<Service: SpeechService> {
     switch event {
     case .ready: session.ready = true
     case .result(let segments):
+      session.settling?.cancel(); session.settling = nil
+      session.finishGrace = nil
       session.results += 1
       for segment in segments { yield(segment, session: session) }
     case .note(let event, let fields): log?(event, fields)
     case .finished: end(.success(()), session: session)
     case .finishedUnlessMore(let wait):
-      session.settling = Task {
-        do { try await Task.sleep(for: wait) } catch { return }
-        self.end(.success(()), session: session)
-      }
+      session.finishGrace = wait
+      settleIfPossible(session)
     case .failed(let error, let reply): end(.failure(error), session: session, reply: reply)
+    }
+  }
+
+  private func settleIfPossible(_ session: Session) {
+    guard session.outcome == nil, session.stopping == nil, let wait = session.finishGrace,
+      let began = session.finishStartedAt
+    else { return }
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: wait)
+    guard deadline <= began.advanced(by: finishCap) else { return }
+    session.settling = Task {
+      do { try await clock.sleep(until: deadline) } catch { return }
+      guard !Task.isCancelled else { return }
+      self.end(.success(()), session: session)
     }
   }
 

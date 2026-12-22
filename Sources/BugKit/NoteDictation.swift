@@ -446,8 +446,8 @@ public struct DictationJoin: Equatable, Sendable {
         } catch {
           guard !Task.isCancelled else { return }
           self?.end(
-            failing: "Speech recognition could not finish. Your note is still here.", ["where": "finish"], why: "error",
-            generation)
+            failing: "Speech recognition could not finish. Your note is still here.",
+            Self.fields(of: error, ["where": "finish"]), why: "error", generation)
         }
       }
       let timeout = Task { [weak self, cap = finishCap] in
