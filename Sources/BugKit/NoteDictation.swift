@@ -479,6 +479,7 @@ public struct DictationJoin: Equatable, Sendable {
       fail(message, fields)
       guard !ending else { return }
       ending = true
+      audioTask?.cancel()
       listening = false; processing = true
       capture.stop()
       let backend = provider, results = resultTask
@@ -538,7 +539,7 @@ public struct DictationJoin: Equatable, Sendable {
       provider = nil; audioTask = nil; resultTask = nil; finishTask = nil; onText = nil; micTaken = false
       listening = false; starting = false; processing = false
       logger("dictation_stop", ["why": .string(why)])
-      resolveFinish(problem == nil)
+      resolveFinish(true)
       releaseHostMicrophone()
     }
 

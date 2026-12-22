@@ -1099,6 +1099,49 @@
     func letGo() { hung.forEach { $0.resume() }; hung = [] }
   }
 
+  private actor BufferedAudioProvider: BugDictationProvider {
+    nonisolated let name = "Buffered audio"
+    nonisolated let requiresSpeechAuthorization = false
+    private let audioGate = AsyncStream<Void>.makeStream()
+    private let finishGate = AsyncStream<Void>.makeStream()
+    private let cancelGate = AsyncStream<Void>.makeStream()
+    private let failsSend: Bool
+    private var results: AsyncThrowingStream<String, Error>.Continuation?
+    private(set) var sent: [Data] = []
+    private(set) var finishing = false
+
+    init(failsSend: Bool = false) { self.failsSend = failsSend }
+    func start() async throws -> AsyncThrowingStream<String, Error> {
+      let (stream, continuation) = AsyncThrowingStream<String, Error>.makeStream()
+      results = continuation
+      return stream
+    }
+    func appendAudio(_ pcm16: Data) async throws {
+      sent.append(pcm16)
+      if sent.count == 1 {
+        for await _ in audioGate.stream {}
+        if failsSend { throw TestNoteError.failed }
+      }
+    }
+    func failRecognition() { results?.finish(throwing: TestNoteError.failed) }
+    func finish() async throws {
+      finishing = true
+      for await _ in finishGate.stream {}
+      results?.yield("final words")
+      results?.finish()
+    }
+    func cancel() async {
+      for await _ in cancelGate.stream {}
+      results?.finish()
+    }
+    func releaseAudio() { audioGate.continuation.finish() }
+    func releaseEnd() {
+      finishGate.continuation.finish()
+      cancelGate.continuation.finish()
+    }
+    func release() { releaseAudio(); releaseEnd() }
+  }
+
   @Suite(.serialized)
   struct DictationDrainTests {
     @MainActor
@@ -1288,6 +1331,132 @@
       #expect(errors.map { $0["where"] } == [.string("recognizer"), .string("finish_timeout")])
       #expect(errors.last?["message"] == .string("Speech recognition took too long. Your note is still here."))
       #expect(await provider.cancellations == 1)
+    }
+
+    enum AudioEnd: CaseIterable { case recognizer, timeout, audioSend, cancel, normal }
+
+    @MainActor
+    @Test(arguments: AudioEnd.allCases)
+    func bufferedAudioIsSentOnlyDuringACleanStop(_ path: AudioEnd) async throws {
+      let provider = BufferedAudioProvider(failsSend: path == .audioSend)
+      let fixture = try DictationFixture(
+        finishCap: path == .timeout ? .milliseconds(150) : .seconds(10), providerFactory: { provider })
+      defer { fixture.cleanup(); Task { await provider.release() } }
+      fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+      try await fixture.until { fixture.dictation.listening }
+      for _ in 0..<200 {
+        if await provider.sent.count == 1 { break }
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      let first = Data([0, 0])
+      try #require(await provider.sent == [first])
+      let buffered = (1...5).map { Data([UInt8($0), 0]) }
+      for chunk in buffered { fixture.capture.send(chunk) }
+      var stopped: Bool?
+      switch path {
+      case .recognizer:
+        await provider.failRecognition()
+      case .timeout, .normal:
+        Task { stopped = await fixture.dictation.finish(why: "log_it") }
+      case .audioSend:
+        await provider.releaseAudio()
+      case .cancel:
+        fixture.dictation.stop(why: "cancel")
+      }
+
+      if path == .normal {
+        try await fixture.until { fixture.dictation.processing }
+        fixture.capture.send(Data([99, 0]))
+        await provider.releaseAudio()
+        for _ in 0..<200 {
+          if await provider.finishing { break }
+          try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await provider.finishing)
+        #expect(await provider.sent == [first] + buffered)
+        await provider.releaseEnd()
+        try await fixture.until { stopped != nil }
+        #expect(stopped == true)
+        #expect(await provider.sent == [first] + buffered)
+      } else {
+        if path != .cancel {
+          try await fixture.until { fixture.dictation.problem != nil }
+          #expect(fixture.dictation.processing)
+          let problemWhere: String =
+            switch path {
+            case .recognizer: "recognizer"
+            case .timeout: "finish_timeout"
+            default: "audio_send"
+            }
+          #expect(fixture.dictation.problemState["where"] == .string(problemWhere))
+        }
+        let sentAtEnd = await provider.sent
+        #expect(sentAtEnd == [first])
+        fixture.capture.send(Data([99, 0]))
+        await provider.releaseAudio()
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(await provider.sent == sentAtEnd)
+        await provider.releaseEnd()
+        try await fixture.until { !fixture.dictation.busy && (path != .timeout || stopped != nil) }
+        #expect(await provider.sent == sentAtEnd)
+        if path == .timeout { #expect(stopped == false) }
+      }
+      #expect(fixture.events.all.filter { $0.0 == "dictation_stop" }.count == 1)
+    }
+
+    enum SaveTiming: CaseIterable { case beforeLoss, queuedBeforeLoss, duringDrain }
+
+    @MainActor
+    @Test(arguments: SaveTiming.allCases)
+    func aCleanDrainLetsLogItProceedWhenCaptureIsLost(_ timing: SaveTiming) async throws {
+      let provider = BufferedAudioProvider()
+      let fixture = try DictationFixture(providerFactory: { provider })
+      defer { fixture.cleanup(); Task { await provider.release() } }
+      fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+      try await fixture.until { fixture.dictation.listening }
+      await provider.releaseAudio()
+      var saved: Bool?, saveStarted = false
+      if timing != .duringDrain {
+        Task {
+          saveStarted = true
+          saved = await fixture.dictation.finish(why: "log_it")
+        }
+      }
+      if timing != .beforeLoss {
+        fixture.capture.interrupt(type: 1, reason: 4, wasSuspended: false)
+      }
+      for _ in 0..<200 {
+        if await provider.finishing { break }
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      try #require(await provider.finishing)
+      if timing == .beforeLoss {
+        fixture.capture.interrupt(type: 1, reason: 4, wasSuspended: false)
+      } else if timing == .duringDrain {
+        Task {
+          saveStarted = true
+          saved = await fixture.dictation.finish(why: "log_it")
+        }
+      }
+      try await fixture.until { saveStarted }
+      #expect(saved == nil)
+      #expect(fixture.dictation.processing)
+      await provider.releaseEnd()
+      try await fixture.until { saved != nil }
+      #expect(saved == true)
+      #expect(fixture.note.value == "typed final words")
+      #expect(!fixture.dictation.busy)
+      let errors = fixture.events.all.filter { $0.0 == "dictation_error" }.map { $0.1 }
+      if timing == .beforeLoss {
+        #expect(fixture.dictation.problem == nil)
+        #expect(errors.isEmpty)
+      } else {
+        #expect(fixture.dictation.problem == "The microphone was interrupted. Your note is still here.")
+        #expect(fixture.dictation.problemState == ["where": .string("interruption")])
+        #expect(errors.map { $0["where"] } == [.string("interruption")])
+        #expect(errors.first?["message"] == .string("The microphone was interrupted. Your note is still here."))
+      }
+      #expect(fixture.events.all.filter { $0.0 == "dictation_stop" }.count == 1)
     }
 
     @MainActor

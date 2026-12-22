@@ -273,8 +273,10 @@ Part of the [BugKit stories](README.md).
     `wordsAlreadyReceivedReachTheNoteWhenTheStopTimesOut`, `aStuckProviderCannotHoldTheNoteOpen`,
     `theFirstFailureIsTheOneShown`, `captureLossKeepsItsProblemWhenFinishFails`,
     `recognizerFailureBeforeFinishTimeoutKeepsItsProblem`, `aStopThatReturnsAfterItTookTooLongIsStillAFailure`,
-    `aPlainStopCancelsTheProviderOnce` and `aCancelWhileTheLastWordsArriveAddsNothingToTheNextDictation`.
-    All callers waiting for a stop return false by the end of the drain, including when the provider is still hung.
+    `aPlainStopCancelsTheProviderOnce`, `aCancelWhileTheLastWordsArriveAddsNothingToTheNextDictation`,
+    `bufferedAudioIsSentOnlyDuringACleanStop` and `aCleanDrainLetsLogItProceedWhenCaptureIsLost`.
+    All callers waiting for a failed stop return false by the end of the drain, including when the provider is still
+    hung. A clean stop sends the remaining audio and returns true even after a microphone interruption.
     Apple's provider ends a stop the way the timed-out
     one there does; its own recognizer is a device check, still to do.
   - The input coming back to the picked microphone (#139, CG #1264): it never stops dictation, decided by
@@ -320,8 +322,10 @@ Part of the [BugKit stories](README.md).
 - **Then:**
   - those words are in the note when the dictation ends, and the dialog keeps the first problem and its state,
     including a microphone interruption before a failed stop. Later failures each have their own log entry;
-  - a service that never lets go holds the dictation at most about a second longer, and all callers awaiting
-    the stop return false even if the service still hangs;
+  - sending microphone audio stops when the failure begins, and a service that never lets go holds the dictation
+    at most about a second longer. All callers awaiting the failed stop return false even if the service still hangs;
+  - a clean stop sends all buffered audio and allows a waiting Log it to save the completed note even after a
+    microphone interruption, whose problem and log entry are kept;
   - if I cancel meanwhile, what the note shows stays as it is, and nothing late reaches it or my next dictation.
 
 - **Scenario:** Asking who has the microphone never takes it; only starting does (bead bug-0pg)
