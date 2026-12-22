@@ -63,8 +63,8 @@ Counts, durations and modes, as for the other engines, plus what settles a first
 - zero retention was asked for and refused;
 - on finish: commits sent (including retries) and committed transcripts received, including unasked commits;
 - an unasked commit: a fixed event with no transcript;
-- on a failure: which kind; whether the connection had opened; the HTTP status of a refused handshake; the close code;
-  the network error's number; and the service's error type, only when it is one of the documented names.
+- on a failure: which kind, the connection state and a safe reply type as described in the
+  [integration guide](../../integration.md#voicekit-speech-to-words-in-an-app-or-a-keyboard).
 
 Never the service's own text, a close reason, an address, a token or words.
 

@@ -21,9 +21,10 @@ public struct SpeechWord: Equatable, Sendable {
 }
 
 /// What an engine reports: either an interim guess, which a later segment replaces, or final words, which never
-/// change. `words` is empty when the engine has no word times. `start` is where the service's result begins and stays
-/// the same while that result is revised. Live mode can split one result into several segments with the same `start`,
-/// so use `SpeechTranscript` rather than `start` alone to build the whole text.
+/// change. `words` is empty when the engine has no word times. `start` identifies a result and stays the same while
+/// it is revised. It is an audio time when available, and a successive stretch identifier for Scribe.
+/// Live mode can split one result into several segments with the same `start`, so use `SpeechTranscript` rather
+/// than `start` alone to build the whole text.
 public struct SpeechSegment: Equatable, Sendable {
   public let start: Double
   public let text: String
@@ -76,8 +77,8 @@ public enum SpeechEngineError: Error, Equatable, LocalizedError, Sendable {
   case notStarted, invalidAudio, missingCredential, serviceError, unreadableReply, connectionLost, finishTimedOut
   case segmentOverflow
   case unavailable
-  /// The service refused the key or token (HTTP 401 or 403 to the handshake), so the session never connected. Once it
-  /// has connected, a lost connection is `connectionLost`, whatever the cause (Larry, 2026-12-02, igor2-88g.2014).
+  /// The service refused the key or token (HTTP 401 or 403 before connection, or Scribe's `auth_error` before readiness).
+  /// Once connected, a lost connection is `connectionLost`, whatever the cause (Larry, 2026-12-02, igor2-88g.2014).
   case credentialRejected
   /// The device has no network it may use, and the session never connected. A network lost after that is
   /// `connectionLost`.

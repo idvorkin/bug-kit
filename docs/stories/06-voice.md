@@ -2,8 +2,8 @@
 
 Part of the [BugKit stories](README.md). Igor, 2026-12-02, on Larry's shared-code page (S1, thread
 igor2-88g.1989): *"Do them all."* VoiceKit is the package's second library: speech to words, the same in an app
-and a keyboard extension. BugKit's own dictation moves to it later, in its own change. It has no UI and links nothing from BugKit, so a keyboard can use
-it (bug-kit#26). Design: [../superpowers/specs/2026-12-02-voicekit-design.md](../superpowers/specs/2026-12-02-voicekit-design.md).
+and a keyboard extension. It has no UI and links nothing from BugKit, so a keyboard can use it (bug-kit#26).
+BugKit apps can opt in through [story 059](#user-story-059). Design: [../superpowers/specs/2026-12-02-voicekit-design.md](../superpowers/specs/2026-12-02-voicekit-design.md).
 
 ---
 
@@ -121,7 +121,7 @@ Scenario: A refused key and no network are told apart
   Given the service refuses the key, or the device has no network, before the session has connected
   When the session ends
   Then a refused key and no network each have an error of their own, apart from a connection that was lost
-  And the error and the log lines name only which one it was: no key, address, reply body or words
+  And the error and the log lines carry no key, address, reply body or words
 
 Scenario: A connection that was made and then lost is a lost connection
   Given a session that has connected

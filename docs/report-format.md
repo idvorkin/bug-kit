@@ -57,6 +57,9 @@ A `mic_taken` stop also logs `dictation_mic_taken` with the same fields and `whe
 and `dictation_stop` has `why: "error"` or `"timeout"`; still no report is filed. A resume that cannot start also
 logs `dictation_error` and files nothing.
 
+When dictation reports a provider finish failure, it logs `dictation_error` with `where: "finish"`, `error`
+(the localized description), `domain` and `code`. These fields also appear in the copyable problem when one is shown.
+
 ## Optional CloudKit envelope
 
 The private `BugKitReport` record ID is the report UUID. Fields: `bundle` (String), `reportedAt` (Date), and
