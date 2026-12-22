@@ -303,14 +303,19 @@ public enum WhatsNew {
         continue
       }
       let story = stories[parsed.story]
-      let own = matches(beads, parsed.text).map { remove($0, from: parsed.text) } ?? parsed.text
+      let bracket = matches(beads, parsed.text)
+      let own = bracket.map { sentence(remove($0, from: parsed.text)) } ?? parsed.text
+      let bracketIssue = bracket.flatMap { group($0, 0, parsed.text) }.flatMap { words in
+        matches(hashNumber, words).flatMap { group($0, 1, words) }
+      }
+      .flatMap(Int.init)
       let text = parsed.leading ? (story?.summary ?? own) : own
       guard !text.isEmpty else { continue }
       if byDay[day] == nil { order.append(day) }
       byDay[day, default: []].append(
         WhatsNewItem(
-          story: parsed.story, text: text, issue: parsed.issue ?? story?.issue, sha: commit.sha, link: story?.link,
-          fixedReports: fixed.isEmpty ? nil : unique(fixed)))
+          story: parsed.story, text: text, issue: parsed.issue ?? bracketIssue ?? story?.issue, sha: commit.sha,
+          link: story?.link, fixedReports: fixed.isEmpty ? nil : unique(fixed)))
     }
     return order.map { WhatsNewDay(day: $0, items: byDay[$0] ?? []) }
   }
@@ -358,13 +363,17 @@ public enum WhatsNew {
     matches(commitPrefix, text).map { remove($0, from: text) } ?? text
   }
 
-  /// "(bead my-app-slpk)" or, with the repo's prefix, "(my-app-slpk, my-app-uwn1)" at the end of a change's words.
+  /// "(bead my-app-slpk)" or, with the repo's prefix, "(my-app-slpk, my-app-uwn1)" at the end of a change's words,
+  /// alone or with issues and stories: "(#12, my-app-slpk, story 086)".
   /// Without the word or the prefix a bracket is left alone: "(hands-free)" looks like an id too.
   private static func trailingBeads(prefix: String?) -> NSRegularExpression {
     let id = #"[a-z0-9]+(?:-[a-z0-9]+)+(?:\.\d+)*"#
     let own = prefix.map { "|" + NSRegularExpression.escapedPattern(for: $0) + #"-[a-z0-9]+(?:\.\d+)*"# } ?? ""
+    let bead = #"(?:beads?\s+\#(id)\#(own))"#
+    let entry = #"(?:\#(bead)|\#(id)|#\d+|(?i:story|stories)\s+\d+)"#
+    let separator = #"\s*[,;]\s*"#
     return try! NSRegularExpression(
-      pattern: #"\s*\((?:beads?\s+\#(id)\#(own))(?:\s*,\s*(?:beads?\s+)?\#(id))*\)$"#)
+      pattern: #"\s*\((?=(?:\#(entry)\#(separator))*\#(bead)\s*[,;)])\#(entry)(?:\#(separator)\#(entry))*\)$"#)
   }
 
   /// Trimmed, first letter capitalised unless the word has its own capitals ("iPad"), no trailing full stop.

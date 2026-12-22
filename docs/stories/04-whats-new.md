@@ -62,7 +62,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Summary:** A commit that names its story only in its message, or through its issue, still shows
 - **From:** CG #246 (6b1d0aa)
-- **Status:** `WhatsNew.parse(subject:body:issueStories:)` with `issueStories(fromMarkdown:)`. Verified on the host by `aSubjectWithoutAStoryFindsItInTheMessageOrThroughItsIssue`. Its words as a plain sentence ([#217](https://github.com/idvorkin/bug-kit/issues/217), bug-m0v): host `aCommitPrefixIsNotShown` and `aTrailingBeadIDIsNotShown`, and `scripts/whats-new.sh` on six apps' real histories, 2026-12-21.
+- **Status:** `WhatsNew.parse(subject:body:issueStories:)` with `issueStories(fromMarkdown:)`. Verified on the host by `aSubjectWithoutAStoryFindsItInTheMessageOrThroughItsIssue`. Its words as a plain sentence ([#217](https://github.com/idvorkin/bug-kit/issues/217), bug-m0v): host `aCommitPrefixIsNotShown`, `aTrailingBeadIDIsNotShown` and `aBracketWithABeadIDGivesOnlyItsIssue`, and `scripts/whats-new.sh` on six apps' real histories, 2026-12-21.
 
 #### Use Case:
 - **As a** developer who wrote a plain subject and named the story in the body
@@ -83,6 +83,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** the home row, the list and Updates say "A sent message reads sent": no commit prefix, no bead id
 - **And given:** a commit that is already plain, "Chat: the caret follows spoken words"
 - **Then:** its words are unchanged
+- **And given:** a commit of that story that ends in "(my-app-slpk, #142)", an issue beside the bead id
+- **Then:** the whole bracket is left out, and the change's issue is #142
 
 ---
 

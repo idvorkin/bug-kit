@@ -170,6 +170,8 @@ For Apple dictation, add `NSSpeechRecognitionUsageDescription` and `NSMicrophone
    - A subject that starts with "Story NNN:" shows its story's Summary. Any other shows its own words as a sentence:
      a conventional-commit prefix (`feat(widgets):`, `fix:`) and a bead id at the end (`(bead my-app-slpk)`, or
      `(my-app-slpk)` when `.beads/metadata.json` names the prefix) are left out. An area label (`Chat: …`) stays.
+     A bracket at the end that holds a bead id among issues and stories (`(#12, my-app-slpk, story 007)`) is left out
+     whole; its first issue becomes the change's issue when the subject gives no other. `(#12, #13)` alone stays.
    - If all stories live in `docs/stories.md`, pass `--stories "$SRCROOT/docs" --base-url
      "https://github.com/<owner>/<repo>/blob/main/docs/"`. The folder reader finds every
      `### User Story NNN:` heading in that file and links to `stories.md#user-story-NNN`.
