@@ -273,6 +273,7 @@ Part of the [BugKit stories](README.md).
     `wordsAlreadyReceivedReachTheNoteWhenTheStopTimesOut`, `aStuckProviderCannotHoldTheNoteOpen`,
     `theFirstFailureIsTheOneShown`, `captureLossKeepsItsProblemWhenFinishFails`,
     `recognizerFailureBeforeFinishTimeoutKeepsItsProblem`, `aStopThatReturnsAfterItTookTooLongIsStillAFailure`,
+    `stoppingFromAnObserverOfTheFailureLeavesNothingBusy`,
     `aPlainStopCancelsTheProviderOnce`, `aCancelWhileTheLastWordsArriveAddsNothingToTheNextDictation`,
     `bufferedAudioIsSentOnlyDuringACleanStop` and `aCleanDrainLetsLogItProceedWhenCaptureIsLost`.
     All callers waiting for a failed stop return false by the end of the drain, including when the provider is still

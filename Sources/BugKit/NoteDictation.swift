@@ -421,7 +421,8 @@ public struct DictationJoin: Equatable, Sendable {
     }
 
     /// Stop capturing and wait for the provider's final words. Concurrent callers share one finish operation.
-    /// Returns false after a failure or cancellation; a save should then leave the dialog open for retry.
+    /// Returns false if it was cancelled or could not drain them; a save should then leave the dialog open for retry.
+    /// A lost microphone whose words then drained returns true, with `problem` still set.
     @discardableResult
     public func finish(why: String) async -> Bool {
       if finishTask != nil || ending {

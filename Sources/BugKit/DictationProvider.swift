@@ -5,7 +5,8 @@ import Foundation
 
 /// A fresh instance per dictation. Audio is mono, signed little-endian PCM16 at 16 kHz.
 /// Each stream value replaces the entire spoken portion of the note; typed text is kept by NoteDictation.
-/// `finish` must flush pending results and close the stream; `cancel` must release pending network work.
+/// `finish` must flush pending results and close the stream; `cancel` must release pending network work and close the
+/// stream behind the values already in it, which are still read after a failure.
 public protocol BugDictationProvider: Sendable {
   var name: String { get }
   var requiresSpeechAuthorization: Bool { get }
