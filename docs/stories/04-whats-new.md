@@ -62,7 +62,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Summary:** A commit that names its story only in its message, or through its issue, still shows
 - **From:** CG #246 (6b1d0aa)
-- **Status:** `WhatsNew.parse(subject:body:issueStories:)` with `issueStories(fromMarkdown:)`. Verified on the host by `aSubjectWithoutAStoryFindsItInTheMessageOrThroughItsIssue`. Its words as a plain sentence ([#217](https://github.com/idvorkin/bug-kit/issues/217), bug-m0v): host `aCommitPrefixIsNotShown`, `aTrailingBeadIDIsNotShown` and `aBracketWithABeadIDGivesOnlyItsIssue`, and `scripts/whats-new.sh` on six apps' real histories, 2026-12-21.
+- **Status:** `WhatsNew.parse(subject:body:issueStories:)` with `issueStories(fromMarkdown:)`. Verified on the host by `aSubjectWithoutAStoryFindsItInTheMessageOrThroughItsIssue`. Its words as a plain sentence ([#217](https://github.com/idvorkin/bug-kit/issues/217), bug-m0v): host `aCommitPrefixIsNotShown`, `aTrailingBeadIDIsNotShown` and `aBracketWithABeadIDGivesOnlyItsIssue`; `scripts/whats-new.sh` on six apps' real histories, 2026-12-21, before the rule for a bracket that mixes bead ids with issues or stories was added.
 
 #### Use Case:
 - **As a** developer who wrote a plain subject and named the story in the body
