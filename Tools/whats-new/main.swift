@@ -1,14 +1,14 @@
 //  The I/O half of What's new: reads the `git log` text and the stories, hands them to BugKit's WhatsNew.swift
 //  (compiled in beside this file by scripts/whats-new.sh, not part of the package) and writes the app's JSON.
 //  Usage: whats-new <log file> <stories dir> <out.json> [base URL for story links] [days, default 30]
-//         [issues.json: `gh issue list --json number,body`, for each change's fixed reports]
+//         [issues.json: `gh issue list --json number,body`, for each change's fixed reports] [the repo's bead prefix]
 
 import Foundation
 
 let args = CommandLine.arguments
-guard (4...7).contains(args.count) else {
+guard (4...8).contains(args.count) else {
   FileHandle.standardError.write(
-    Data("usage: whats-new <log> <stories dir> <out.json> [base-url] [days] [issues.json]\n".utf8))
+    Data("usage: whats-new <log> <stories dir> <out.json> [base-url] [days] [issues.json] [bead-prefix]\n".utf8))
   exit(2)
 }
 let commits = WhatsNew.commits(fromLog: (try? String(contentsOfFile: args[1], encoding: .utf8)) ?? "")
@@ -17,6 +17,7 @@ let days = args.count > 5 ? Int(args[5]) ?? 30 : 30
 let reportsByIssue =
   args.count > 6 && !args[6].isEmpty
   ? WhatsNew.reportsByIssue(fromIssueList: (try? Data(contentsOf: URL(fileURLWithPath: args[6]))) ?? Data()) : [:]
+let beadPrefix = args.count > 7 && !args[7].isEmpty ? args[7] : nil
 var stories: [Int: WhatsNew.Story] = [:]
 var issueStories: [Int: Int] = [:]
 let dir = URL(fileURLWithPath: args[2])
@@ -30,7 +31,8 @@ let now = Date()
 let feed = WhatsNewFeed(
   generated: ISO8601DateFormatter().string(from: now),
   days: WhatsNew.build(
-    commits: commits, stories: stories, issueStories: issueStories, reportsByIssue: reportsByIssue, now: now, days: days
+    commits: commits, stories: stories, issueStories: issueStories, reportsByIssue: reportsByIssue,
+    beadPrefix: beadPrefix, now: now, days: days
   ))
 let encoder = JSONEncoder()
 encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

@@ -316,6 +316,47 @@ import Testing
     #expect(items[1].text == "Native: a stale retry no longer ends a call")
   }
 
+  /// #217: a change shown under its commit's own words reads as a sentence, with no commit prefix.
+  @Test(arguments: [
+    ("feat(widgets): the day full screen on the iPhone (story 12)", "The day full screen on the iPhone"),
+    ("fix(chat)!: a sent message reads sent (#7, story 12)", "A sent message reads sent"),
+    ("native(chat): the All / New switch (story 12)", "The All / New switch"),
+    ("fix: the list keeps its place (story 12)", "The list keeps its place"),
+    ("feat(ipad): iPad boards open full screen (story 12)", "iPad boards open full screen"),
+    ("fix(chat): Decisions: an answered card gives way (story 12)", "Decisions: an answered card gives way"),
+    ("Story 12: feat(gym): a thicker ring", "A thicker ring"),
+    // Already plain: an area label, a name in brackets or a script's name is the change's own words.
+    ("Gym Timer: RESET on the turned face (story 12)", "Gym Timer: RESET on the turned face"),
+    ("Chat: the caret follows spoken words (story 12)", "Chat: the caret follows spoken words"),
+    ("Capture sets (Mac): every mic at once (story 12)", "Capture sets (Mac): every mic at once"),
+    ("Build number: from the commit count (story 12)", "Build number: from the commit count"),
+    ("test-span: reads a whole run (story 12)", "Test-span: reads a whole run"),
+    // Without its prefix a revert would claim the opposite of what it did.
+    ("revert(chat): the All / New switch (story 12)", "Revert(chat): the All / New switch"),
+  ]) func aCommitPrefixIsNotShown(subject: String, text: String) {
+    #expect(WhatsNew.parse(subject: subject)?.text == text)
+    #expect(WhatsNew.parse(subject: subject)?.story == 12)
+  }
+
+  /// #217: the bead ids that end a subject are the developer's, not the reader's.
+  @Test func aTrailingBeadIDIsNotShown() {
+    func text(_ subject: String, beadPrefix: String? = "my-app") -> String? {
+      WhatsNew.build(
+        commits: [.init(sha: "a", date: at("2026-10-06T15:00:00Z"), subject: subject, body: "Story 200.")],
+        stories: [:], beadPrefix: beadPrefix, now: at("2026-10-06T20:00:00Z"), timeZone: la
+      ).first?.items.first?.text
+    }
+    #expect(text("fix(chat): a sent message reads sent (bead my-app-slpk)") == "A sent message reads sent")
+    #expect(text("The ledger loses no answer (my-app-qxlb)") == "The ledger loses no answer")
+    #expect(text("Two at once (my-app-8ao5.5, my-app-uwn1) (#9)") == "Two at once")
+    #expect(text("Another repo's (bead other-1x2)", beadPrefix: nil) == "Another repo's")
+    // Not a bead id: ordinary words in brackets stay, as does an id inside the sentence.
+    #expect(text("The timer starts by voice (hands-free)") == "The timer starts by voice (hands-free)")
+    #expect(text("Reads UTF-8 names (my-app only)") == "Reads UTF-8 names (my-app only)")
+    #expect(text("Settings (my-app-qxlb) open at once") == "Settings (my-app-qxlb) open at once")
+    #expect(text("The ledger (ea-qmy)", beadPrefix: nil) == "The ledger (ea-qmy)", "no prefix known, nothing guessed")
+  }
+
   @Test func aStoryWithoutAMarkdownSummaryShowsTheSubjectsWords() {
     let days = WhatsNew.build(
       commits: [.init(sha: "a", date: at("2026-10-06T15:00:00Z"), subject: "Story 240 (#147): a thicker ring")],
