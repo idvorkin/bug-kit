@@ -40,18 +40,29 @@ from ElevenLabs' public documentation, read 2026-12-22; no live call has been ma
 ## Stop
 
 The engine settles words by asking (the service's *manual* commit), because that is the only stop the documentation
-describes: the last audio goes with a request to commit, and the settled words come back. The service also settles by
-itself after about 36 seconds of speech; those words are kept like any others and the next stretch follows them. A
-commit received during the stop could be the service's own, so once the stop send completes the engine allows a second
-for any further words. A newer partial cancels that grace until another commit arrives. Each committed stretch has its
-own identity, independent of when audio was submitted. An unanswered stop, a pending stop send or unsettled words at
-the finish cap produce `finishTimedOut`. A stop before any sound ends at once.
+describes. It commits every 25 seconds of submitted sound, within the documented recommendation of 20–30 seconds,
+ahead of the service's own documented automatic commit at about 36 seconds. Each committed stretch has its own
+identity, independent of when audio was submitted. An unasked commit is kept as another stretch and logged when there
+is no request outstanding.
+
+Stop commits any sound submitted since the previous request, then waits for every outstanding commit reply, including
+empty transcripts, and for the stop send to complete. With no new sound, stop waits only for earlier requests, or ends
+at once if all have been answered. If the service refuses the stop commit with `commit_throttled`, the engine waits
+a second and tries that commit once with empty audio, within the original finish cap. Another refusal, or a refusal
+during recording, is a service error. Outstanding requests or sends at the cap produce `finishTimedOut`.
+
+The accounting relies on committing before the documented automatic commit at about 36 seconds. If the service
+commits earlier on its own just as a stop is sent, its reply could be mistaken for the stop's answer. The
+`speech.commit_unasked` event identifies spontaneous commits received without an outstanding request, and the
+finish counts help judge this assumption during a real session.
 
 ## What the log carries
 
 Counts, durations and modes, as for the other engines, plus what settles a first try:
 - the session became ready, and how long that took;
 - zero retention was asked for and refused;
+- on finish: commits sent (including retries) and committed transcripts received, including unasked commits;
+- an unasked commit: a fixed event with no transcript;
 - on a failure: which kind; whether the connection had opened; the HTTP status of a refused handshake; the close code;
   the network error's number; and the service's error type, only when it is one of the documented names.
 
@@ -60,10 +71,10 @@ Never the service's own text, a close reason, an address, a token or words.
 ## Acceptance criteria
 
 - Existing apps build unchanged, and Deepgram sessions behave as before.
-- Audio is sent as the service documents it, in pieces of at least a tenth of a second.
+- Audio is sent in pieces of a tenth to one second, with shorter pieces at a commit boundary or stop.
 - Words shown grow and settle in order across several settled stretches; none is repeated or dropped, including when
   the same words are said twice and when the service settles by itself during a long recording.
-- The model is always `scribe_v3_live`. A refused token at the handshake or an `auth_error` before
+- The model is always `scribe_v3_live` and the language is English. A refused token at the handshake or an `auth_error` before
   `session_started` is the refused-credential error. An `auth_error` after readiness is a service error, with
   `auth_error` as the reply type in the log. Other service errors, an unreadable reply and a lost connection keep
   the errors they have for Deepgram.

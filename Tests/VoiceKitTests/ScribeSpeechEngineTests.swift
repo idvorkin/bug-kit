@@ -13,7 +13,7 @@ private actor FakeScribe: SpeechSocket {
   private var waiter: CheckedContinuation<Void, Never>?
   private(set) var sent: [[String: Any]] = []
   private(set) var closed = false
-  private let onCommit: [String]
+  private var onCommit: [[String]]
   private let stallCommit: Bool
   private let closeDelay: Duration
   private let stallClose: Bool
@@ -21,7 +21,7 @@ private actor FakeScribe: SpeechSocket {
   private var closeWaiter: CheckedContinuation<Void, Never>?
 
   init(
-    ready: Bool = true, onCommit: [String] = [], stallCommit: Bool = false,
+    ready: Bool = true, onCommit: [[String]] = [], stallCommit: Bool = false,
     closeDelay: Duration = .zero, stallClose: Bool = false
   ) {
     replies = ready ? [.success(.string(started))] : []
@@ -45,7 +45,7 @@ private actor FakeScribe: SpeechSocket {
     else { return XCTFail("Scribe takes JSON text") }
     sent.append(json)
     if json["commit"] as? Bool == true {
-      push(onCommit.map { .success(.string($0)) })
+      if !onCommit.isEmpty { push(onCommit.removeFirst().map { .success(.string($0)) }) }
       if stallCommit {
         await withCheckedContinuation { commitWaiter = $0 }
         throw URLError(.cancelled)
@@ -75,6 +75,15 @@ private actor FakeScribe: SpeechSocket {
     sent.reduce(into: Data()) { $0 += Data(base64Encoded: $1["audio_base_64"] as? String ?? "") ?? Data() }
   }
   var commits: [Bool] { sent.map { $0["commit"] as? Bool ?? false } }
+  var commitOffsets: [Int] {
+    var bytes = 0
+    var offsets: [Int] = []
+    for message in sent {
+      bytes += Data(base64Encoded: message["audio_base_64"] as? String ?? "")?.count ?? 0
+      if message["commit"] as? Bool == true { offsets.append(bytes) }
+    }
+    return offsets
+  }
 }
 
 private let started =
@@ -87,10 +96,10 @@ private func committed(_ text: String) -> String { #"{"message_type":"committed_
 final class ScribeSpeechEngineTests: XCTestCase {
   private func engine(
     _ socket: FakeScribe, readyCap: Duration = .seconds(5), finishCap: Duration = .seconds(5),
-    settle: Duration = .milliseconds(150), log: LogBox? = nil, captured: CapturedHandshake? = nil
+    log: LogBox? = nil, captured: CapturedHandshake? = nil
   ) -> ScribeSpeechEngine {
     ScribeSpeechEngine(
-      readyCap: readyCap, finishCap: finishCap, settle: settle, log: log.map { box in { box.append($0, $1) } },
+      readyCap: readyCap, finishCap: finishCap, log: log.map { box in { box.append($0, $1) } },
       socketFactory: { url in
         captured?.set(url: url, credential: .accessToken(""))
         return socket
@@ -107,12 +116,12 @@ final class ScribeSpeechEngineTests: XCTestCase {
     }
   }
 
-  private func waitForAudio(_ socket: FakeScribe, pieces: Int) async throws {
+  private func waitForCommits(_ socket: FakeScribe, count: Int) async throws {
     for _ in 0..<500 {
-      if await socket.sent.count >= pieces { return }
+      if await socket.commits.filter({ $0 }).count >= count { return }
       try await Task.sleep(for: .milliseconds(10))
     }
-    XCTFail("audio not sent")
+    XCTFail("commit not sent")
   }
 
   func testTheAddressIsTheDocumentedOneAndAsksForNoRetention() async throws {
@@ -143,7 +152,7 @@ final class ScribeSpeechEngineTests: XCTestCase {
   }
 
   func testSoundGoesInPiecesOfATenthOfASecondAndTheRestWithTheStop() async throws {
-    let socket = FakeScribe(onCommit: [committed("done")])
+    let socket = FakeScribe(onCommit: [[committed("done")]])
     let engine = engine(socket)
     _ = try await engine.start { .accessToken(token) }
     var fed = Data()
@@ -164,11 +173,10 @@ final class ScribeSpeechEngineTests: XCTestCase {
 
   func testGuessesReplaceAndSettledStretchesStayEvenWhenSaidTwice() async throws {
     // The service settles twice by itself, as it does about every 36 s of speech, the second time with no guess first.
-    let socket = FakeScribe(onCommit: [committed("Go on.")])
+    let socket = FakeScribe(onCommit: [[committed("Go on.")]])
     let engine = engine(socket)
     let all = texts(try await engine.start { .accessToken(token) })
     try await engine.appendAudio(Data(count: 3200))
-    try await waitForAudio(socket, pieces: 1)
     await socket.say(
       partial("no"), partial("No, no"), committed("No, no."), committed("No, no."), partial(""), partial("go"),
       partial("go"))
@@ -183,111 +191,226 @@ final class ScribeSpeechEngineTests: XCTestCase {
       ])
   }
 
-  func testAStopThatCrossesTheServicesOwnSettlingWaitsForItsAnswer() async throws {
-    let socket = FakeScribe(onCommit: [committed("A long stretch.")])
-    let engine = engine(socket, settle: .seconds(3))
+  func testCommitsEvery25SecondsEvenWhenAudioCrossesTheBoundaryMidWord() async throws {
+    let socket = FakeScribe(onCommit: [
+      [partial("We meet tom"), committed("We meet")],
+      [partial("tomorrow"), committed("tomorrow.")],
+      [committed("At noon.")],
+    ])
+    let log = LogBox()
+    let engine = engine(socket, log: log)
     let all = texts(try await engine.start { .accessToken(token) })
-    try await engine.appendAudio(Data(count: 35 * 32_000))
-    let stopping = Task { try await engine.finish() }
-    try await waitForAudio(socket, pieces: 2)
-    try await Task.sleep(for: .milliseconds(100))
-    await socket.say(committed("The last words."))
-    try await stopping.value
-    let last = try await all.value.last
-    XCTAssertEqual(last, "A long stretch. The last words.")
-  }
-
-  func testAStopAfterALongStretchEndsWhenTheServiceSaysNoMore() async throws {
-    let socket = FakeScribe(onCommit: [committed("All of it.")])
-    let engine = engine(socket)
-    let all = texts(try await engine.start { .accessToken(token) })
-    try await engine.appendAudio(Data(count: 35 * 32_000))
-    let began = ContinuousClock.now
+    let first = Data(repeating: 17, count: 799_000)
+    let rest = Data(repeating: 23, count: 73 * 32_000 - first.count)
+    try await engine.appendAudio(first)
+    try await engine.appendAudio(rest)
     try await engine.finish()
-    XCTAssertLessThan(ContinuousClock.now - began, .seconds(2))
-    let last = try await all.value.last
-    XCTAssertEqual(last, "All of it.")
+    let offsets = await socket.commitOffsets
+    XCTAssertEqual(offsets, [800_000, 1_600_000, 2_336_000])
+    let sentAudio = await socket.audio
+    XCTAssertEqual(sentAudio, first + rest)
+    let transcript = try await all.value
+    XCTAssertEqual(
+      transcript,
+      [
+        "We meet tom", "We meet", "We meet tomorrow", "We meet tomorrow.", "We meet tomorrow. At noon.",
+      ])
+    let finish = log.all.last { $0.0 == "speech.finish" }?.1
+    XCTAssertEqual(finish?["commits_sent"], .int(3))
+    XCTAssertEqual(finish?["commit_answers"], .int(3))
   }
 
-  func testStopsBeforeDuringAndAfterEitherAutomaticCommit() async throws {
+  func testStopBeforeDuringAndAfterTheRecordingCommitReply() async throws {
     enum Timing: CaseIterable { case before, during, after }
-    for secondCommit in [false, true] {
-      for timing in Timing.allCases {
-        let automatic = committed("Automatic.")
-        let socket = FakeScribe(onCommit: timing == .during ? [automatic] : [])
-        let engine = engine(socket, settle: .milliseconds(300))
-        let stream = try await engine.start { .accessToken(token) }
-        var iterator = stream.makeAsyncIterator()
-        var transcript = SpeechTranscript()
-        var pieces = 1
-        if secondCommit {
-          try await engine.appendAudio(Data(count: 44 * 32_000))
-          await socket.say(committed("First."))
-          let first = try await iterator.next()
-          XCTAssertEqual(transcript.update(try XCTUnwrap(first)), "First.")
-          pieces += 1
-        }
-        try await engine.appendAudio(Data(count: (secondCommit ? 29 : 36) * 32_000))
-        if timing == .after { await socket.say(automatic) }
-        if timing == .after {
-          let segment = try await iterator.next()
-          _ = transcript.update(try XCTUnwrap(segment))
-        }
-        let stopping = Task { try await engine.finish() }
-        try await waitForAudio(socket, pieces: pieces + 1)
-        if timing == .before { await socket.say(automatic) }
-        if timing != .after {
-          let segment = try await iterator.next()
-          _ = transcript.update(try XCTUnwrap(segment))
-        }
-        await socket.say(partial("Last"))
-        let guess = try await iterator.next()
-        let prefix = secondCommit ? "First. Automatic." : "Automatic."
-        XCTAssertEqual(transcript.update(try XCTUnwrap(guess)), prefix + " Last")
-        await socket.say(committed("Last words."))
-        let last = try await iterator.next()
-        XCTAssertEqual(transcript.update(try XCTUnwrap(last)), prefix + " Last words.")
-        try await stopping.value
-        let end = try await iterator.next()
-        XCTAssertNil(end)
-      }
-    }
-  }
-
-  func testAPartialDuringGraceRequiresAnotherCommit() async throws {
-    for answers in [true, false] {
-      let socket = FakeScribe(onCommit: [committed("First.")])
-      let engine = engine(socket, finishCap: .milliseconds(900), settle: .milliseconds(200))
+    for timing in Timing.allCases {
+      let first = committed("First.")
+      let socket = FakeScribe(onCommit: timing == .during ? [[], [first]] : [])
+      let engine = engine(socket)
       let stream = try await engine.start { .accessToken(token) }
       var iterator = stream.makeAsyncIterator()
-      try await engine.appendAudio(Data(count: 36 * 32_000))
+      var transcript = SpeechTranscript()
+      try await engine.appendAudio(Data(count: 25 * 32_000))
+      try await engine.appendAudio(Data(count: 3200))
+      if timing == .after {
+        await socket.say(first)
+        let segment = try await iterator.next()
+        XCTAssertEqual(transcript.update(try XCTUnwrap(segment)), "First.")
+      }
       let stopping = Task { try await engine.finish() }
-      let first = try await iterator.next()
-      XCTAssertEqual(first?.text, "First.")
-      await socket.say(partial("Last"))
-      let guess = try await iterator.next()
-      XCTAssertEqual(guess?.text, "Last")
-      try await Task.sleep(for: .milliseconds(300))
+      try await waitForCommits(socket, count: 2)
+      if timing == .before { await socket.say(first) }
+      if timing != .after {
+        let segment = try await iterator.next()
+        XCTAssertEqual(transcript.update(try XCTUnwrap(segment)), "First.")
+      }
+      try await Task.sleep(for: .milliseconds(1300))
       let closed = await socket.closed
       XCTAssertFalse(closed)
-      if answers {
-        await socket.say(committed("Last words."))
-        let last = try await iterator.next()
-        XCTAssertEqual(last?.text, "Last words.")
-        try await stopping.value
-      } else {
-        do { try await stopping.value; XCTFail("expected timeout") } catch {
-          XCTAssertEqual(error as? SpeechEngineError, .finishTimedOut)
-        }
-      }
+      await socket.say(partial("Last"))
+      let guess = try await iterator.next()
+      XCTAssertEqual(transcript.update(try XCTUnwrap(guess)), "First. Last")
+      await socket.say(committed("Last words."))
+      let last = try await iterator.next()
+      XCTAssertEqual(transcript.update(try XCTUnwrap(last)), "First. Last words.")
+      try await stopping.value
+      let end = try await iterator.next()
+      XCTAssertNil(end)
     }
+  }
+
+  func testStopJustBeforeThe25SecondBoundaryWaitsForItsAnswer() async throws {
+    let socket = FakeScribe()
+    let engine = engine(socket)
+    let all = texts(try await engine.start { .accessToken(token) })
+    try await engine.appendAudio(Data(count: 800_000 - 2))
+    let beforeStop = await socket.commitOffsets
+    XCTAssertTrue(beforeStop.isEmpty)
+    let stopping = Task { try await engine.finish() }
+    try await waitForCommits(socket, count: 1)
+    try await Task.sleep(for: .milliseconds(1300))
+    let closed = await socket.closed
+    XCTAssertFalse(closed)
+    await socket.say(committed("All of it."))
+    try await stopping.value
+    let transcript = try await all.value
+    XCTAssertEqual(transcript.last, "All of it.")
+    let offsets = await socket.commitOffsets
+    XCTAssertEqual(offsets, [799_998])
+  }
+
+  func testNoNewSoundAfterARecordingCommitNeverSendsAnother() async throws {
+    for answered in [true, false] {
+      let socket = FakeScribe()
+      let engine = engine(socket)
+      let stream = try await engine.start { .accessToken(token) }
+      var iterator = stream.makeAsyncIterator()
+      try await engine.appendAudio(Data(count: 800_000))
+      if answered {
+        await socket.say(committed(""))
+        let segment = try await iterator.next()
+        XCTAssertEqual(segment?.text, "")
+      }
+      let began = ContinuousClock.now
+      let stopping = Task { try await engine.finish() }
+      if !answered {
+        try await Task.sleep(for: .milliseconds(1300))
+        let closed = await socket.closed
+        XCTAssertFalse(closed)
+        await socket.say(committed(""))
+        let segment = try await iterator.next()
+        XCTAssertEqual(segment?.text, "")
+      }
+      try await stopping.value
+      if answered { XCTAssertLessThan(ContinuousClock.now - began, .seconds(1)) }
+      let offsets = await socket.commitOffsets
+      XCTAssertEqual(offsets, [800_000])
+    }
+  }
+
+  func testUnaskedCommitIsKeptAndDoesNotCountAgainstALaterStop() async throws {
+    let socket = FakeScribe()
+    let log = LogBox()
+    let engine = engine(socket, log: log)
+    let stream = try await engine.start { .accessToken(token) }
+    var iterator = stream.makeAsyncIterator()
+    var transcript = SpeechTranscript()
+    try await engine.appendAudio(Data(count: 3200))
+    await socket.say(committed("Unasked."))
+    let unasked = try await iterator.next()
+    XCTAssertEqual(transcript.update(try XCTUnwrap(unasked)), "Unasked.")
+    let stopping = Task { try await engine.finish() }
+    try await waitForCommits(socket, count: 1)
+    try await Task.sleep(for: .milliseconds(1300))
+    let closed = await socket.closed
+    XCTAssertFalse(closed)
+    await socket.say(committed("Last."))
+    let last = try await iterator.next()
+    XCTAssertEqual(transcript.update(try XCTUnwrap(last)), "Unasked. Last.")
+    try await stopping.value
+    XCTAssertEqual(log.all.filter { $0.0 == "speech.commit_unasked" }.count, 1)
+    let finish = log.all.last { $0.0 == "speech.finish" }?.1
+    XCTAssertEqual(finish?["commits_sent"], .int(1))
+    XCTAssertEqual(finish?["commit_answers"], .int(2))
+    XCTAssertFalse("\(log.all)".contains("Unasked."))
+  }
+
+  func testStopCommitThrottledOnceRetriesWithoutRepeatingAudio() async throws {
+    let throttled = #"{"message_type":"commit_throttled","error":"private words"}"#
+    for answers in [true, false] {
+      let socket = FakeScribe(onCommit: [[throttled], [answers ? committed("Done.") : throttled]])
+      let log = LogBox()
+      let engine = engine(socket, log: log)
+      let stream = try await engine.start { .accessToken(token) }
+      let sound = Data(repeating: 42, count: 682)
+      try await engine.appendAudio(sound)
+      if answers {
+        try await engine.finish()
+        var heard: [String] = []
+        for try await segment in stream { heard.append(segment.text) }
+        XCTAssertEqual(heard, ["Done."])
+      } else {
+        do { try await engine.finish(); XCTFail("second refusal must fail") } catch {
+          XCTAssertEqual(error as? SpeechEngineError, .serviceError)
+        }
+        let failure = log.all.last { $0.0 == "speech.error" }?.1
+        XCTAssertEqual(failure?["reply"], .mode("commit_throttled"))
+      }
+      let offsets = await socket.commitOffsets
+      XCTAssertEqual(offsets, [682, 682])
+      let audio = await socket.audio
+      XCTAssertEqual(audio, sound)
+      let finish = log.all.last { $0.0 == "speech.finish" }?.1
+      XCTAssertEqual(finish?["commits_sent"], .int(2))
+      XCTAssertEqual(finish?["commit_answers"], .int(answers ? 1 : 0))
+      XCTAssertFalse("\(log.all)".contains("private words"))
+    }
+  }
+
+  func testStopRetryCannotOutliveTheFinishCap() async throws {
+    let throttled = #"{"message_type":"commit_throttled","error":"private words"}"#
+    let socket = FakeScribe(onCommit: [[throttled], [committed("Done.")]])
+    let engine = engine(socket, finishCap: .milliseconds(300))
+    _ = try await engine.start { .accessToken(token) }
+    try await engine.appendAudio(Data(count: 3200))
+    do { try await engine.finish(); XCTFail("expected timeout") } catch {
+      XCTAssertEqual(error as? SpeechEngineError, .finishTimedOut)
+    }
+    let offsets = await socket.commitOffsets
+    XCTAssertEqual(offsets, [3200])
+  }
+
+  func testEarlierAnswerDuringStopRetryDelayDoesNotEndTheSession() async throws {
+    let throttled = #"{"message_type":"commit_throttled","error":"private words"}"#
+    let socket = FakeScribe(onCommit: [[], [throttled, committed("First.")], [committed("Last.")]])
+    let engine = engine(socket)
+    let all = texts(try await engine.start { .accessToken(token) })
+    try await engine.appendAudio(Data(count: 803_200))
+    try await engine.finish()
+    let offsets = await socket.commitOffsets
+    XCTAssertEqual(offsets, [800_000, 803_200, 803_200])
+    let transcript = try await all.value
+    XCTAssertEqual(transcript.last, "First. Last.")
+  }
+
+  func testThrottledRecordingCommitRemainsAnErrorWhenStopHasNoNewAudio() async throws {
+    let socket = FakeScribe()
+    let engine = engine(socket)
+    _ = try await engine.start { .accessToken(token) }
+    try await engine.appendAudio(Data(count: 800_000))
+    let stopping = Task { try await engine.finish() }
+    await socket.say(#"{"message_type":"commit_throttled","error":"private words"}"#)
+    do { try await stopping.value; XCTFail("expected failure") } catch {
+      XCTAssertEqual(error as? SpeechEngineError, .serviceError)
+    }
+    let offsets = await socket.commitOffsets
+    XCTAssertEqual(offsets, [800_000])
   }
 
   func testACommitCannotSettleAStalledStopSend() async throws {
-    let socket = FakeScribe(onCommit: [committed("Automatic.")], stallCommit: true)
-    let engine = engine(socket, finishCap: .milliseconds(300), settle: .milliseconds(50))
+    let socket = FakeScribe(onCommit: [[committed("Done.")]], stallCommit: true)
+    let engine = engine(socket, finishCap: .milliseconds(300))
     let stream = try await engine.start { .accessToken(token) }
-    try await engine.appendAudio(Data(count: 36 * 32_000))
+    try await engine.appendAudio(Data(count: 3200))
     do { try await engine.finish(); XCTFail("expected timeout") } catch {
       XCTAssertEqual(error as? SpeechEngineError, .finishTimedOut)
     }
@@ -296,7 +419,28 @@ final class ScribeSpeechEngineTests: XCTestCase {
       for try await segment in stream { heard.append(segment.text) }
       XCTFail("expected timeout")
     } catch { XCTAssertEqual(error as? SpeechEngineError, .finishTimedOut) }
-    XCTAssertEqual(heard, ["Automatic."])
+    XCTAssertEqual(heard, ["Done."])
+  }
+
+  func testARecordingCommitAnswerAloneCannotFinishWhenTheLastAnswerNeverComes() async throws {
+    let socket = FakeScribe(onCommit: [[committed("First.")], [partial("Last")]])
+    let log = LogBox()
+    let engine = engine(socket, finishCap: .milliseconds(300), log: log)
+    let stream = try await engine.start { .accessToken(token) }
+    try await engine.appendAudio(Data(count: 801_000))
+    do { try await engine.finish(); XCTFail("expected timeout") } catch {
+      XCTAssertEqual(error as? SpeechEngineError, .finishTimedOut)
+    }
+    var transcript = SpeechTranscript()
+    var text = ""
+    do {
+      for try await segment in stream { text = transcript.update(segment) }
+      XCTFail("expected timeout")
+    } catch { XCTAssertEqual(error as? SpeechEngineError, .finishTimedOut) }
+    XCTAssertEqual(text, "First. Last")
+    let finish = log.all.last { $0.0 == "speech.finish" }?.1
+    XCTAssertEqual(finish?["commits_sent"], .int(2))
+    XCTAssertEqual(finish?["commit_answers"], .int(1))
   }
 
   func testLastWordsThatNeverSettleEndAtTheCapAndTheGuessWasGiven() async throws {
@@ -414,7 +558,7 @@ final class ScribeSpeechEngineTests: XCTestCase {
   }
 
   func testAWarningOrAnUnknownMessageDoesNotEndTheSession() async throws {
-    let socket = FakeScribe(onCommit: [committed("Still here.")])
+    let socket = FakeScribe(onCommit: [[committed("Still here.")]])
     let log = LogBox()
     let engine = engine(socket, log: log)
     let all = texts(try await engine.start { .accessToken(token) })

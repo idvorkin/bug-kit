@@ -553,10 +553,13 @@ try await reader.value
   `.accessToken`: a single-use `realtime_scribe` token your server makes; an `.apiKey` is refused. `start` returns once
   the service is ready, so open the microphone after it. It asks for zero retention, which ElevenLabs grants to
   enterprise accounts only: `speech.retention` with `zero: false` in the log means it was not given, so tell people the
-  service may keep the sound. It always requests `scribe_v3_live`; its words carry no times and segment starts identify successive stretches. A stop waits for its
-  send and a commit followed by a brief settling grace, which restarts only after a new commit if a partial arrives.
-  An unanswered stop, pending send or unsettled words at the cap throw `finishTimedOut`; the words already shown
-  stay. An `auth_error` before readiness is `credentialRejected`; after readiness it is `serviceError`.
+  service may keep the sound. It always requests `scribe_v3_live` in English; its words carry no times and segment
+  starts identify successive stretches. It commits every 25 seconds of submitted sound. Stop commits any new sound
+  and waits for all outstanding commit replies and completion of its send. A throttled stop commit is retried once
+  without repeating audio, within the same finish cap. Outstanding replies or sends at the cap throw
+  `finishTimedOut`; the words already shown stay. The `speech.finish` log includes `commits_sent` and
+  `commit_answers`; `speech.commit_unasked` identifies a commit reply received without a request outstanding.
+  An `auth_error` before readiness is `credentialRejected`; after readiness it is `serviceError`.
   A failed or cancelled readiness wait allows a bounded time for socket closure.
 - A failed session's `speech.error` line also says whether the connection `opened`, the handshake's `http` status, the
   `close` code, URLSession's error number (`net`) and the service's error type (`reply`, Scribe), when there is one.
@@ -564,8 +567,9 @@ try await reader.value
 - Keep reading segments while audio flows. If 64 are waiting unread, the next one ends the session with
   `segmentOverflow`; the ones already waiting can still be read.
 - Call `SpeechTranscript.update(segment)` for each segment to get the whole note.
-- Session failures use `SpeechEngineError` and carry no words, reply body, address or key. A refused key is
-  `credentialRejected` and a device with no network is `noNetwork`, each only when the session never connected. Any
+- Session failures use `SpeechEngineError` and carry no words, reply body, address or key. For transport failures,
+  a refused key is `credentialRejected` and a device with no network is `noNetwork`, each only when the session
+  never connected. Scribe can also refuse a credential by message after connection and before `session_started`. Any
   other failure to connect is `connectionLost`, and so is every connection lost after it was made, whatever the cause
   (Larry, 2026-12-02, igor2-88g.2014). Cancellation uses `CancellationError`.
 - `MicrophonePicker` (stories 054–056) lists microphones, remembers a pick and keeps it while recording. Make one

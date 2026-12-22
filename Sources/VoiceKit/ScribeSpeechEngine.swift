@@ -7,25 +7,19 @@ import Foundation
 /// `start` returns once the service says it is ready, so a caller that opens its microphone after `start` loses nothing.
 /// One engine per dictation; a session is never reconnected.
 public actor ScribeSpeechEngine: SpeechEngine {
-  public struct Options: Sendable {
-    /// ISO 639-1 or 639-3; nil lets the service work it out.
-    public var language: String? = "en"
-    public init() {}
-  }
-
   public nonisolated let name = "scribe"
   private let engine: SocketSpeechEngine<ScribeService>
 
-  public init(options: Options = Options(), log: SpeechLog? = nil) {
-    self.init(options: options, log: log, socketFactory: { URLSessionSpeechSocket(url: $0) })
+  public init(log: SpeechLog? = nil) {
+    self.init(log: log, socketFactory: { URLSessionSpeechSocket(url: $0) })
   }
 
   init(
-    options: Options = Options(), readyCap: Duration = .seconds(10), finishCap: Duration = .seconds(5),
-    settle: Duration = .seconds(1), log: SpeechLog?, socketFactory: @escaping @Sendable (URL) -> any SpeechSocket
+    readyCap: Duration = .seconds(10), finishCap: Duration = .seconds(5),
+    log: SpeechLog?, socketFactory: @escaping @Sendable (URL) -> any SpeechSocket
   ) {
     engine = SocketSpeechEngine(
-      service: ScribeService(options: options, settle: settle), readyCap: readyCap, finishCap: finishCap, log: log,
+      service: ScribeService(), readyCap: readyCap, finishCap: finishCap, log: log,
       socketFactory: { url, _ in socketFactory(url) })
   }
 
@@ -46,6 +40,8 @@ public actor ScribeSpeechEngine: SpeechEngine {
 struct ScribeService: SpeechService {
   /// The documented advice is pieces of 0.1 to 1 s; a microphone gives far smaller ones.
   static let pieceBytes = Int(SpeechAudio.sampleRate) / 10 * SpeechAudio.bytesPerSample
+  static let secondBytes = Int(SpeechAudio.sampleRate) * SpeechAudio.bytesPerSample
+  static let commitBytes = 25 * secondBytes
   /// The documented error types. The service's own text is never read.
   static let errorTypes: Set<String> = [
     "error", "auth_error", "quota_exceeded", "transcriber_error", "input_error", "invalid_request", "commit_throttled",
@@ -53,20 +49,26 @@ struct ScribeService: SpeechService {
     "chunk_size_exceeded", "insufficient_audio_activity",
   ]
 
-  let options: ScribeSpeechEngine.Options
-  let settle: Duration
   private var ready = false
   private var unsent = Data()
-  private var hasAudio = false
+  private var bytesSinceCommit = 0
+  private var outstanding = 0
+  private var commitsSent = 0
+  private var answersReceived = 0
   private var stretch = 0.0
-  private var stopping = false
+  private var mayRetryStop = false
+  private var retryAt: ContinuousClock.Instant?
 
-  init(options: ScribeSpeechEngine.Options, settle: Duration) { self.options = options; self.settle = settle }
+  init() {}
 
   let logName = "scribe"
   let startFields: [String: SpeechLogValue] = [:]
   let announcesReady = true
   let periodic: (every: Duration, message: SpeechSocketMessage)? = nil
+  var stopAnswered: Bool { outstanding == 0 && retryAt == nil }
+  var finishFields: [String: SpeechLogValue] {
+    ["commits_sent": .int(commitsSent), "commit_answers": .int(answersReceived)]
+  }
 
   func url(for credential: SpeechCredential) throws -> URL {
     // A key must never be in an address.
@@ -75,16 +77,15 @@ struct ScribeService: SpeechService {
     components.scheme = "wss"
     components.host = "api.elevenlabs.io"
     components.path = "/v1/speech-to-text/realtime"
-    components.queryItems =
-      [
-        URLQueryItem(name: "model_id", value: "scribe_v3_live"), URLQueryItem(name: "audio_format", value: "pcm_16000"),
-        URLQueryItem(name: "commit_strategy", value: "manual"),
-        // Zero retention, where the account has it.
-        URLQueryItem(name: "enable_logging", value: "false"),
-        // A long silence sends nothing back, and the socket gives up after 15 s without a message.
-        URLQueryItem(name: "keepalive_interval_ms", value: "5000"),
-      ] + (options.language.map { [URLQueryItem(name: "language_code", value: $0)] } ?? [])
-      + [URLQueryItem(name: "token", value: token)]
+    components.queryItems = [
+      URLQueryItem(name: "model_id", value: "scribe_v3_live"), URLQueryItem(name: "audio_format", value: "pcm_16000"),
+      URLQueryItem(name: "commit_strategy", value: "manual"),
+      // Zero retention, where the account has it.
+      URLQueryItem(name: "enable_logging", value: "false"),
+      // A long silence sends nothing back, and the socket gives up after 15 s without a message.
+      URLQueryItem(name: "keepalive_interval_ms", value: "5000"),
+      URLQueryItem(name: "language_code", value: "en"), URLQueryItem(name: "token", value: token),
+    ]
     // URLComponents leaves "+", which a server may read as a space.
     components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     guard let url = components.url else { throw SpeechEngineError.missingCredential }
@@ -92,23 +93,43 @@ struct ScribeService: SpeechService {
   }
 
   mutating func audio(_ pcm16: Data) -> SpeechSocketMessage? {
-    hasAudio = true
     unsent.append(pcm16)
-    guard unsent.count >= Self.pieceBytes else { return nil }
-    return piece(commit: false)
+    return nextAudio()
+  }
+
+  mutating func nextAudio() -> SpeechSocketMessage? {
+    let remaining = Self.commitBytes - bytesSinceCommit
+    guard unsent.count >= min(Self.pieceBytes, remaining) else { return nil }
+    let count = min(unsent.count, remaining, Self.secondBytes)
+    let audio = unsent.prefix(count)
+    unsent.removeFirst(count)
+    bytesSinceCommit += count
+    return piece(audio, commit: bytesSinceCommit == Self.commitBytes)
   }
 
   mutating func stop() -> SpeechSocketMessage? {
-    stopping = true
-    guard hasAudio else { return nil }
-    return piece(commit: true)
+    guard bytesSinceCommit > 0 || !unsent.isEmpty else { return nil }
+    let audio = unsent
+    unsent = Data()
+    mayRetryStop = true
+    return piece(audio, commit: true)
   }
 
-  private mutating func piece(commit: Bool) -> SpeechSocketMessage {
-    defer { unsent = Data() }
+  mutating func retryStop() -> SpeechSocketMessage? {
+    guard let retryAt, ContinuousClock.now >= retryAt else { return nil }
+    self.retryAt = nil
+    return piece(Data(), commit: true)
+  }
+
+  private mutating func piece(_ audio: Data, commit: Bool) -> SpeechSocketMessage {
+    if commit {
+      bytesSinceCommit = 0
+      outstanding += 1
+      commitsSent += 1
+    }
     // Base64 has nothing JSON needs escaped.
     return .string(
-      #"{"message_type":"input_audio_chunk","audio_base_64":"\#(unsent.base64EncodedString())","commit":\#(commit),"sample_rate":16000}"#
+      #"{"message_type":"input_audio_chunk","audio_base_64":"\#(audio.base64EncodedString())","commit":\#(commit),"sample_rate":16000}"#
     )
   }
 
@@ -123,8 +144,15 @@ struct ScribeService: SpeechService {
     case "committed_transcript":
       let settled = SpeechSegment(start: stretch, text: try reply.words(), isFinal: true)
       stretch += 1
-      guard stopping else { return [.result([settled])] }
-      return [.result([settled]), .finishedUnlessMore(within: settle)]
+      answersReceived += 1
+      guard outstanding > 0 else { return [.result([settled]), .note("speech.commit_unasked", [:])] }
+      outstanding -= 1
+      return [.result([settled])]
+    case "commit_throttled" where mayRetryStop && outstanding > 0:
+      mayRetryStop = false
+      outstanding -= 1
+      retryAt = ContinuousClock.now.advanced(by: .seconds(1))
+      return []
     case "warning":
       // Documented for one thing: zero retention was asked for and not given.
       return [.note("speech.retention", ["zero": .bool(false)])]

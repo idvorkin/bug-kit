@@ -262,19 +262,26 @@ Scenario: Words grow, then settle
 Scenario: Stop waits for the last words
   Given a session with sound the service has not settled
   When I stop
-  Then the last sound is sent with a request to settle, and the session ends once the send and settling grace complete
+  Then any sound since the last commit is committed
+  And the session ends once the send and every outstanding reply complete, even when a transcript is empty
 
 Scenario: The last words never settle
   Given a stop the service never answers
   When a few seconds have passed
   Then the session ends with a finish failure, the copyable state says it took too long, and the words already shown stay
 
-Scenario: A stop as the service settles by itself
-  Given a stretch long enough for the service to settle on its own
-  When I stop just as it does
-  Then the session waits briefly for the answer to my stop, so the last words are not lost
-  And a new guess cancels that wait for quiet until another commit arrives
-  And a stalled stop send or unsettled words at the deadline cause a timeout
+Scenario: A stop near a recording commit
+  Given the engine commits every 25 seconds of submitted sound to precede the service's own automatic commits
+  When I stop before, during or after a recording commit reply
+  Then the session waits for all requested commit replies, even when the final answer is delayed
+  And it sends no additional commit if there is no new sound since the last request
+  And a stalled stop send or outstanding reply at the deadline causes a timeout
+
+Scenario: A throttled stop commit
+  Given the service refuses the stop commit with commit_throttled
+  When the engine waits a second within the finish cap
+  Then it retries the commit once with no repeated audio
+  And another refusal is a service error
 
 Scenario: A slow start
   Given a token or a connection that takes a while
@@ -317,6 +324,12 @@ Scenario: The service refuses authentication
   Then the error is credentialRejected
   And after readiness an auth_error is a serviceError with the same documented reply type in the log
 
+Scenario: Commit accounting
+  Given a stop ends a Scribe session
+  When I read its finish log
+  Then it includes the counts of commits sent and replies received
+  And an unasked commit has a fixed log event with no spoken words
+
 Scenario: The app has no token to give
   Given an app that could not get a token and says why
   When I start dictating
@@ -344,6 +357,7 @@ Scenario: Spoken words join the note
   Given an app that gives BugKit's dictation a VoiceKit engine
   When I speak and stop
   Then the note shows the whole of what was heard after what was typed, each guess replacing the last
+  And dictation waits for the engine to finish all requested commits before saving
 
 Scenario: A finish failure
   Given the engine fails to finish

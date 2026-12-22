@@ -9,8 +9,6 @@ enum SpeechServiceEvent: Sendable {
   case note(String, [String: SpeechLogValue])
   /// Everything asked for at the stop is in.
   case finished
-  /// Probably everything: ends the session unless the service says more within this time.
-  case finishedUnlessMore(within: Duration)
   /// The service gave up. `reply` is its error type when that is one of its documented names, else a fixed word.
   case failed(SpeechEngineError, reply: String?)
 }
@@ -30,10 +28,21 @@ protocol SpeechService: Sendable {
   func url(for credential: SpeechCredential) throws -> URL
   /// Takes sound in and returns what to send now, if anything.
   mutating func audio(_ pcm16: Data) -> SpeechSocketMessage?
+  mutating func nextAudio() -> SpeechSocketMessage?
   /// What asks for the last words; nil when there is nothing to ask for.
   mutating func stop() -> SpeechSocketMessage?
+  mutating func retryStop() -> SpeechSocketMessage?
+  var stopAnswered: Bool { get }
+  var finishFields: [String: SpeechLogValue] { get }
   /// Throws only for a message that can't be read.
   mutating func read(_ reply: Data) throws -> [SpeechServiceEvent]
+}
+
+extension SpeechService {
+  mutating func nextAudio() -> SpeechSocketMessage? { nil }
+  mutating func retryStop() -> SpeechSocketMessage? { nil }
+  var stopAnswered: Bool { false }
+  var finishFields: [String: SpeechLogValue] { [:] }
 }
 
 /// One streaming session at a time over a socket: start, sound, the bounded wait for the last words, cancel, and one
@@ -46,8 +55,6 @@ actor SocketSpeechEngine<Service: SpeechService> {
     var receiver: Task<Void, Never>?
     var periodic: Task<Void, Never>?
     var stopping: Task<Void, Never>?
-    var settling: Task<Void, Never>?
-    var finishGrace: Duration?
     var closing: Task<Void, Never>?
     var outcome: Result<Void, Error>?
     var ready = false
@@ -154,7 +161,11 @@ actor SocketSpeechEngine<Service: SpeechService> {
     guard let socket = session.socket, session.finishStartedAt == nil else {
       throw SpeechEngineError.notStarted
     }
-    if let message = session.service.audio(pcm16) { try await send(message, to: socket, session: session) }
+    var message = session.service.audio(pcm16)
+    while let next = message {
+      try await send(next, to: socket, session: session)
+      message = session.service.nextAudio()
+    }
     if session.outcome == nil { session.bytesSent += pcm16.count }
   }
 
@@ -165,21 +176,17 @@ actor SocketSpeechEngine<Service: SpeechService> {
       try Task.checkCancellation()
       if session.finishStartedAt == nil, let socket = session.socket {
         session.finishStartedAt = clock.now
-        if let message = session.service.stop() {
-          session.stopping = Task {
-            do {
-              try await self.send(message, to: socket, session: session)
-              session.stopping = nil
-              self.settleIfPossible(session)
-            } catch {}
-          }
-        } else {
-          end(.success(()), session: session)
+        session.stopping = Task {
+          guard session.outcome == nil else { return }
+          await self.sendStop(session.service.stop(), to: socket, session: session)
         }
       }
       if let began = session.finishStartedAt {
         let deadline = began.advanced(by: finishCap)
         while session.outcome == nil, clock.now < deadline {
+          if session.stopping == nil, let socket = session.socket, let retry = session.service.retryStop() {
+            session.stopping = Task { await self.sendStop(retry, to: socket, session: session) }
+          }
           try await clock.sleep(until: min(deadline, clock.now.advanced(by: .milliseconds(20))))
         }
       }
@@ -219,8 +226,6 @@ actor SocketSpeechEngine<Service: SpeechService> {
     session.receiver?.cancel(); session.receiver = nil
     session.periodic?.cancel(); session.periodic = nil
     session.stopping?.cancel(); session.stopping = nil
-    session.settling?.cancel(); session.settling = nil
-    session.finishGrace = nil
     // Read before the close below, which puts its own code in place of the service's.
     let state = session.socket?.state
     if let socket = session.socket {
@@ -243,7 +248,7 @@ actor SocketSpeechEngine<Service: SpeechService> {
           "ms": .int(Int((ContinuousClock().now - began) / .milliseconds(1))), "capped": .bool(capped),
           "audio_s": .double(Double(session.bytesSent / SpeechAudio.bytesPerSample) / SpeechAudio.sampleRate),
           "results": .int(session.results), "finals": .int(session.finals),
-        ])
+        ].merging(session.service.finishFields) { first, _ in first })
     }
     switch outcome {
     case .success:
@@ -276,6 +281,17 @@ actor SocketSpeechEngine<Service: SpeechService> {
     try session.outcome?.get()
   }
 
+  private func sendStop(_ message: SpeechSocketMessage?, to socket: any SpeechSocket, session: Session) async {
+    guard session.outcome == nil, let began = session.finishStartedAt,
+      ContinuousClock.now < began.advanced(by: finishCap)
+    else { return }
+    do {
+      if let message { try await send(message, to: socket, session: session) }
+      session.stopping = nil
+      completeStopIfPossible(session)
+    } catch {}
+  }
+
   private func repeatedly(_ message: SpeechSocketMessage, every interval: Duration, session: Session) async {
     do {
       while !Task.isCancelled {
@@ -304,6 +320,7 @@ actor SocketSpeechEngine<Service: SpeechService> {
         return
       }
       for event in events { take(event, session: session) }
+      completeStopIfPossible(session)
     }
   }
 
@@ -311,31 +328,19 @@ actor SocketSpeechEngine<Service: SpeechService> {
     switch event {
     case .ready: session.ready = true
     case .result(let segments):
-      session.settling?.cancel(); session.settling = nil
-      session.finishGrace = nil
       session.results += 1
       for segment in segments { yield(segment, session: session) }
     case .note(let event, let fields): log?(event, fields)
     case .finished: end(.success(()), session: session)
-    case .finishedUnlessMore(let wait):
-      session.finishGrace = wait
-      settleIfPossible(session)
     case .failed(let error, let reply): end(.failure(error), session: session, reply: reply)
     }
   }
 
-  private func settleIfPossible(_ session: Session) {
-    guard session.outcome == nil, session.stopping == nil, let wait = session.finishGrace,
-      let began = session.finishStartedAt
+  private func completeStopIfPossible(_ session: Session) {
+    guard session.outcome == nil, session.stopping == nil, session.service.stopAnswered,
+      let began = session.finishStartedAt, ContinuousClock.now < began.advanced(by: finishCap)
     else { return }
-    let clock = ContinuousClock()
-    let deadline = clock.now.advanced(by: wait)
-    guard deadline <= began.advanced(by: finishCap) else { return }
-    session.settling = Task {
-      do { try await clock.sleep(until: deadline) } catch { return }
-      guard !Task.isCancelled else { return }
-      self.end(.success(()), session: session)
-    }
+    end(.success(()), session: session)
   }
 
   private func yield(_ segment: SpeechSegment, session: Session) {
