@@ -154,7 +154,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 ### User Story 100:
 
 - **Summary:** A long day in What's new is one row per change, and a row opens to its parts
-- **Status:** `WhatsNew.build(commits:from:history:)`, `WhatsNewChange` and `WhatsNewView`. Verified on the host by `WhatsNewRowsTests` and `scripts/tests/test_whats_new.py`; on a simulator (iPhone 17, iOS 27.3, 2026-12-23) with made-up feeds: closed, opened and closed again, the largest text size, a feed from an older build, and the row's accessibility element saying its number of parts and whether it is open. `BugKitUpdatesView` lists the same rows there. Nobody has listened to VoiceOver read them (bug-r0kw)
+- **Status:** `WhatsNew.build(commits:from:history:)`, `WhatsNewChange` and `WhatsNewView`. Verified on the host by `WhatsNewRowsTests` and `scripts/tests/test_whats_new.py`; on a simulator (iPhone 17, iOS 27.3, 2026-12-23) with made-up feeds: closed, opened and closed again, the largest text size, a feed from an older build, and the row's accessibility element saying its number of parts and whether it is open. `BugKitUpdatesView` lists the same rows there. On watchOS, which has no `DisclosureGroup`, the row is a button that opens in place; that is only compiled, not run. Nobody has listened to VoiceOver read them (bug-r0kw)
 - **Issues:** bug-hya4
 - **Spec:** [What you can do now, then one row per change](../superpowers/specs/2026-12-23-whats-new-rows-design.md)
 
