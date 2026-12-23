@@ -208,7 +208,7 @@ extension WhatsNewFeed {
     }
   }
 
-  /// A change with several parts (story 100), closed until tapped. The system's disclosure says to VoiceOver that it
+  /// A change with several parts (story 100), closed until tapped. The row says to VoiceOver that it
   /// opens and whether it is open.
   private struct ChangeRow<Part: View>: View {
     let row: WhatsNewChange
@@ -226,21 +226,42 @@ extension WhatsNewFeed {
       self.row = row; self.count = count; self.fixes = fixes; self.logger = logger; self.part = part
     }
 
+    private var expanded: Binding<Bool> {
+      Binding(
+        get: { open.wrappedValue },
+        set: { opened in
+          open.wrappedValue = opened
+          if opened { logger("ui", ["action": "open_change", "parts": .int(row.parts.count)]) }
+        })
+    }
+
     var body: some View {
-      DisclosureGroup(
-        isExpanded: Binding(
-          get: { open.wrappedValue },
-          set: { opened in
-            open.wrappedValue = opened
-            if opened { logger("ui", ["action": "open_change", "parts": .int(row.parts.count)]) }
-          })
-      ) {
-        ForEach(row.parts, id: \.id) { part($0) }
-      } label: {
-        ChangeLine(text: row.text, caption: count, fixes: fixes)
-          .accessibilityElement(children: .combine)
-          .accessibilityIdentifier("whats-new-change-\(row.id)")
-      }
+      #if os(watchOS)
+        // watchOS has no DisclosureGroup.
+        Button {
+          expanded.wrappedValue.toggle()
+        } label: {
+          label
+        }
+        .accessibilityValue(open.wrappedValue ? "Expanded" : "Collapsed")
+        if open.wrappedValue { parts }
+      #else
+        DisclosureGroup(isExpanded: expanded) {
+          parts
+        } label: {
+          label
+        }
+      #endif
+    }
+
+    private var parts: some View {
+      ForEach(row.parts, id: \.id) { part($0) }
+    }
+
+    private var label: some View {
+      ChangeLine(text: row.text, caption: count, fixes: fixes)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("whats-new-change-\(row.id)")
     }
   }
 
