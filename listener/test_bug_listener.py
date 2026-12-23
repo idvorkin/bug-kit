@@ -1860,3 +1860,148 @@ def test_an_ordinary_inbox_line_has_no_filing_field(mac_fixture, monkeypatch):
     bl.poll(cfg, False)
     assert len(inbox()) == 1 and "filing" not in inbox()[0]
     assert len(notices) == 1 and POSSIBLY not in notices[0][1]
+
+
+# --- a CloudKit copy that came without its biggest files, completed by the next device pull (bug-b1lc) ----------
+
+
+class Tracker:
+    """A fake gh or bd that keeps issues and their comments."""
+
+    def __init__(self, kind):
+        self.kind, self.issues, self.comments, self.fail = kind, [], [], False
+
+    def __call__(self, cmd, **kwargs):
+        if cmd[:3] == ["gh", "issue", "list"]:
+            return 0, json.dumps([{"body": b, "number": n, "state": "OPEN", "url": f"https://example.com/issues/{n}"}
+                                  for n, b in enumerate(self.issues, 1)]), ""
+        if cmd[:2] == ["bd", "list"]:
+            marker = cmd[cmd.index("--desc-contains") + 1]
+            return 0, json.dumps([{"id": f"app-{n}"} for n, b in enumerate(self.issues, 1) if marker in b]), ""
+        if cmd[:3] == ["gh", "issue", "create"]:
+            self.issues.append(cmd[cmd.index("--body") + 1])
+            return 0, f"https://example.com/issues/{len(self.issues)}", ""
+        if cmd[:2] == ["bd", "create"]:
+            self.issues.append(cmd[cmd.index("-d") + 1])
+            return 0, json.dumps({"id": f"app-{len(self.issues)}"}), ""
+        if cmd[:3] == ["gh", "issue", "comment"] or cmd[:3] == ["bd", "comments", "add"]:
+            if self.fail:
+                return 1, "", "no network"
+            self.comments.append((cmd[3], cmd[-1]))
+            return 0, "", ""
+        raise AssertionError(cmd)
+
+
+@pytest.fixture
+def incomplete(mac_fixture, listener_state, monkeypatch):
+    """`go(kind)`: a report whose CloudKit copy came without its clip is filed; the device's copy has everything."""
+    def go(kind):
+        cfg, root, _ = mac_fixture
+        a = cfg["apps"][0]
+        a["tracker"] = {"kind": kind, **({"repo": "owner/app"} if kind == "github" else {})}
+        a["repo"] = str(root)
+        fake = Tracker(kind)
+        monkeypatch.setattr(bl, "Filer", REAL_FILER)
+        monkeypatch.setattr(bl, "run", fake)
+        monkeypatch.setattr(bl, "sync_cloudkit", lambda cfg, summary, health: None)
+        bl.poll(cfg, False)  # first contact with the empty device store
+        cloud_cfg, rec, _ = cloud_fixture(listener_state)
+        rec["context"] = {"mode": "demo", "not_uploaded": {"bugs/sample/extra.txt": {"bytes": 31_000_000}}}
+        (Path(cloud_cfg["cloudkit"]["inbox"]) / rec["id"] / "report.json").write_text(json.dumps(rec))
+        cfg["cloudkit"] = cloud_cfg["cloudkit"]
+        assert bl.poll(cfg, False)["filed"] == 1
+        return cfg, root, rec, fake
+    return go
+
+
+REFS = [("github", "https://example.com/issues/1"), ("beads", "app-1")]
+
+
+@pytest.mark.parametrize("kind, ref", REFS)
+def test_an_incomplete_cloud_report_names_what_is_missing(incomplete, kind, ref):
+    _, _, _, fake = incomplete(kind)
+    assert "| Not uploaded | `bugs/sample/extra.txt` (31.0 MB) |" in fake.issues[0]
+    assert "next device pull" in fake.issues[0] and "| mode | demo |" in fake.issues[0]
+    assert "not_uploaded" not in fake.issues[0]
+    assert [line["not_uploaded"] for line in inbox()] == [{"bugs/sample/extra.txt": {"bytes": 31_000_000}}]
+
+
+@pytest.mark.parametrize("kind, ref", REFS)
+def test_the_next_device_pull_completes_the_same_issue_once(incomplete, kind, ref):
+    cfg, root, rec, fake = incomplete(kind)
+    write_mac_report(root, identity=rec["id"])
+    result = bl.poll(cfg, False)
+    assert result["completed"] == 1 and result["filed"] == 0 and result["errors"] == 0
+    bl.poll(cfg, False)
+    assert len(fake.issues) == 1
+    assert [target for target, _ in fake.comments] == [ref]
+    pulled = bl.STATE / "fixture" / "mac" / "bugs/sample/extra.txt"
+    assert pulled.read_text() == "synthetic evidence" and bl.tilde(pulled) in fake.comments[0][1]
+    lines = inbox()
+    assert [(line["key"], line["ref"], line.get("completes")) for line in lines] == [
+        (rec["id"], ref, None), (rec["id"], ref, True)]
+    assert "not_uploaded" not in lines[1] and lines[1]["dir"] == str(bl.STATE / "fixture" / "mac")
+
+
+@pytest.mark.parametrize("kind", ["github", "beads"])
+def test_a_first_contact_does_not_baseline_away_an_incomplete_report(incomplete, kind):
+    cfg, root, rec, fake = incomplete(kind)
+    seen = json.loads(bl.SEEN.read_text())
+    del seen["local.fixture|local-mac"]  # as for a device this Mac has not met yet
+    bl.SEEN.write_text(json.dumps(seen))
+    write_mac_report(root, identity=rec["id"])
+    assert bl.poll(cfg, False)["completed"] == 1
+    assert len(fake.issues) == 1 and len(fake.comments) == 1
+
+
+def test_a_completion_whose_comment_fails_is_tried_again(incomplete):
+    cfg, root, rec, fake = incomplete("github")
+    write_mac_report(root, identity=rec["id"])
+    fake.fail = True
+    result = bl.poll(cfg, False)
+    assert result["errors"] == 1 and result["completed"] == 0 and len(inbox()) == 1
+    fake.fail = False
+    assert bl.poll(cfg, False)["completed"] == 1
+    assert len(fake.issues) == 1 and len(fake.comments) == 1 and len(inbox()) == 2
+
+
+def test_a_completion_waits_for_all_of_the_devices_evidence(incomplete):
+    cfg, root, rec, fake = incomplete("github")
+    write_mac_report(root, identity=rec["id"])
+    (root / "logs/session.jsonl").unlink()
+    assert bl.poll(cfg, False)["errors"] == 1
+    assert not fake.comments and len(inbox()) == 1
+
+
+def test_a_complete_cloud_report_is_not_pulled_again(incomplete, listener_state):
+    cfg, root, rec, fake = incomplete("github")
+    write_mac_report(root, identity=rec["id"])
+    bl.poll(cfg, False)
+    folder = Path(cfg["cloudkit"]["inbox"]) / rec["id"]
+    whole = {**rec, "id": str(uuid.uuid4()).upper(), "context": {}, "note": "another made-up note"}
+    folder.rename(folder.with_name(whole["id"]))
+    (folder.with_name(whole["id"]) / "report.json").write_text(json.dumps(whole))
+    assert bl.poll(cfg, False)["filed"] == 1
+    write_mac_report(root, identity=whole["id"])
+    result = bl.poll(cfg, False)
+    assert result["skipped"] == 1 and result["completed"] == 0 and len(fake.comments) == 1
+
+
+def test_a_device_pull_before_the_cloud_copy_leaves_nothing_to_complete(incomplete, listener_state):
+    cfg, root, rec, fake = incomplete("github")
+    other = {**rec, "id": str(uuid.uuid4()).upper(), "note": "pulled over the cable first"}
+    write_mac_report(root, identity=other["id"], note=other["note"])
+    assert bl.poll(cfg, False)["filed"] == 1
+    folder = Path(cfg["cloudkit"]["inbox"]) / rec["id"]
+    folder.rename(folder.with_name(other["id"]))
+    (folder.with_name(other["id"]) / "report.json").write_text(json.dumps(other))
+    bl.poll(cfg, False)
+    assert len(fake.issues) == 2 and not fake.comments and len(inbox()) == 2
+
+
+def test_a_dry_run_completes_nothing(incomplete, monkeypatch):
+    cfg, root, rec, fake = incomplete("github")
+    write_mac_report(root, identity=rec["id"])
+    monkeypatch.setattr(bl, "DRY", True)
+    bl.poll(cfg, False)
+    assert not fake.comments and len(inbox()) == 1

@@ -107,6 +107,8 @@ Beads deduplication looks up the `<!-- bug-id:ID -->` marker with `bd list --all
 
 A create that fails or times out, or a listener stopped while it files, may still have made the issue. The listener notes each create in `seen.json` (`_creating`) before it starts, so when the report's own `bug-id:` marker turns up on a later look it writes the report's inbox line and notification then, once. The rule: an issue somebody else filed wakes nobody, except after our own failed create of the same report. The listener cannot tell who made that issue, so the inbox line carries `"filing": "filed, possibly by someone else"` and the notification says the same; other inbox lines have no `filing` field. The note is dropped when the attempt cannot have made an issue (`gh` or `bd` is missing, the tracker config is wrong, or the report only went to "Seen again"), unless an earlier attempt may have. A timestamp marker or a pasted note never counts as our create.
 
+A CloudKit copy can come without its biggest files (bug-b1lc). The issue then has a "Not uploaded" row for each, and the inbox line and the receipt carry `not_uploaded` (path → `bytes`). The next pull of the device that has the report copies all of it, comments on the same issue which files came, and appends one inbox line with the same key and ref and `completes: true`; it files nothing and sends no notification. A failed copy or comment is retried on the next poll. This works on the Mac that filed the CloudKit copy: another Mac finds the marker and marks the report seen without pulling it.
+
 The first time the listener meets an (app, device) pair, it marks reports already there as seen without
 filing them, because the apps' own `just file-bugs` filed those; for a GitHub tracker, only reports that already
 have an issue are marked seen and the rest are filed ([first contact](#automatic-crash-discovery) details). `--backfill` files
@@ -126,6 +128,7 @@ Every step is a JSON line in `~/tmp/agent/bugs/listener.log`:
 - `crash`, `crash_baseline`, `crash_unreadable`
 - `evidence_pending` (named evidence failed to copy; retries next poll)
 - `file` (outcome: `filed`, `seen_again`, `already_filed`, `would_file`, `filed_by_app`, `none` or `error`)
+- `completed` (key, ref, files: a device pull brought what a CloudKit copy came without)
 - `tracker_error`
 - `notify`
 - `poll_end`, with counts
