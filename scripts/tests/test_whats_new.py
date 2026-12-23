@@ -1,0 +1,145 @@
+"""whats-new.sh end to end on a throwaway repository: the feed, and --check in both directions (#221)."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "whats-new.sh"
+pytestmark = pytest.mark.skipif(shutil.which("xcrun") is None, reason="the tool is built with Xcode's swiftc")
+
+
+@pytest.fixture(scope="session")
+def cache(tmp_path_factory):
+    return tmp_path_factory.mktemp("cache")
+
+
+class Repo:
+    def __init__(self, root: Path, cache: Path):
+        self.root, self.cache = root, cache
+        self.stories = root / "docs" / "stories"
+        self.stories.mkdir(parents=True)
+        (root / ".beads").mkdir()
+        (root / ".beads" / "metadata.json").write_text('{"dolt_database": "my_app"}')
+        self.git("init", "-q", "-b", "main")
+        self.story(12, "Find a recipe", issues="my-app-k3f9")
+        self.commit("Start", "docs/stories/01-recipes.md")
+
+    def git(self, *args):
+        out = subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                              "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                             capture_output=True, text=True, check=True)
+        return out.stdout.strip()
+
+    def story(self, number, summary, status="", issues="", file="01-recipes.md"):
+        with (self.stories / file).open("a") as f:
+            f.write(f"### User Story {number:03}:\n\n- **Summary:** {summary}\n- **Status:** {status}\n"
+                    f"- **Issues:** {issues}\n\n")
+
+    def commit(self, message, path=None):
+        if path:
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("a") as f:
+                f.write("x\n")
+            self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def merge(self, branch):
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", f"Merge {branch}", branch)
+
+    def run(self, *args):
+        env = {k: v for k, v in os.environ.items() if k != "DERIVED_FILE_DIR"}
+        return subprocess.run(["/bin/bash", str(SCRIPT), *args, "--repo", str(self.root), "--path", "app",
+                               "--path", ":(exclude)app/Tests", "--tooling", "09-tooling.md"],
+                              capture_output=True, text=True, env={**env, "TMPDIR": str(self.cache)}, timeout=300)
+
+    def feed(self):
+        out = self.root.parent / "feed.json"
+        result = self.run(str(out))
+        assert result.returncode == 0, result.stderr
+        return [item["text"] for day in json.loads(out.read_text())["days"] for item in day["items"]]
+
+
+@pytest.fixture
+def repo(tmp_path, cache):
+    made = Repo(tmp_path / "repo", cache)
+    (made.stories / "09-tooling.md").write_text("### User Story 900:\n\n- **Summary:** The build is quick\n")
+    made.commit("Tooling story", None)
+    return made
+
+
+def test_a_change_that_names_only_its_bead_is_listed(repo):
+    repo.commit("Recipes: search as I type (my-app-k3f9)", "app/find.txt")
+    repo.commit("Recipes: test data (my-app-k3f9)", "app/Tests/find.txt")
+    assert repo.feed() == ["Recipes: search as I type"]
+
+
+def test_the_storys_own_commit_list_finds_a_change_that_names_nothing(repo):
+    sha = repo.commit("An index", "app/find.txt")
+    repo.story(13, "Results show while I type", status=f"implemented in {sha[:8]}")
+    repo.commit("Story 013 Status names it", "docs/stories/01-recipes.md")
+    assert repo.feed() == ["Results show while I type"]
+
+
+def test_check_fails_for_a_change_whats_new_would_not_mention(repo):
+    repo.git("checkout", "-q", "-b", "side")
+    repo.commit("Recipes: a bigger picture (my-app-zzzz)", "app/picture.txt")
+    result = repo.run("--check", "main..HEAD")
+    assert result.returncode == 1
+    assert "a bigger picture" in result.stdout and "Whats-New: none" in result.stdout
+    repo.commit("Say so\n\nWhats-New: none")
+    assert repo.run("--check", "main..HEAD").returncode == 0
+
+
+@pytest.mark.parametrize("message,path", [
+    ("Recipes: search as I type (my-app-k3f9)", "app/find.txt"),
+    ("Recipes: more test data", "app/Tests/find.txt"),
+    ("How to search", "docs/search.md"),
+    ("Quicker builds (story 900)", "app/build.txt"),
+    ("test: the index", "app/find.txt"),
+])
+def test_check_passes_for_a_line_and_for_what_needs_none(repo, message, path):
+    repo.git("checkout", "-q", "-b", "side")
+    repo.commit(message, path)
+    result = repo.run("--check", "main..HEAD")
+    assert result.returncode == 0, result.stdout
+
+
+def test_check_each_merge_names_the_one_without_a_line(repo):
+    start = repo.git("rev-parse", "HEAD")
+    for branch, message in [("good", "Search as I type (my-app-k3f9)"), ("bad", "A bigger picture")]:
+        repo.git("checkout", "-q", "-b", branch, "main")
+        repo.commit(message, f"app/{branch}.txt")
+        repo.merge(branch)
+    repo.commit("Straight on main (story 012)", "app/direct.txt")
+    assert repo.run("--check", f"{start}..main").returncode == 0, "as one change, a line speaks for it"
+    result = repo.run("--check", f"{start}..main", "--each-merge")
+    assert result.returncode == 1
+    fails = [line for line in result.stdout.splitlines() if line.startswith("FAIL")]
+    assert len(fails) == 1 and "Merge bad" in fails[0]
+    assert result.stdout.count("\nok ") + result.stdout.startswith("ok ") == 2
+
+
+def test_without_history_the_build_gets_an_empty_feed_and_the_check_cannot_tell(tmp_path, cache):
+    bare = tmp_path / "exported"
+    (bare / "docs" / "stories").mkdir(parents=True)
+    env = {**os.environ, "TMPDIR": str(cache), "GIT_CEILING_DIRECTORIES": str(tmp_path)}
+    env.pop("DERIVED_FILE_DIR", None)
+    out = tmp_path / "feed.json"
+    build = subprocess.run(["/bin/bash", str(SCRIPT), str(out), "--repo", str(bare)], capture_output=True, text=True,
+                           env=env, timeout=300)
+    assert build.returncode == 0 and json.loads(out.read_text())["days"] == []
+    check = subprocess.run(["/bin/bash", str(SCRIPT), "--check", "main..HEAD", "--repo", str(bare)],
+                           capture_output=True, text=True, env=env, timeout=300)
+    assert check.returncode == 3 and "not checked" in check.stderr
+
+
+def test_an_unknown_commit_cannot_be_checked(repo):
+    assert repo.run("--check", "nowhere..HEAD").returncode == 3
+    assert repo.run("--check", "main").returncode == 2

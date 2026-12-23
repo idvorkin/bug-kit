@@ -60,12 +60,13 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 ### User Story 032:
 
-- **Summary:** A commit that names its story only in its message, or through its issue, still shows
+- **Summary:** A commit that names its story only in its message, or through its issue or bead, or that only its story names, still shows
 - **From:** CG #246 (6b1d0aa)
-- **Status:** `WhatsNew.parse(subject:body:issueStories:)` with `issueStories(fromMarkdown:)`. Verified on the host by `aSubjectWithoutAStoryFindsItInTheMessageOrThroughItsIssue`. Its words as a plain sentence ([#217](https://github.com/idvorkin/bug-kit/issues/217), bug-m0v): host `aCommitPrefixIsNotShown`, `aTrailingBeadIDIsNotShown` and `aBracketWithABeadIDGivesOnlyItsIssue`; `scripts/whats-new.sh` on six apps' real histories, 2026-12-21, before the rule for a bracket that mixes bead ids with issues or stories was added.
+- **Issues:** [#221](https://github.com/idvorkin/bug-kit/issues/221), bug-pmpn
+- **Status:** `WhatsNew.parse(subject:body:issueStories:)` with `issueStories(fromMarkdown:)`. Verified on the host by `aSubjectWithoutAStoryFindsItInTheMessageOrThroughItsIssue`. Its words as a plain sentence ([#217](https://github.com/idvorkin/bug-kit/issues/217), bug-m0v): host `aCommitPrefixIsNotShown`, `aTrailingBeadIDIsNotShown` and `aBracketWithABeadIDGivesOnlyItsIssue`; `scripts/whats-new.sh` on six apps' real histories, 2026-12-21, before the rule for a bracket that mixes bead ids with issues or stories was added. Through the story's own commits and beads (#221): host `WhatsNewStoryTests` and `scripts/tests/test_whats_new.py`; [spec](../superpowers/specs/2026-12-23-whats-new-finds-the-story-design.md).
 
 #### Use Case:
-- **As a** developer who wrote a plain subject and named the story in the body
+- **As a** developer who wrote a plain subject and named the story in the body, or only a bead, or nothing
 - **I want to** have the change listed anyway
 - **so that** What's new does not depend on one commit-subject style
 
@@ -85,6 +86,66 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** its words are unchanged
 - **And given:** a commit of that story that ends in "(my-app-slpk, #142)", an issue beside the bead id
 - **Then:** the whole bracket is left out, and the change's issue is #142
+
+- **Scenario:** Through the bead (#221)
+- **Given:** a commit "Recipes: search as I type (my-app-k3f9)", where a story's Issues or Status line lists `my-app-k3f9`
+- **Then:** it is listed under that story as "Recipes: search as I type"
+
+- **Scenario:** Through the story's own commit list (#221)
+- **Given:** a commit that names nothing, and a story whose Status line names it
+- **Then:** when it is the first commit the Status names, the change reads as the story's Summary, since that commit built the story; a commit that built several stories gives a line for each
+- **And:** when it is a later commit of the story, the change reads in its own words
+- **And given:** a fix to that story on the day it was built
+- **Then:** there is one line, the Summary, and a dismissed home row comes back for the fix
+
+- **Scenario:** The Status names a commit that is not in history (#221)
+- **Given:** a rebase or a squash merge replaced the commit
+- **Then:** that name is passed over, and the change is found through its title, message, issue or bead
+
+- **Scenario:** Tests, docs and tooling (#221)
+- **Given:** a commit typed `test:`, `docs:`, `refactor:`, `chore:`, `build:`, `ci:` or `style:`, one whose story is in a file passed as `--tooling`, or one that touches only paths the app left out
+- **Then:** it is not listed, and never takes the feature's line for the day
+
+- **Scenario:** The commit's own answer (#221)
+- **Given:** a commit of a story whose message has a line "Whats-New: Recipes open twice as fast"
+- **Then:** the change reads in those words; with "Whats-New: none" it is not listed
+
+---
+
+### User Story 060:
+
+- **Summary:** A change to the app that What's new would not mention is named before it ships
+- **From:** [#221](https://github.com/idvorkin/bug-kit/issues/221)
+- **Issues:** bug-pmpn
+- **Status:** `whats-new.sh --check` and `WhatsNew.verdict`; verified on the host by `WhatsNewStoryTests` (the check) and `scripts/tests/test_whats_new.py` (a throwaway repository, both directions). Each app adds it to its own test and deploy recipes.
+
+#### Use Case:
+- **As a** developer about to merge or install
+- **I want to** be told when a change gives no line in What's new
+- **so that** a build never says "nothing new" when something is
+
+#### Acceptance Criteria:
+- **Scenario:** A branch that would go unmentioned
+- **Given:** a branch that changes the app, and none of its commits reaches a story
+- **When:** I run `whats-new.sh --check main..HEAD`
+- **Then:** it fails, names the commits, and says how to fix it
+
+- **Scenario:** One line is enough
+- **Given:** a branch whose follow-up commits name nothing, while one commit gives a line
+- **Then:** it passes and prints the lines What's new will show
+
+- **Scenario:** Nothing to see
+- **Given:** a branch of tests, docs or tooling only, or one with "Whats-New: none" in any commit's message, an empty commit added later included
+- **Then:** it passes, and says which of the two it was
+
+- **Scenario:** Before an install
+- **Given:** several merges since the last installed build
+- **When:** I run it with `--each-merge` over that range
+- **Then:** each merge is judged on its own, so a merge with a line does not hide one without
+
+- **Scenario:** It cannot tell
+- **Given:** no git history, a commit that is not there, or no compiler
+- **Then:** it exits 3 and says it did not check; the build phase never runs the check, and still never fails a build
 
 ---
 
