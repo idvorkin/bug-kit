@@ -92,6 +92,10 @@ BugKitTracing, another library in the package, times steps and slow frames and s
 BugKitCamera, another library, is the camera feed the Mac apps share: capture at a chosen quality, a clip in place of
 the camera, and the frame-rate meter, with each app's names and session log passed in ([docs/integration.md](docs/integration.md#bugkitcamera-the-camera-feed)).
 
+BugKitPrivateBrowsing, another library, tells a private browser window from a normal one by its bundle id, title and
+Safari profile, so the Mac apps that note or share what is in front hold back the same windows
+([docs/integration.md](docs/integration.md#bugkitprivatebrowsing-is-this-browser-window-private)).
+
 VoiceKit, the package's second library, turns speech into words and keeps a picked microphone for apps and keyboard extensions (no UI, nothing
 from BugKit): see [docs/integration.md](docs/integration.md#voicekit-speech-to-words-in-an-app-or-a-keyboard).
 
@@ -327,7 +331,7 @@ for script in scripts/*.sh; do bash -n "$script"; done
 
 On Linux, `just test-linux` (`scripts/test-linux.sh` says what it needs) runs the host tests that need no Apple framework, then cross-builds the package and its tests for macOS, iOS and the simulator with a Darwin Swift SDK. It does not replace `swift test` on the Mac.
 
-Swift tests cover storage, concurrent writes, report flow, dictation merging and the dictation controller, logs, crashes, What's new, VoiceKit's speech engine and microphone picker, tracing, and BugKitCamera's quality choice, rate meter and clip playback. Python tests cover listener parsing, deduplication, independent crash discovery, evidence retries, doctor/status JSON and deployment commands with fake tools.
+Swift tests cover storage, concurrent writes, report flow, dictation merging and the dictation controller, logs, crashes, What's new, VoiceKit's speech engine and microphone picker, tracing, BugKitCamera's quality choice, rate meter and clip playback, and BugKitPrivateBrowsing's rules. Python tests cover listener parsing, deduplication, independent crash discovery, evidence retries, doctor/status JSON and deployment commands with fake tools.
 
 With XcodeGen and a selected iOS simulator, run `scripts/test-ios-diagnostics.sh <simulator-udid>` to check accessibility redaction, traversal limits and control capture. With `xcbeautify` installed (`brew install xcbeautify`) the console shows its summary; without it, the raw output. The whole xcodebuild output is kept in `DerivedData/BugKitDiagnostics/test.log` (or `$BUG_KIT_TEST_LOG`), and the exit status is xcodebuild's.
 
