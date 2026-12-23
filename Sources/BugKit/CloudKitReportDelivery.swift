@@ -34,7 +34,8 @@
     @discardableResult public func flush() async throws -> Int { try await outbox.flush() }
 
     /// Deletes the folders and index lines of reports iCloud confirmed and that were saved more than `days` ago;
-    /// unconfirmed reports stay at any age (bug-4w0). Logs `bug_reports_pruned`. Call at launch.
+    /// unconfirmed reports, and those uploaded without some files, stay at any age (bug-4w0, bug-b1lc).
+    /// Logs `bug_reports_pruned`. Call at launch.
     @discardableResult public func pruneDelivered(olderThanDays days: Double = 30) async -> Int {
       await outbox.pruneDelivered(olderThan: days * 86_400)
     }

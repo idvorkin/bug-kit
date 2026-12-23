@@ -63,6 +63,8 @@ The private `BugKitReport` record ID is the report UUID. Fields: `bundle` (Strin
 `payload` (CKAsset). Asset JSON has `version: 1`, the existing Codable `report`, and `files`, a mapping of
 storage-root-relative paths to base64 file data. Declared files, screenshot and log must match the envelope's
 paths; absolute/traversing/symlink-escaping paths are rejected. Limits are 100 files, 20 MB raw evidence and
-30 MB encoded asset. Local reports and evidence remain unchanged. Mac imports publish `<UUID>/report.json`,
+30 MB encoded asset. Local reports and evidence remain unchanged. A report over the limits is uploaded without its
+biggest files (bug-b1lc): `files`, `screenshot` and `log` then name only what came, and `context.not_uploaded` maps
+each path left out to its `bytes`; a session log cut to its end also has `kept_end_bytes`. Mac imports publish `<UUID>/report.json`,
 `<UUID>/files.json` (path → byte length) and `<UUID>/Documents/<path>` atomically; incomplete or mismatched
 imports stay pending. Container/account bindings and upload receipts are local state, never report fields.

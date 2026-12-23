@@ -17,6 +17,7 @@ struct CloudReportPayload: Codable, Sendable {
   var version = 1
   let report: BugReport
   let files: [String: Data]
+  static let maxFiles = 100
   static let maxFileBytes = 20_000_000
   static let maxEncodedBytes = 30_000_000
 
@@ -31,26 +32,83 @@ struct CloudReportPayload: Codable, Sendable {
     return url
   }
 
+  /// The uploaded report's `context` key for what the upload left out: path -> `bytes`, and `kept_end_bytes` for a
+  /// session log cut to its end (bug-b1lc). In `context`, so a Mac reader from before this keeps it.
+  static let leftOutKey = "not_uploaded"
+  /// The files that say what state the app was in; with the note and `context` they always go.
+  private static let stateFiles: Set<String> = [
+    "report.json", "state.json", "interactions.jsonl", "accessibility.json",
+  ]
+
+  /// What goes of each file: all of it, or for a session log its last `limit` bytes.
+  private struct Part { let size: Int, limit: Int }
+
+  /// The report with its files. Over the limits it goes without its biggest files, as few as that takes, and names
+  /// them (`leftOutKey`); the device keeps everything (bug-b1lc). The session log gives up its beginning last.
   static func capture(_ report: BugReport, documents: URL) throws -> Self {
+    var sizes: [String: Int] = [:]
+    for path in Set(report.files + [report.screenshot, report.log].compactMap { $0 }) {
+      let values = try fileURL(path, under: documents).resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+      guard values.isRegularFile == true, let size = values.fileSize else { throw CloudDeliveryError.invalidPath }
+      sizes[path] = size
+    }
+    let parts = try fitting(sizes, log: report.log ?? report.files.first { $0.hasSuffix("/session.jsonl") })
     var files: [String: Data] = [:]
-    var remaining = maxFileBytes
-    let paths = Set(report.files + [report.screenshot, report.log].compactMap { $0 })
-    guard paths.count <= 100 else { throw CloudDeliveryError.tooLarge }
-    for path in paths.sorted() {
-      let url = try fileURL(path, under: documents)
-      let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-      guard values.isRegularFile == true else { throw CloudDeliveryError.invalidPath }
-      guard let size = values.fileSize, size <= remaining else { throw CloudDeliveryError.tooLarge }
-      // Bound the read even if an app log grows while it is being copied.
-      let handle = try FileHandle(forReadingFrom: url)
+    for (path, part) in parts {
+      let handle = try FileHandle(forReadingFrom: fileURL(path, under: documents))
       defer { try? handle.close() }
-      let data = try handle.read(upToCount: remaining + 1) ?? Data()
-      guard data.count <= remaining else { throw CloudDeliveryError.tooLarge }
-      remaining -= data.count
+      if part.limit < part.size { try handle.seek(toOffset: UInt64(part.size - part.limit)) }
+      // Bound the read even if an app log grows while it is being copied.
+      var data = try handle.read(upToCount: part.limit) ?? Data()
+      if part.limit < part.size, let newline = data.firstIndex(of: 0x0A) {
+        data = Data(data[data.index(after: newline)...])  // from a line's start
+      }
       files[path] = data
     }
-    return Self(report: report, files: files)
+    var leftOut: [String: JSONValue] = [:]
+    for (path, size) in sizes {
+      if let part = parts[path] {
+        guard part.limit < size else { continue }
+        leftOut[path] = ["bytes": .int(size), "kept_end_bytes": .int(files[path]?.count ?? 0)]
+      } else {
+        leftOut[path] = ["bytes": .int(size)]
+      }
+    }
+    guard !leftOut.isEmpty else { return Self(report: report, files: files) }
+    var sent = report
+    sent.files = report.files.filter { parts[$0] != nil }
+    sent.screenshot = report.screenshot.flatMap { parts[$0] == nil ? nil : $0 }
+    sent.context[leftOutKey] = .object(leftOut)
+    return Self(report: sent, files: files)
   }
+
+  private static func fitting(_ sizes: [String: Int], log: String?) throws -> [String: Part] {
+    var kept = sizes
+    let others = sizes.filter { $0.key != log }
+    let optional = others.filter { !stateFiles.contains(($0.key as NSString).lastPathComponent) }
+    let state = others.values.reduce(0, +) - optional.values.reduce(0, +)
+    // A log over the limit with only the state files is cut whatever else goes: then it needs only half, and small
+    // files stay too.
+    if let log, let size = kept[log], size + state > maxFileBytes { kept[log] = min(size, maxFileBytes / 2) }
+    var total = kept.values.reduce(0, +)
+    let biggestFirst = optional.sorted { ($0.value, $1.key) > ($1.value, $0.key) }
+    for (path, size) in biggestFirst where total > maxFileBytes || kept.count > maxFiles {
+      kept[path] = nil
+      total -= size
+    }
+    guard kept.count <= maxFiles else { throw CloudDeliveryError.tooLarge }
+    if let log, let size = sizes[log], let now = kept[log], total > maxFileBytes || now < size {
+      let room = maxFileBytes - (total - now)
+      guard room > 0 else { throw CloudDeliveryError.tooLarge }
+      kept[log] = min(size, room)
+      total = total - now + min(size, room)
+    }
+    guard total <= maxFileBytes else { throw CloudDeliveryError.tooLarge }
+    return kept.reduce(into: [:]) { $0[$1.key] = Part(size: sizes[$1.key] ?? $1.value, limit: $1.value) }
+  }
+
+  /// Whether this uploaded report came without something the device still has.
+  var isIncomplete: Bool { report.context[Self.leftOutKey] != nil }
 
   func encoded() throws -> Data {
     let data = try JSONEncoder().encode(self)
@@ -66,7 +124,7 @@ struct CloudReportPayload: Codable, Sendable {
     let data = try handle.read(upToCount: maxEncodedBytes + 1) ?? Data()
     guard data.count <= maxEncodedBytes else { throw CloudDeliveryError.tooLarge }
     let value = try JSONDecoder().decode(Self.self, from: data)
-    guard value.version == 1, value.files.count <= 100,
+    guard value.version == 1, value.files.count <= maxFiles,
       value.files.values.reduce(0, { $0 + $1.count }) <= maxFileBytes
     else {
       throw CloudDeliveryError.invalidPayload
@@ -260,7 +318,8 @@ actor CloudReportOutbox: BugReportDelivery {
   }
 
   /// bug-4w0: reports whose upload the server confirmed (`sent/<id>.json`) and that were saved more than `age` ago
-  /// lose their folder, their index line and their marker. Nothing unconfirmed goes, at any age. Logs one
+  /// lose their folder, their index line and their marker. Nothing unconfirmed goes, at any age, nor a report whose
+  /// upload left files out: the device has the only full copy (bug-b1lc). Logs one
   /// `bug_reports_pruned` line (count, bytes), also when nothing went. Returns the count.
   @discardableResult
   func pruneDelivered(olderThan age: TimeInterval, now: Date = Date()) -> Int {
@@ -272,7 +331,9 @@ actor CloudReportOutbox: BugReportDelivery {
     }
     var old: [BugReport] = []
     for report in reports where now.timeIntervalSince(report.reportedAt) > age {
-      if fm.fileExists(atPath: sent.appendingPathComponent(report.id.uuidString + ".json").path) { old.append(report) }
+      let marker = sent.appendingPathComponent(report.id.uuidString + ".json")
+      // An empty marker: the whole report arrived.
+      if let data = try? Data(contentsOf: marker), data.isEmpty { old.append(report) }
     }
     var bytes = 0
     var gone = Set<UUID>()
@@ -311,7 +372,7 @@ actor CloudReportOutbox: BugReportDelivery {
 
   private var pending: URL { root.appendingPathComponent("pending") }
   private var sent: URL { root.appendingPathComponent("sent") }
-  /// Give-up markers: `skipped/<id>.json` for a report whose evidence can never be staged (over the limits, or a
+  /// Give-up markers: `skipped/<id>.json` for a report whose evidence can never be staged (over the limits even without its biggest files, or a
   /// path outside the store), or that the service refused for good (`reason: rejected` with the error's code). The report stays local; without the marker every launch and foreground would ask
   /// CloudKit for the account again just to fail staging it.
   private var skipped: URL { root.appendingPathComponent("skipped") }
@@ -336,7 +397,11 @@ actor CloudReportOutbox: BugReportDelivery {
       !isSkipped(report.id)
     else { return }
     let data: Data
-    do { data = try CloudReportPayload.capture(report, documents: store.documents).encoded() } catch {
+    let payload: CloudReportPayload
+    do {
+      payload = try CloudReportPayload.capture(report, documents: store.documents)
+      data = try payload.encoded()
+    } catch {
       if let reason = Self.skipReason(error) {
         try? FileManager.default.createDirectory(at: skipped, withIntermediateDirectories: true)
         try? JSONEncoder().encode(["reason": reason, "at": BugReport.formatDate(Date())])
@@ -352,6 +417,11 @@ actor CloudReportOutbox: BugReportDelivery {
     }
     try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
     try data.write(to: pending.appendingPathComponent(name), options: .atomic)
+    if let leftOut = payload.report.context[CloudReportPayload.leftOutKey] {
+      logger(
+        "bug_delivery_trimmed",
+        ["id": .string(report.id.uuidString), "transport": "cloudkit", "not_uploaded": leftOut])
+    }
   }
 
   /// Resume persisted work and stage reports saved after opt-in that could not be staged earlier.
@@ -454,7 +524,8 @@ actor CloudReportOutbox: BugReportDelivery {
         throw error
       }
       try FileManager.default.createDirectory(at: sent, withIntermediateDirectories: true)
-      try Data().write(to: sent.appendingPathComponent(url.lastPathComponent), options: .atomic)
+      try Data((payload.isIncomplete ? "incomplete" : "").utf8)
+        .write(to: sent.appendingPathComponent(url.lastPathComponent), options: .atomic)
       try FileManager.default.removeItem(at: url)
       logger("bug_delivery_uploaded", ["id": .string(payload.report.id.uuidString), "transport": "cloudkit"])
       count += 1

@@ -58,6 +58,9 @@ Part of the [BugKit stories](README.md).
   - bug-xkni: a report whose create went through without answering still reaches the inbox, once. Verified on the host
     by `test_a_create_that_times_out_after_making_the_issue_still_reaches_the_inbox_once` and the tests after it (fake
     `gh` and `bd`); not yet seen with a real tracker.
+  - bug-b1lc: the device pull after an incomplete iCloud copy completes the same issue; see "a report too big for
+    iCloud goes without its biggest files" below, with its tests.
+- **Issues:** bug-b1lc
 
 #### Use Case:
 - **As a** developer with devices near the Mac
@@ -492,6 +495,60 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
   any other error not in the per-record list
 - **Then:** the queue stops as before (`bug_delivery_stopped`, or a retry for the errors CloudKit says to retry),
   nothing is marked skipped, and every report is sent once the problem is fixed.
+
+---
+
+### Cloud delivery: a report too big for iCloud goes without its biggest files
+
+- **Summary:** A report over the upload limit still reaches the Mac by itself, says what is missing, and the next
+  device pull completes the same issue
+- **From:** the bug-kit review of 2026-12-23 (a report over 20 MB waited for a cable, and nothing said so); decided the
+  same day
+- **Issues:** bug-b1lc
+- **Status:** `CloudReportPayload.capture` and the listener's `complete`, verified on the host by
+  `CloudDeliveryTrimTests` and by the listener tests from
+  `test_an_incomplete_cloud_report_names_what_is_missing` on. A real upload and a real device pull have not been seen
+  yet.
+
+#### Use Case:
+- **As the** person who reports a problem away from the Mac
+- **I want** a report with a long video or log to arrive anyway, without the biggest files
+- **so that** the fix can start, and nothing is lost when the device is next in reach
+
+#### Acceptance Criteria:
+- **Scenario:** Too big
+- **Given:** a saved report with more than 20 MB of evidence, or more than 100 files
+- **When:** it is uploaded
+- **Then:**
+  - it goes without its biggest files, as few as bring it under the limit;
+  - it names each file left out and how big it is, and so do the issue and the inbox line;
+  - the issue says these files are still on the device and may come with a later pull, so a fixer can wait or pull;
+  - the note, the context and the state files (`report.json`, `state.json`, `interactions.jsonl`,
+    `accessibility.json`) always go;
+  - the report on the device is unchanged and complete, and is not pruned after 30 days as a whole uploaded one is.
+
+- **Scenario:** The session log is the problem
+- **Given:** leaving out every other file is not enough, or the log is over the limit with only the state files
+- **When:** the report is uploaded
+- **Then:** the end of the log goes, from the start of a line, as much as fits beside the small files; the report says
+  how big the whole log is and how much of its end came.
+
+- **Scenario:** The device is in reach again
+- **Given:** the listener filed the incomplete copy from iCloud
+- **When:** it next pulls that device, over the cable or the network, even if it never met the device before, or met it
+  before the iCloud copy came
+- **Then:**
+  - the whole report is copied to the Mac;
+  - the same issue gets one comment naming the files that came, and the inbox one line with `completes: true`;
+  - when the report's ordinary inbox line was never written (the create timed out, or the inbox or the iCloud copy
+    failed), that line and its notification come instead;
+  - no second issue is filed, and later polls do nothing more;
+  - when a file can't be copied, the comment fails or the inbox can't be written, the next poll tries again; a comment
+    is tried at most 10 times, and one that was posted is not posted again because the inbox failed.
+
+- **Scenario:** What can't be left out is too big
+- **Given:** a report whose state files alone are over the limit
+- **Then:** it is skipped as `too_large` and waits on the device for a pull.
 
 ---
 
