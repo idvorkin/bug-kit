@@ -1,5 +1,6 @@
 """Host tests for bug-listener's pure parts: uv run --with typer --with pytest pytest listener/"""
 
+import errno
 import importlib.machinery
 import importlib.util
 import json
@@ -1871,6 +1872,7 @@ class Tracker:
     def __init__(self, kind):
         self.kind, self.issues, self.comments, self.fail = kind, [], [], False
         self.answers, self.hidden = [], False  # what the next creates answer; whether lookups miss the issues
+        self.comment_tries, self.late_comment = 0, False  # whether a comment is posted but times out
 
     def create(self, body, answer):
         rc = self.answers.pop(0) if self.answers else 0
@@ -1892,10 +1894,11 @@ class Tracker:
         if cmd[:2] == ["bd", "create"]:
             return self.create(cmd[cmd.index("-d") + 1], lambda n: json.dumps({"id": f"app-{n}"}))
         if cmd[:3] == ["gh", "issue", "comment"] or cmd[:3] == ["bd", "comments", "add"]:
+            self.comment_tries += 1
             if self.fail:
                 return 1, "", "no network"
             self.comments.append((cmd[3], cmd[-1]))
-            return 0, "", ""
+            return (124, "", "timed out after 90 s") if self.late_comment else (0, "", "")
         raise AssertionError(cmd)
 
 
@@ -2132,3 +2135,117 @@ def test_a_missing_files_size_is_readable_at_any_size(tmp_path, size, shown):
            "context": {"not_uploaded": {"logs/run.jsonl": {"bytes": size, "kept_end_bytes": size}}}}
     body = bl.issue_body(rec, "A", {"type": "CloudKit", "model": "phone"}, {"name": "fixture"}, tmp_path)
     assert f"| Not uploaded | `logs/run.jsonl` ({shown}; the last {shown} came) |" in body
+
+
+class BrokenInbox:
+    """The inbox file, readable, whose next `times` appends fail: at the open, or at the write (a full disk)."""
+
+    def __init__(self, real, at, times=10**6):
+        self.real, self.at, self.times = real, at, times
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+    def open(self, mode):
+        if self.at == "open" and self.times:
+            self.times -= 1
+            raise PermissionError(errno.EACCES, "not writable")
+        f = self.real.open(mode)
+        return FullDisk(f) if self.at == "write" else f
+
+
+class FullDisk:
+    def __init__(self, f):
+        self.f = f
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        self.f.close()
+
+    def write(self, _):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+
+@pytest.mark.parametrize("handed_over", [True, False])
+@pytest.mark.parametrize("at, comments", [("open", 0), ("write", 1)])
+def test_a_failing_inbox_never_repeats_the_completion_comment(
+        incomplete, notices, monkeypatch, at, comments, handed_over):
+    cfg, root, rec, fake = incomplete("github", filed=False)
+    real = bl.INBOX
+    if handed_over:
+        assert bl.poll(cfg, False)["filed"] == 1
+    else:
+        fake.answers = [124]
+        bl.poll(cfg, False)
+    monkeypatch.setattr(bl, "INBOX", BrokenInbox(real, at))
+    if not handed_over:
+        bl.poll(cfg, False)  # the CloudKit lane finds the issue, and its append fails
+    before = len(inbox())
+    write_mac_report(root, identity=rec["id"])
+    for _ in range(3):
+        assert bl.poll(cfg, False)["errors"] >= 1
+        assert len(fake.comments) == comments
+    assert len(inbox()) == before == int(handed_over)
+    assert bl.load_seen()["local.fixture|local-mac"]["pending"][rec["id"]]["reason"] == "inbox"
+    monkeypatch.setattr(bl, "INBOX", real)
+    for _ in range(3):
+        assert bl.poll(cfg, False)["errors"] == 0
+    assert len(fake.issues) == 1 and len(fake.comments) == 1
+    line = inbox()[-1]
+    assert len(inbox()) == before + 1 and len(notices) == 1
+    assert (line.get("completes"), line.get("filing")) == ((True, None) if handed_over else (None, POSSIBLY))
+
+
+def test_no_completion_comment_is_posted_when_its_try_cannot_be_saved(incomplete, monkeypatch):
+    cfg, root, rec, fake = incomplete("github")
+    write_mac_report(root, identity=rec["id"])
+    real = bl.save_seen
+
+    def full_disk(seen):
+        if any("comment" in receipt for receipt in seen["_deliveries"].values()):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        real(seen)
+    monkeypatch.setattr(bl, "save_seen", full_disk)
+    for _ in range(3):
+        assert bl.poll(cfg, False)["errors"] >= 1
+    assert fake.comment_tries == 0 and len(inbox()) == 1
+    monkeypatch.setattr(bl, "save_seen", real)
+    assert bl.poll(cfg, False)["completed"] == 1
+    assert len(fake.comments) == 1 and len(inbox()) == 2
+
+
+def test_a_completion_comment_that_posts_and_times_out_is_not_repeated(incomplete):
+    cfg, root, rec, fake = incomplete("github")
+    write_mac_report(root, identity=rec["id"])
+    fake.late_comment = True
+    assert bl.poll(cfg, False)["completed"] == 1
+    bl.poll(cfg, False)
+    assert len(fake.comments) == 1 and [line.get("completes") for line in inbox()] == [None, True]
+
+
+def test_a_completion_comment_that_always_fails_is_given_up_after_ten_tries(incomplete):
+    cfg, root, rec, fake = incomplete("github")
+    write_mac_report(root, identity=rec["id"])
+    fake.fail = True
+    for tried in range(1, 10):
+        assert bl.poll(cfg, False)["completed"] == 0
+        assert fake.comment_tries == tried and len(inbox()) == 1
+    assert bl.poll(cfg, False)["completed"] == 1
+    for _ in range(2):
+        assert bl.poll(cfg, False)["errors"] == 0
+    assert fake.comment_tries == 10 and [line.get("completes") for line in inbox()] == [None, True]
+
+
+def test_a_completion_the_inbox_refuses_does_not_stop_the_devices_later_reports(incomplete, monkeypatch):
+    cfg, root, rec, fake = incomplete("github")
+    write_mac_report(root, identity=rec["id"])
+    later = write_mac_report(root, note="a later made-up note")
+    monkeypatch.setattr(bl, "INBOX", BrokenInbox(bl.INBOX, "open", times=1))
+    result = bl.poll(cfg, False)
+    assert result["filed"] == 1 and result["completed"] == 0 and result["errors"] == 1
+    assert inbox()[-1]["key"] == later["id"]

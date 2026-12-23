@@ -543,7 +543,8 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
   - when the report's ordinary inbox line was never written (the create timed out, or the inbox or the iCloud copy
     failed), that line and its notification come instead;
   - no second issue is filed, and later polls do nothing more;
-  - when a file can't be copied or the comment fails, the next poll tries again.
+  - when a file can't be copied, the comment fails or the inbox can't be written, the next poll tries again; a comment
+    is tried at most 10 times, and one that was posted is not posted again because the inbox failed.
 
 - **Scenario:** What can't be left out is too big
 - **Given:** a report whose state files alone are over the limit

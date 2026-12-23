@@ -47,6 +47,7 @@ INBOX = STATE / "inbox.jsonl"
 # report twice. `--once` waits this long for a poll in flight; the always-on loop skips its tick instead.
 LOCK_WAIT_SECONDS = 600
 LOG_RETENTION_DAYS = 30  # matches BugKit's LogRetention on the device
+COMMENT_TRIES = 10  # a completion comment that keeps failing is given up after this many polls
 ISSUE_LIMIT = 10000  # gh issue list reads at most this many; a full read is treated as a failed lookup
 FIXED = {
     "id", "reported_at", "app", "bundle", "build", "commit", "device", "screen", "note", "log", "screenshot",
@@ -178,6 +179,11 @@ def owed_field(files: Any) -> dict:
     return {"not_uploaded": files} if isinstance(files, dict) and files else {}
 
 
+def comment_field(receipt: Optional[dict]) -> dict:
+    """`comment` of a receipt still owed files: how often its completion comment was tried, or "done"."""
+    return {"comment": receipt["comment"]} if receipt and receipt.get("comment") else {}
+
+
 def left_out(rec: dict) -> dict:
     """The files the device left out of the upload (path -> bytes), which BugKit names in the uploaded context."""
     return owed_field((rec.get("context") or {}).get("not_uploaded")).get("not_uploaded", {})
@@ -185,13 +191,15 @@ def left_out(rec: dict) -> dict:
 
 def recover_deliveries(seen: dict) -> dict:
     if INBOX.is_file():
+        saved = dict(seen.get("_deliveries", {}))
         by_name = {}  # legacy lines did not persist a bundle identifier
         for line in INBOX.read_text().splitlines():
             try:
                 item = json.loads(line)
                 if item.get("key") and item.get("bundle"):
-                    seen.setdefault("_deliveries", {})[item["bundle"] + ":" + item["key"]] = {
-                        "ref": item.get("ref"), "inbox": True, **owed_field(item.get("not_uploaded"))}
+                    receipt, owed = item["bundle"] + ":" + item["key"], owed_field(item.get("not_uploaded"))
+                    seen.setdefault("_deliveries", {})[receipt] = {
+                        "ref": item.get("ref"), "inbox": True, **owed, **(comment_field(saved.get(receipt)) if owed else {})}
                 elif item.get("key") and item.get("app"):
                     by_name[item["app"] + ":" + item["key"]] = {"ref": item.get("ref")}
             except (ValueError, AttributeError, TypeError):
@@ -638,8 +646,9 @@ class Filer:
             markers.add(f"<!-- bug-id:{rec['id']} -->")  # the same report from a second lane is not commented twice
         return "seen_again", ref
 
-    def complete(self, a: dict, ref: Optional[str], files: dict, dev: dict, local: Path) -> bool:
-        """Comments on the report's own issue that the files its CloudKit copy came without are now on the Mac."""
+    def complete(self, a: dict, ref: Optional[str], files: dict, dev: dict, local: Path) -> int:
+        """Comments on the report's own issue that the files its CloudKit copy came without are now on the Mac.
+        Returns the command's exit code."""
         kind = a["tracker"].get("kind", "none")
         rows = "\n".join(f"- `{tilde(local / path)}`" for path in files)
         body = f"The {dev['type']} was pulled: the files missing from the iCloud copy are now on the Mac.\n\n{rows}"
@@ -648,11 +657,11 @@ class Filer:
         elif kind == "beads" and ref and a.get("repo"):
             cmd, cwd = ["bd", "comments", "add", ref, body], Path(a["repo"])
         else:
-            return True  # no issue to comment on: the inbox line says it
+            return 0  # no issue to comment on: the inbox line says it
         rc, _, err = run(cmd, timeout=90, **({"cwd": cwd} if cwd else {}))
         if rc != 0:
             log("tracker_error", tracker=kind, step="complete", ref=ref, rc=rc, stderr=tail(err))
-        return rc == 0
+        return rc
 
     def file(self, a: dict, rec: dict, key: str, dev: dict, local: Path) -> tuple[str, Optional[str]]:
         self.create_rc = None
@@ -852,15 +861,16 @@ def deliver(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: dic
     if outcome == "seen_again":
         summary["seen_again"] += 1
     filing = {"filing": prior["filing"]} if prior and prior.get("filing") else {}
+    comment = comment_field(prior)
     if not DRY:
         if rec.get("id"):
-            seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": False, **filing, **owed}
+            seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": False, **filing, **owed, **comment}
             seen.get("_creating", {}).pop(receipt, None)
             pending(entry, {**rec, "id": key}, "inbox", a, dev)
             save_seen(seen)  # retain tracker acknowledgement even when the inbox append fails
         hand_over(a, rec, dev, local, key, ref, {**({"seen_again": True} if outcome == "seen_again" else {}), **filing, **owed})
         if rec.get("id"):
-            seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": True, **owed}
+            seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": True, **owed, **comment}
     entry[keys_field].append(key)
     entry.setdefault("pending", {}).pop(key, None)
     save_seen(seen)
@@ -876,20 +886,41 @@ def complete(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: di
              key: str) -> None:
     """bug-b1lc: the device's own copy of a report whose CloudKit copy came incomplete is on the Mac. Says so on the
     same issue and in one inbox line: the report's ordinary one if that was never written, else one with `completes`.
-    Nothing is filed again."""
+    Nothing is filed again. Each try to comment is saved before it is made, so a failing inbox or a full disk can't
+    repeat the comment on every poll."""
     receipt = a["bundle"] + ":" + key
     prior, files = seen["_deliveries"][receipt], owed_files(seen, a, key)
     ref = prior.get("ref")
     if DRY:
         print(f"  WOULD COMPLETE {a['name']} / {dev['dir']} {key} on {ref}", flush=True)
         return
-    if not filer.complete(a, ref, files, dev, local):
-        summary["errors"] += 1
-        pending(entry, {**rec, "id": key}, "tracker", a, dev)
-        save_seen(seen)
-        return
     filing = {"filing": prior["filing"]} if prior.get("filing") else {}
-    hand_over(a, rec, dev, local, key, ref, {"completes": True} if prior.get("inbox") else filing)
+    tries = prior.get("comment", 0)
+    try:
+        INBOX.open("a").close()
+        if tries != "done" and tries < COMMENT_TRIES:
+            tries += 1
+            prior["comment"] = tries
+            save_seen(seen)
+            if filer.complete(a, ref, files, dev, local) in (0, 124):  # after a timeout it may be posted
+                prior["comment"] = "done"
+                save_seen(seen)
+            elif tries < COMMENT_TRIES:
+                summary["errors"] += 1
+                pending(entry, {**rec, "id": key}, "tracker", a, dev)
+                save_seen(seen)
+                return
+            else:
+                log("tracker_error", tracker=a["tracker"]["kind"], step="complete", ref=ref,
+                    message=f"no comment after {tries} tries; completed without it")
+        hand_over(a, rec, dev, local, key, ref, {"completes": True} if prior.get("inbox") else filing)
+    except OSError as error:
+        summary["errors"] += 1
+        pending(entry, {**rec, "id": key}, "inbox", a, dev)
+        log("complete_error", key=key, app=a["name"], device=dev["dir"], message=str(error))
+        with contextlib.suppress(OSError):
+            save_seen(seen)
+        return
     seen["_deliveries"][receipt] = {"ref": ref, "inbox": True}
     summary["completed"] += 1
     if key not in entry["keys"]:
