@@ -55,6 +55,9 @@ Part of the [BugKit stories](README.md).
   - bug-s5l: for a beads tracker, the `bug-id:` marker is looked up (`bd list --all --desc-contains`) before
     `bd create`, and a bead filed this poll is remembered. Verified on the host by the `test_beads_*` pytest tests
     (fake `bd`); a real beads repo has not run it yet.
+  - bug-xkni: a report whose create went through without answering still reaches the inbox, once. Verified on the host
+    by `test_a_create_that_times_out_after_making_the_issue_still_reaches_the_inbox_once` and the tests after it (fake
+    `gh` and `bd`); not yet seen with a real tracker.
 
 #### Use Case:
 - **As a** developer with devices near the Mac
@@ -95,6 +98,12 @@ Part of the [BugKit stories](README.md).
 - **When:** the listener polls
 - **Then:** no second bead is created, the report is marked filed with that bead's id, and a failed lookup files
   nothing (`tracker_error`) and leaves the report for the next poll
+
+- **Scenario:** The create went through, but the listener never heard (a timeout, or it was stopped while filing)
+- **Given:** the issue or bead exists, made by this listener, and no inbox line was written for it
+- **When:** the listener polls again
+- **Then:** nothing is created again, and the report gets its one inbox line and notification, naming that issue; an
+  issue somebody else filed for a report still gets neither
 
 ---
 
