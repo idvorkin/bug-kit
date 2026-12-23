@@ -99,11 +99,12 @@ Part of the [BugKit stories](README.md).
 - **Then:** no second bead is created, the report is marked filed with that bead's id, and a failed lookup files
   nothing (`tracker_error`) and leaves the report for the next poll
 
-- **Scenario:** The create went through, but the listener never heard (a timeout, or it was stopped while filing)
-- **Given:** the issue or bead exists, made by this listener, and no inbox line was written for it
+- **Scenario:** The create went through, but the listener never heard (an error, a timeout, or it was stopped while filing)
+- **Given:** the issue or bead exists with the report's `bug-id:` marker, and no inbox line was written for it
 - **When:** the listener polls again
-- **Then:** nothing is created again, and the report gets its one inbox line and notification, naming that issue; an
-  issue somebody else filed for a report still gets neither
+- **Then:** nothing is created again, and the report gets its one inbox line and notification, naming that issue
+  and saying "filed, possibly by someone else"; an issue somebody else filed wakes nobody, except after our own failed
+  create of the same report
 
 ---
 
