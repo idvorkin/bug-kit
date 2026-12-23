@@ -7,7 +7,7 @@ Each story uses the apps' format:
 - **From**: the source story or issue.
 - **Status**: what in BugKit implements the story, and which test verifies it, by rung.
 - **Issues** (when there are any): the issues filed against the story, e.g. `#6, #7`. A bug gets its entry before
-  the fix. What's new maps an issue to its story through this line.
+  the fix. What's new maps an issue or a bead to its story through this line.
 - **Use Case**: who wants it, what they want, and why.
 - **Acceptance Criteria**: Given / When / Then scenarios.
 
@@ -15,6 +15,8 @@ There is no story without a test or a named rung. Where the only check is a devi
 
 The Status line is a running log, not a checkbox (CG `docs/stories/README.md`):
 - Each change adds a bullet with what changed, its commit or PR, and the rung it was verified on.
+- What's new reads the commits and beads it names. The first commit named is taken as the one that built the story, so
+  keep that one first ([how it is used](../integration.md)).
 - It names what is not checked yet, such as "a device check, still to do" or "verified by build only: the first real crash will verify it".
 - A later session then reads what is left to verify, without checking everything again.
 

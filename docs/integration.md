@@ -168,15 +168,16 @@ For Apple dictation, add `NSSpeechRecognitionUsageDescription` and `NSMicrophone
      `Fix two things (#12, #13; stories 007, 004)`. The first named story and first issue are used;
      each story still appears at most once per day.
    - It also counts when a story's Status line names the commit, or a story's Issues or Status line lists the bead in
-     the commit's title or message (#221). The first commit a Status names built the story, so it shows the story's
-     Summary; a later one shows its own words. A Status commit that is no longer in history is passed over.
-   - Left out: commits typed `test`, `docs`, `refactor`, `chore`, `build`, `ci` or `style`, and reverts. Give `--path`
-     more than once to say what the app is (`--path app --path ':(exclude)app/Tests'`), and
-     `--tooling 09-tooling.md` for a story file about building and testing.
+     the commit's title or message (#221); beads are known only when `.beads/metadata.json` names the prefix. The first
+     commit a Status names built the story, so it shows the story's Summary, unless its title names a story; a later one
+     shows its own words. A Status commit that is no longer in history is passed over.
+   - Left out: commits typed `test`, `docs`, `refactor`, `chore`, `build`, `ci` or `style`, and reverts, unless they
+     carry a `Whats-New: <words>` line (below). Give `--path` more than once to say what the app is
+     (`--path app --path ':(exclude)app/Tests'`), and `--tooling 09-tooling.md` for a story file about building and testing.
    - A line `Whats-New: <words>` in the message of a commit that reaches a story gives the words to show;
      `Whats-New: none` leaves the commit out.
-   - A subject that starts with "Story NNN:" shows its story's Summary. Any other shows its own words as a sentence:
-     a conventional-commit prefix (`feat(widgets):`, `fix:`) and a bead id at the end (`(bead my-app-slpk)`, or
+   - A subject that starts with "Story NNN:" shows its story's Summary. Other words taken from a subject become
+     a sentence: a conventional-commit prefix (`feat(widgets):`, `fix:`) and a bead id at the end (`(bead my-app-slpk)`, or
      `(my-app-slpk)` when `.beads/metadata.json` names the prefix) are left out. An area label (`Chat: …`) stays.
      A bracket at the end that holds a bead id among issues and stories (`(#12, my-app-slpk, story 007)`) is left out
      whole; its first issue becomes the change's issue when the subject gives no other. `(#12, #13)` alone stays.

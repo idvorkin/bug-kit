@@ -3,7 +3,7 @@
 # written as the JSON the app bundles and `WhatsNewFeed.decode` reads. Never fails the build: without git history
 # or a compiler the app gets an empty feed and says "nothing new". A change shown in its commit's own words loses the
 # commit's "feat(chat): " and the bead id at its end (#217). A commit's story comes from its title or message, or from
-# the story that names the commit on its Status line or the commit's bead on its Issues line (#221).
+# the story that names the commit on its Status line or the commit's bead on its Issues or Status line (#221).
 #
 #   scripts/whats-new.sh <out.json> [--repo <dir>] [--stories <dir>] [--path <git pathspec>]… [--tooling <story file>]…
 #                        [--base-url <url>] [--days N] [--fixed-reports]

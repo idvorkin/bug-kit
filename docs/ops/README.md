@@ -25,7 +25,7 @@ Pulling and deployment use `~/.config/bug-kit/apps.json`, the listener's file. W
 - `scripts/ota-upload.sh <App.app> --name <prefix> [--repo dir]`: publishes an installed bundle to the over-the-air builds folder; `deploy-all.sh` runs it after every install ([deploying.md](deploying.md)).
 - `scripts/ota-build.sh`: builds an app's committed HEAD and publishes it over the air; it and the other shared release scripts (signing key, build numbers) are in [deploying.md](deploying.md#over-the-air-without-an-install-ota-buildsh-and-the-shared-release-scripts).
 - `scripts/ota-watch.sh [--once] [--thread ID] <app checkout>…`: publishes each app's main with its `just ota` after its merges ([deploying.md](deploying.md#every-merge-on-builds-ota-watchsh)).
-- `scripts/whats-new.sh <out.json> --repo … --base-url …`: the What's new build phase.
+- `scripts/whats-new.sh <out.json> --repo … --base-url …`: the What's new build phase; `--check <base>..<head>` instead says whether a change would go unmentioned ([integration.md](../integration.md)).
 - `scripts/bump-apps.py <version> [--apply] [--only …] [--pin minor]`: moves every app's pin and lockfile onto a release ([releasing.md](releasing.md)).
 - `scripts/bugkit-scripts.sh [--min n]`: which BugKit's scripts an app runs: `$BUG_KIT`, `~/gits/bug-kit`, then the package checkout ([releasing.md](releasing.md#scripts-from-one-place)).
 
