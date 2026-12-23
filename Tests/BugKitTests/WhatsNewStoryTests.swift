@@ -88,6 +88,38 @@ import Testing
     #expect(days.first?.items.first?.sha == "bbbbbbb2", "the newest commit, so a dismissed row comes back")
   }
 
+  @Test func aStoryTitleKeepsTheSummaryAndItsOwnStory() {
+    let fix = commit("eeeeeee5", "Two words match both (story 012)", minutes: 30)
+    #expect(lines([fix, commit("aaaaaaa1", "Story 012: an index")]) == ["12 Find a recipe by its ingredients"])
+    #expect(
+      lines([fix, commit("f00df00d1", "Story 012: an index (my-app-k3f9.2)")])
+        == ["12 Find a recipe by its ingredients"])
+  }
+
+  @Test func twoChangesWithWordsOfTheirOwnTakeALineEach() {
+    let from = WhatsNew.Sources(evidence: [
+      1: .init(commits: ["9999999", "ccccccc3", "ddddddd4"]), 2: .init(commits: ["9999999", "ccccccc3", "ddddddd4"]),
+    ])
+    #expect(
+      lines(
+        [
+          commit("ddddddd4", "A bell", body: "Whats-New: The bell rings once", minutes: 9),
+          commit("ccccccc3", "A bell", body: "Whats-New: The bell is louder"),
+        ], from) == ["1 The bell rings once", "2 The bell is louder"])
+  }
+
+  @Test func aRepositoryNameInALinkIsNotABead() {
+    let linked = """
+      ### User Story 014:
+      - **Summary:** Recipes on the phone
+      - **Issues:** [#3](https://example.com/me/my-app-ios/issues/3), me/my-app-ios#4, my-app-p7q2
+      """
+    let evidence = WhatsNew.evidence(fromMarkdown: linked, beadPrefix: "my-app")
+    #expect(evidence[14]?.beads == ["my-app-p7q2"])
+    let from = WhatsNew.Sources(evidence: [14: .init(beads: ["my-app-ios"])], beadPrefix: "my-app")
+    #expect(lines([commit("e1", "A fix", body: "Fixes https://example.com/me/my-app-ios/issues/9")], from) == [])
+  }
+
   @Test func twoFixesInADayTakeALineEachWhenAnotherStoryNamesTheOlder() {
     let from = WhatsNew.Sources(evidence: [
       1: .init(commits: ["9999999", "ccccccc3"]), 2: .init(commits: ["9999999", "ccccccc3", "ddddddd4"]),
@@ -128,6 +160,19 @@ import Testing
       ])
   }
 
+  @Test(arguments: ["none", "None.", "none (internal)", "none, only a cache", "none - internal", "`none`"])
+  func noneCanCarryAReason(said: String) {
+    let quiet = commit("aaaaaaa1", "A cache (story 012)", body: "Whats-New: \(said)")
+    #expect(lines([quiet]) == [])
+    #expect(verdict([quiet]) == .saysNone(sha: "aaaaaaa1"))
+  }
+
+  @Test func wordsCanStartWithNone() {
+    #expect(
+      lines([commit("e1", "A fix (story 012)", body: "Whats-New: None of the recipes are lost")])
+        == ["12 None of the recipes are lost"])
+  }
+
   @Test func severalBeadsInABracketAreLeftOutOfTheWords() {
     #expect(lines([commit("eeeeeee5", "The list scrolls (my-app-k3f9.2, k3f9.4, k3f9.5)")]) == ["13 The list scrolls"])
   }
@@ -148,6 +193,32 @@ import Testing
     #expect(verdict([commit("e1", "no-mistakes(review): fix the picture"), lost]) == .missing([lost]))
     let revert = commit("eeeeeee5", "Revert \"an index\"")
     #expect(verdict([revert]) == .missing([revert]), "taking something away can be seen too")
+  }
+
+  @Test(arguments: [
+    "Merge duplicate recipes into one", "Stories 160-165: status bar shows the ring", "Status bar shows the timer",
+  ]) func aTitleThatOnlyLooksLikeBookkeepingIsMissing(subject: String) {
+    let lost = commit("eeeeeee5", subject)
+    #expect(verdict([lost]) == .missing([lost]))
+  }
+
+  @Test func aTitleThatOnlyLooksLikeBookkeepingIsListed() {
+    #expect(
+      lines([commit("e1", "Merge duplicate recipes into one (my-app-k3f9)")]) == ["12 Merge duplicate recipes into one"]
+    )
+    #expect(
+      lines([commit("e1", "Story 012: Status bar shows the timer")]) == ["12 Find a recipe by its ingredients"])
+  }
+
+  @Test func aMergeIsKnownByItsParentsWhateverItsTitleSays() {
+    let log = { (parents: String) in
+      "eeeeeee5\u{1f}2026-10-06T12:00:00Z\u{1f}Merge the find work (story 012)\u{1f}Why.\n\u{1f}\(parents)\u{1e}\n"
+    }
+    let merge = WhatsNew.commits(fromLog: log("aaaaaaa1 bbbbbbb2"))
+    #expect(merge.map(\.body) == ["Why."])
+    #expect(lines(merge) == [])
+    #expect(verdict(merge) == .nothingToShow)
+    #expect(lines(WhatsNew.commits(fromLog: log("aaaaaaa1"))) == ["12 Merge the find work"])
   }
 
   @Test func oneLineSpeaksForTheWholeChange() {

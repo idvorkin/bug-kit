@@ -78,12 +78,15 @@ public enum WhatsNew {
     public var subject: String
     /// The message under the subject, where a commit may name its story instead (#246).
     public var body: String
+    /// It has more than one parent.
+    public var isMerge: Bool
 
-    public init(sha: String, date: Date, subject: String, body: String = "") {
+    public init(sha: String, date: Date, subject: String, body: String = "", isMerge: Bool = false) {
       self.sha = sha
       self.date = date
       self.subject = subject
       self.body = body
+      self.isMerge = isMerge
     }
   }
 
@@ -104,15 +107,19 @@ public enum WhatsNew {
   /// A heading "### User Story 096:" is the anchor `user-story-096` on GitHub; links are `<baseURL><file>#user-story-NNN`,
   /// with `baseURL` such as `https://github.com/<owner>/<repo>/blob/main/docs/stories/`.
 
-  /// The `git log --format='%h%x1f%cI%x1f%s%x1f%b%x1e'` text → commits. Unit separators between the fields and a
-  /// record separator after each commit, since a subject or a message can hold any other character (#246).
+  /// The `git log --format='%h%x1f%cI%x1f%s%x1f%b%x1f%p%x1e'` text → commits. Unit separators between the fields and a
+  /// record separator after each commit, since a subject or a message can hold any other character (#246). The parents
+  /// (%p) can be left out: a merge is then known only by git's own title for it.
   public static func commits(fromLog log: String) -> [Commit] {
     let iso = ISO8601DateFormatter()
     return log.split(separator: "\u{1e}").compactMap { record -> Commit? in
       let f = record.trimmingCharacters(in: .whitespacesAndNewlines)
-        .split(separator: "\u{1f}", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+        .split(separator: "\u{1f}", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
       guard f.count >= 3, let date = iso.date(from: f[1]) else { return nil }
-      return Commit(sha: f[0], date: date, subject: f[2], body: f.count > 3 ? f[3] : "")
+      return Commit(
+        sha: f[0], date: date, subject: f[2],
+        body: f.count > 3 ? f[3].trimmingCharacters(in: .whitespacesAndNewlines) : "",
+        isMerge: f.count > 4 && f[4].contains(" "))
     }
   }
 
@@ -161,10 +168,17 @@ public enum WhatsNew {
 
   // MARK: Subjects
 
+  /// The titles git and GitHub give a merge: "Merge branch 'find'", "Merge pull request #9 from …".
+  private static let mergeTitle = #"Merge (?:(?:(?:remote-tracking )?branch(?:es)?|tags?|commits?) '|pull request #)"#
+  /// "Story 012 Status names aaaaaaa1", "Stories 012 and 013: status for aaaaaaa1"; not "Story 012: Status bar …".
+  private static let statusNote =
+    #"(?:Story\s+\d+\s*:?|Stories\s+\d[^:]*:)\s*[Ss]tatus(?:\s+names\b|:?\s+(?:for\s+)?(?=[a-f]*[0-9])[0-9a-f]{7,40}\b)"#
+  /// Merges carry other commits' work; a no-mistakes fix or a Status note belongs to the change it follows.
+  private static let followUpTitle = #"\#(mergeTitle)|no-mistakes\(|\#(statusNote)"#
+  private static let followUp = try! NSRegularExpression(pattern: "^(?:\(followUpTitle))")
   private static let bookkeeping = try! NSRegularExpression(
-    pattern:
-      #"^(Merge\b|WIP\b|wip\b|fixup!|squash!|amend!|Revert\b|no-mistakes\(|Story\s+\d+\s*:?\s*Status\b|Stories\s+\d[^:]*:\s*[Ss]tatus\b)"#
-  )
+    pattern: #"^(?:\#(followUpTitle)|WIP\b|wip\b|fixup!|squash!|amend!|Revert\b)"#)
+  private static let gitMerge = try! NSRegularExpression(pattern: "^\(mergeTitle)")
   private static let leadingStory = try! NSRegularExpression(
     pattern: #"^Story\s+(\d+)\s*(?:\(#(\d+)\))?\s*[:—–-]?\s*(.*)$"#, options: [.caseInsensitive])
   private static let bracketStories = try! NSRegularExpression(
@@ -188,14 +202,15 @@ public enum WhatsNew {
   /// "Chat parser tests judge how the work grows": a title about tests, as far as its first colon or semicolon.
   private static let aboutTests = try! NSRegularExpression(
     pattern: #"^[^:;]*\btests?\b"#, options: [.caseInsensitive])
-  /// Merges carry other commits' work; a no-mistakes fix or a Status note belongs to the change it follows.
-  private static let followUp = try! NSRegularExpression(
-    pattern: #"^(?:Merge\b|no-mistakes\(|Story\s+\d+\s*:?\s*Status\b|Stories\s+\d[^:]*:\s*[Ss]tatus\b)"#)
   private static let trailer = try! NSRegularExpression(
     pattern: #"^Whats-New:[ \t]*(\S.*?)[ \t]*$"#, options: [.caseInsensitive, .anchorsMatchLines])
   private static let sha = try! NSRegularExpression(
     pattern: #"(?<=/commit/)[0-9a-f]{7,40}(?![\w-])"#
       + #"|(?<![\w-])(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![\w-])"#)
+
+  /// "none", also with a reason after it ("none (internal)"); not "None of the recipes are lost".
+  private static let saidNone = try! NSRegularExpression(
+    pattern: #"^none(?:$|\s*[.,;:!(]|\s+[-–—])"#, options: [.caseInsensitive])
 
   /// The commit's own answer, a "Whats-New: …" line in its message (#221): the words to show, or "none" when nothing
   /// in it can be seen. Words win over a "none" from another commit squashed into the same message.
@@ -203,7 +218,8 @@ public enum WhatsNew {
 
   static func trailer(in body: String) -> Trailer? {
     let said = trailer.matches(in: body, range: NSRange(body.startIndex..., in: body)).compactMap { group($0, 1, body) }
-    if let words = said.first(where: { $0.lowercased() != "none" }) { return .words(sentence(words)) }
+      .map(sentence)
+    if let words = said.first(where: { matches(saidNone, $0) == nil }) { return .words(words) }
     return said.isEmpty ? nil : Trailer.none
   }
 
@@ -381,7 +397,7 @@ public enum WhatsNew {
   static func changes(_ commit: Commit, _ from: Sources) -> [Change] {
     let subject = commit.subject.trimmingCharacters(in: .whitespacesAndNewlines)
     let said = trailer(in: commit.body)
-    if subject.isEmpty || subject.hasPrefix("Merge ") || said == Trailer.none { return [] }
+    if subject.isEmpty || isMerge(commit, subject) || said == Trailer.none { return [] }
 
     let news = { (ids: [Int]) in ids.filter { !from.tooling.contains($0) }.sorted() }
     let listed = news(from.evidence.filter { $0.value.commits.contains { names($0, commit.sha) } }.map(\.key))
@@ -404,7 +420,7 @@ public enum WhatsNew {
       if !built.isEmpty {
         var lines = built.map { Change(story: $0, text: from.stories[$0]?.summary ?? "", whole: true) }
         // It also says it changes an older story: that part is only in its own words.
-        if let story = named.first, !built.contains(story), !own.isEmpty, matches(unseenType, subject) == nil {
+        if let story = named.first, !built.contains(story), !own.isEmpty {
           lines.append(Change(story: story, text: own, issue: parsed?.issue ?? issue))
         }
         return lines
@@ -417,7 +433,16 @@ public enum WhatsNew {
     let summary = title?.leading == true && !named.isEmpty ? from.stories[story]?.summary : nil
     let text = summary ?? own
     guard !text.isEmpty else { return [] }
-    return [Change(story: story, others: Array(ids.dropFirst()), text: text, issue: parsed?.issue ?? issue)]
+    return [
+      Change(
+        story: story, others: summary == nil ? Array(ids.dropFirst()) : [], text: text, issue: parsed?.issue ?? issue,
+        whole: summary != nil)
+    ]
+  }
+
+  /// A merge under a title of its own ("Search as I type (story 012)") is read like any other commit.
+  private static func isMerge(_ commit: Commit, _ subject: String) -> Bool {
+    matches(gitMerge, subject) != nil || commit.isMerge && subject.hasPrefix("Merge ")
   }
 
   /// The stories that list a bead the commit names: in its title, else in its message.
@@ -484,9 +509,11 @@ public enum WhatsNew {
       // Each commit's fixed reports, even one folded into its story's line for the day.
       let fixed = closedIssues(subject: commit.subject, body: commit.body).flatMap { reportsByIssue[$0] ?? [] }
       for change in changes(commit, from) {
-        let taken = { (id: Int) in byDay[day]?.contains { $0.story == id } == true }
+        let taken = { (id: Int) in
+          change.whole ? whole.contains("\(day)/\(id)") : byDay[day]?.contains { $0.story == id } == true
+        }
         // Two fixes on one story in a day: the older goes under another story that names it, else into the newer's line.
-        let story = change.whole ? change.story : ([change.story] + change.others).first { !taken($0) } ?? change.story
+        let story = ([change.story] + change.others).first { !taken($0) } ?? change.story
         if let i = byDay[day]?.firstIndex(where: { $0.story == story }) {
           if !fixed.isEmpty { byDay[day]![i].fixedReports = unique((byDay[day]![i].fixedReports ?? []) + fixed) }
           // The day a story was built, its line says what it is, not what the last fix of the day was.
@@ -526,7 +553,7 @@ public enum WhatsNew {
     if let none = all.first(where: { trailer(in: $0.body) == Trailer.none }) { return .saysNone(sha: none.sha) }
     let silent = touching.filter { commit in
       let subject = commit.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-      return matches(followUp, subject) == nil && matches(unseenType, subject) == nil
+      return !isMerge(commit, subject) && matches(followUp, subject) == nil && matches(unseenType, subject) == nil
         && !namesOnlyTooling(commit, from)
     }
     return silent.isEmpty ? .nothingToShow : .missing(silent)
@@ -596,10 +623,11 @@ public enum WhatsNew {
       pattern: #"\s*\((?=(?:\#(entry)\#(separator))*\#(bead)\s*[,;)])\#(entry)(?:\#(separator)\#(entry))*\)$"#)
   }
 
-  /// "my-app-k3f9", "my-app-k3f9.2": one of the repo's own beads.
+  /// "my-app-k3f9", "my-app-k3f9.2": one of the repo's own beads. Not a part of a path or a URL, which can hold the
+  /// repo's name ("…/my-app-ios/issues/9").
   private static func beadID(prefix: String) -> NSRegularExpression {
     try! NSRegularExpression(
-      pattern: #"(?<![\w-])"# + NSRegularExpression.escapedPattern(for: prefix) + #"-[a-z0-9]+(?:\.\d+)*(?![\w-])"#)
+      pattern: #"(?<![\w/-])"# + NSRegularExpression.escapedPattern(for: prefix) + #"-[a-z0-9]+(?:\.\d+)*(?![\w/-])"#)
   }
 
   private static func all(_ regex: NSRegularExpression, in s: String) -> [String] {

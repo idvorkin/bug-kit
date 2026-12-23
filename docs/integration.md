@@ -173,7 +173,8 @@ For Apple dictation, add `NSSpeechRecognitionUsageDescription` and `NSMicrophone
    - Left out: commits typed `test`, `docs`, `refactor`, `chore`, `build`, `ci` or `style`, and reverts. Give `--path`
      more than once to say what the app is (`--path app --path ':(exclude)app/Tests'`), and
      `--tooling 09-tooling.md` for a story file about building and testing.
-   - A line `Whats-New: <words>` in a commit's message gives the words to show; `Whats-New: none` leaves it out.
+   - A line `Whats-New: <words>` in the message of a commit that reaches a story gives the words to show;
+     `Whats-New: none` leaves the commit out.
    - A subject that starts with "Story NNN:" shows its story's Summary. Any other shows its own words as a sentence:
      a conventional-commit prefix (`feat(widgets):`, `fix:`) and a bead id at the end (`(bead my-app-slpk)`, or
      `(my-app-slpk)` when `.beads/metadata.json` names the prefix) are left out. An area label (`Chat: …`) stays.

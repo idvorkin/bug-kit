@@ -24,7 +24,8 @@ history, and a check names a change that would still go unmentioned.
 
 The first of these that applies:
 
-1. The commit's own `Whats-New: <words>` line: those words. `Whats-New: none`: not listed.
+1. The commit's own `Whats-New: <words>` line: those words, when the commit reaches a story by any way below.
+   `Whats-New: none`, with or without a reason after it: not listed.
 2. A story named in the title: as before (its Summary for "Story NNN: …", otherwise the commit's words).
 3. Stories whose Status line names this commit first. It built them, so each is a line, in its Summary.
    When its message also names an older story, that story gets a line in the commit's own words.
@@ -48,7 +49,10 @@ change is then found through its title, message, issue or bead, and the check na
 
 - It judges a change, not a commit: a branch as a whole, or each merge of a range. One line speaks for its branch, so
   review fixes and small follow-ups ask for nothing.
-- It fails when a commit that changes the app (not left out above) is there and no commit of the change gives a line.
+- It fails when a commit that changes the app needs a line and no commit of the change gives one. The commits left out
+  above need none, with two exceptions: a revert, since taking something away can be seen too, and a title about tests
+  that only a bead ties to a story, since the title may be wrong. Merges, the gate's `no-mistakes(...)` commits and
+  Status notes need none either.
 - `Whats-New: none` in any commit of the change answers for it. An empty commit can say it, so nothing is rewritten.
 - It has three answers: fine, would go unmentioned, can't tell. The app decides what "can't tell" means for it.
 

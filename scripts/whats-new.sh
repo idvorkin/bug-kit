@@ -81,7 +81,7 @@ fi
 # The repo's bead prefix (context_grabber's ids are context-grabber-…), so the ids that end subjects are left out.
 beads=$(sed -n 's/.*"dolt_database": *"\([A-Za-z0-9_-]*\)".*/\1/p' "$repo/.beads/metadata.json" 2>/dev/null | tr _ -)
 read_stories=(--stories "$stories" --base-url "$base" --bead-prefix "$beads" ${tooling[@]+"${tooling[@]}"})
-log() { git -C "$repo" log --format='%h%x1f%cI%x1f%s%x1f%b%x1e' "$@" 2>/dev/null; }
+log() { git -C "$repo" log --format='%h%x1f%cI%x1f%s%x1f%b%x1f%p%x1e' "$@" 2>/dev/null; }
 
 if [ -n "$range" ]; then
   case "$range" in ?*..?*) ;; *) echo "whats-new: --check needs <base>..<head>" >&2; exit 2 ;; esac
@@ -98,9 +98,9 @@ if [ -n "$range" ]; then
     [ -n "$name" ] || continue
     if [ -n "$each_merge" ]; then one="${name%% *}^1..${name%% *}"; else one="$from..$to"; fi
     printf '\035%s\034' "$name"
-    log "$one" -- ${paths[@]+"${paths[@]}"} || exit 3
+    log "$one" -- ${paths[@]+"${paths[@]}"} || cannot "can't read $one"
     printf '\034'
-    log "$one" || exit 3
+    log "$one" || cannot "can't read $one"
   done <<<"$names" >"$work/changes.txt" || cannot "can't read $range"
   "$tool" "${read_stories[@]}" --check "$work/changes.txt"
   status=$?

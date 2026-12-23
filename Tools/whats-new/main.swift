@@ -23,7 +23,19 @@ while let name = rest.popFirst() {
   if !value.isEmpty { options[name, default: []].append(value) }
 }
 func option(_ name: String) -> String? { options[name]?.last }
-func text(_ path: String?) -> String { path.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? "" }
+/// The check must not pass what it could not read; a feed carries on without it.
+func unreadable(_ what: String) {
+  complain("whats-new: can't read \(what)")
+  if option("--check") != nil { exit(3) }
+}
+func text(_ path: String?) -> String {
+  guard let path else { return "" }
+  guard let data = FileManager.default.contents(atPath: path) else {
+    unreadable(path)
+    return ""
+  }
+  return String(decoding: data, as: UTF8.self)
+}
 
 guard let storiesDir = option("--stories") else {
   complain("whats-new: --stories is needed")
@@ -31,7 +43,9 @@ guard let storiesDir = option("--stories") else {
 }
 var from = WhatsNew.Sources(beadPrefix: option("--bead-prefix"))
 let dir = URL(fileURLWithPath: storiesDir)
-let files = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".md") }
+let listing = try? FileManager.default.contentsOfDirectory(atPath: dir.path)
+if listing == nil { unreadable(storiesDir) }
+let files = (listing ?? []).filter { $0.hasSuffix(".md") }
 let tooling = options["--tooling"] ?? []
 for missing in tooling where !files.contains(missing) {
   complain("whats-new: no story file \(missing) in \(storiesDir)")
@@ -47,13 +61,21 @@ for file in files.sorted() {
 }
 
 if let changes = option("--check") {
+  func commits(_ log: String) -> [WhatsNew.Commit] {
+    let records = log.split(separator: "\u{1e}").filter { !$0.allSatisfy(\.isWhitespace) }
+    let commits = WhatsNew.commits(fromLog: log)
+    if commits.count != records.count { unreadable("a commit in \(changes)") }
+    return commits
+  }
   var failed = false
   for change in text(changes).split(separator: "\u{1d}") {
     let parts = change.split(separator: "\u{1c}", omittingEmptySubsequences: false).map(String.init)
-    guard parts.count == 3 else { continue }
+    guard parts.count == 3 else {
+      unreadable("a change in \(changes)")
+      continue
+    }
     let name = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
-    let verdict = WhatsNew.verdict(
-      touching: WhatsNew.commits(fromLog: parts[1]), all: WhatsNew.commits(fromLog: parts[2]), from: from)
+    let verdict = WhatsNew.verdict(touching: commits(parts[1]), all: commits(parts[2]), from: from)
     switch verdict {
     case .shows(let lines):
       print("ok   \(name): What's new says")
@@ -73,7 +95,9 @@ if let changes = option("--check") {
         - name the commit on its story's Status line, or its bead on the story's Issues line;
         - name the story in the commit's title: "… (story 012)";
         - when there is nothing to see in the app, say so in any commit of the change, an empty one too:
-          a line "Whats-New: none" at the end of its message ("Whats-New: <words>" gives the words to show).
+          a line "Whats-New: none" at the end of its message.
+      To choose the words, put a line "Whats-New: <words>" in the message of a commit that changes the app and reaches
+      its story in one of the ways above. Words alone, or on an empty commit, are not enough.
       """)
   }
   exit(failed ? 1 : 0)

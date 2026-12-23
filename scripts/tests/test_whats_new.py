@@ -143,3 +143,37 @@ def test_without_history_the_build_gets_an_empty_feed_and_the_check_cannot_tell(
 def test_an_unknown_commit_cannot_be_checked(repo):
     assert repo.run("--check", "nowhere..HEAD").returncode == 3
     assert repo.run("--check", "main").returncode == 2
+
+
+def test_a_commit_message_that_is_not_utf8_is_still_checked(repo):
+    repo.git("checkout", "-q", "-b", "side")
+    (repo.root / "app").mkdir()
+    (repo.root / "app" / "picture.txt").write_text("x")
+    repo.git("add", "-A")
+    message = repo.root.parent / "message"
+    message.write_bytes(b"A bigger picture\n\nCaf\xe9\n")
+    repo.git("commit", "-q", "-F", str(message))
+    result = repo.run("--check", "main..HEAD")
+    assert result.returncode == 1 and "A bigger picture" in result.stdout
+
+
+def test_a_message_that_breaks_the_log_apart_cannot_be_checked(repo):
+    repo.git("checkout", "-q", "-b", "side")
+    for separator in "\x1c\x1d\x1e":
+        repo.commit(f"A bigger picture\n\nodd{separator}words", "app/picture.txt")
+        result = repo.run("--check", "HEAD~1..HEAD")
+        assert result.returncode == 3 and "not checked" in result.stderr, repr(separator)
+
+
+def test_without_its_stories_the_check_cannot_tell(repo):
+    repo.git("checkout", "-q", "-b", "side")
+    repo.commit("A bigger picture", "app/picture.txt")
+    result = repo.run("--check", "main..HEAD", "--stories", str(repo.root / "nowhere"))
+    assert result.returncode == 3 and "not checked" in result.stderr
+
+
+def test_each_merge_says_so_when_a_commit_has_no_parent_to_compare_with(repo):
+    repo.git("checkout", "-q", "--orphan", "other")
+    repo.commit("Another start", "app/other.txt")
+    result = repo.run("--check", "main..other", "--each-merge")
+    assert result.returncode == 3 and "not checked" in result.stderr
