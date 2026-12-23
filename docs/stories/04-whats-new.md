@@ -10,7 +10,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **From:** CG story 148 (#165), f3d2758
 - **Status:**
   - `WhatsNew.build`, `WhatsNew.stories` and `WhatsNew.commits(fromLog:)` are verified on the host by `WhatsNewTests`:
-    - by local day, newest first, one line per story per day;
+    - by local day, newest first, one line per story per day when the history is not given (with it, [story 100](#user-story-100));
     - bookkeeping commits dropped;
     - summaries taken from the stories;
     - the log text parsed.
@@ -29,7 +29,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - I see one section per day, newest first;
   - each change is a row that says what changed; one with several parts says how many and opens to them, each with its story and issue ([story 100](#user-story-100));
   - there are no status or merge lines;
-  - the log has `ui` open_whats_new with the days and changes.
+  - the log has `ui` open_whats_new with the days, rows and changes.
 
 - **Scenario:** Nothing to show
 - **Given:** a build made without the project's history, or with no story change in thirty days
@@ -53,7 +53,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 #### Acceptance Criteria:
 - **Scenario:** A tap
 - **Given:** the build passed `--base-url https://github.com/<owner>/<repo>/blob/main/docs/stories/`
-- **When:** I tap a change
+- **When:** I tap a row with one part, or a part of an opened row
 - **Then:** its story opens at its own heading (`#user-story-NNN`), and the log has `ui` open_story with the story and the address
 
 ---
@@ -95,8 +95,10 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** a commit that names nothing, and a story whose Status line names it
 - **Then:** when it is the first commit the Status names, the change reads as the story's Summary, since that commit built the story; a commit that built several stories gives a line for each
 - **And:** when it is a later commit of the story, the change reads in its own words
-- **And given:** a fix to that story on the day it was built
-- **Then:** there is one line, the Summary, and a dismissed home row comes back for the fix
+- **And given:** a fix to that story in the change that built it
+- **Then:** there is one line, the Summary
+- **And given:** a fix to that story in a later change the same day
+- **Then:** the story's row keeps the Summary, the fix is under *Fixes* in its own words ([story 102](#user-story-102)), and a dismissed home row comes back for it
 
 - **Scenario:** The Status names a commit that is not in history (#221)
 - **Given:** a rebase or a squash merge replaced the commit

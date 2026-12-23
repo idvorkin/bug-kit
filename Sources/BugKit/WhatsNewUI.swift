@@ -113,9 +113,11 @@ extension WhatsNewFeed {
 #if canImport(SwiftUI)
   import SwiftUI
 
-  /// The list: the last month's changes by day, newest first, each opening its story (CG #232). Logs `ui`
-  /// open_whats_new on appear and open_story on a tap. Pass the device's reports (`BugStore().readAll().reports`)
-  /// and a change that fixed one of them says so under it: "Fixed in this build: “<the note>” (Oct 10)".
+  /// The list: the last month's changes by day, newest first (story 100). A change with one part opens its story
+  /// (CG #232); one with several opens in place to its parts, each of which opens its story. Logs `ui` open_whats_new
+  /// on appear, open_change when a row opens and open_story on a tap that leaves for a story. Pass the
+  /// device's reports (`BugStore().readAll().reports`) and a change that fixed one of them says so under it: "Fixed in
+  /// this build: “<the note>” (Oct 10)".
   public struct WhatsNewView: View {
     let feed: WhatsNewFeed?
     let reports: [BugReport]
@@ -261,8 +263,9 @@ extension WhatsNewFeed {
     }
   }
 
-  /// The home screen's one-line pointer: "What's new · Oct 5 — <newest change>", with a ✕ that hides it until a
-  /// newer build. Shows nothing when there is nothing to show or the newest was dismissed.
+  /// The home screen's one-line pointer: "What's new · Oct 5 — <first line written for the reader, else the newest
+  /// change>", with a ✕ that hides it until a newer build. Shows nothing when there is nothing to show or the newest
+  /// was dismissed.
   public struct WhatsNewRow: View {
     let feed: WhatsNewFeed?
     let reports: [BugReport]
