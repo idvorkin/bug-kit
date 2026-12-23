@@ -98,6 +98,7 @@ Safari profile, so the Mac apps that note or share what is in front hold back th
 
 VoiceKit, the package's second library, turns speech into words and keeps a picked microphone for apps and keyboard extensions (no UI, nothing
 from BugKit): see [docs/integration.md](docs/integration.md#voicekit-speech-to-words-in-an-app-or-a-keyboard).
+BugKitVoice joins the two: any VoiceKit engine (Deepgram, ElevenLabs Scribe, Apple) as BugKit's dictation.
 
 ## Enable each feature
 
@@ -174,7 +175,7 @@ These commands need no feature flag. Run the listener at least once to populate 
 | Select a microphone | With dictation enabled, open the report's “Microphone” menu, choose “Refresh microphones” to load the inputs (and grant initial mic permission), then select Automatic, built-in, USB/wired, or a headset iOS offers. The preference is kept for later reports until that mic is found missing, on refresh or when dictation starts; picks apply before dictation starts. Opening a report does not query inputs or retune audio. |
 | Disable automatic screenshots | Set `options.captureScreenshots = false` (default `true`). Applies to the report sheet, recapture and launch-hook reports. For private-text apps, also set `richDiagnostics = false` (default `true`) and keep `dictation` off. [Privacy configuration](docs/integration.md#private-text-apps). |
 | Input level and mic picker on any voice input | With dictation enabled the report dialog shows a live input level meter beside the microphone menu. Apps with their own mic button on `NoteDictation` add `BugVoiceInputControls(dictation:)` beside it; `NoteDictation.level` (a `DictationInputLevel`, `value` 0...1, about 20 Hz, 0 when not listening) and `BugInputLevelMeter(level:)` / `(value:)` are public. See [the controls](docs/integration.md#the-microphone-picker-and-input-level-on-every-voice-input). |
-| Deepgram or another speech server | Set `hooks.dictationProvider` to a factory returning `DeepgramDictationProvider` or your own `BugDictationProvider`. Cloud providers need only the microphone usage description; the app owns credentials. See [voice input providers](docs/integration.md#voice-input-providers). |
+| Deepgram or another speech server | Set `hooks.dictationProvider` to a factory returning `DeepgramDictationProvider`, a `SpeechEngineDictationProvider` from the opt-in `BugKitVoice` product, or your own `BugDictationProvider`. Cloud providers need only the microphone usage description; the app owns credentials. See [voice input providers](docs/integration.md#voice-input-providers). |
 | Remove a report screenshot | Tap the ✕ on the screenshot in “Attached automatically.” Enabled by default. The choice persists for `.keepMoment`; `.recapture` takes a fresh image. Context stays attached. |
 | Fresh evidence for “Log it and another” | Set `options.another = .recapture`. The default `.keepMoment` reuses the captured screenshot and diagnostics. |
 | App context and extra attachments | Supply the `context` and `extraFiles` hooks; see the [integration example](docs/integration.md). |
@@ -331,7 +332,7 @@ for script in scripts/*.sh; do bash -n "$script"; done
 
 On Linux, `just test-linux` (`scripts/test-linux.sh` says what it needs) runs the host tests that need no Apple framework, then cross-builds the package and its tests for macOS, iOS and the simulator with a Darwin Swift SDK. It does not replace `swift test` on the Mac.
 
-Swift tests cover storage, concurrent writes, report flow, dictation merging and the dictation controller, logs, crashes, What's new, VoiceKit's speech engine and microphone picker, tracing, BugKitCamera's quality choice, rate meter and clip playback, and BugKitPrivateBrowsing's rules. Python tests cover listener parsing, deduplication, independent crash discovery, evidence retries, doctor/status JSON and deployment commands with fake tools.
+Swift tests cover storage, concurrent writes, report flow, dictation merging and the dictation controller, logs, crashes, What's new, VoiceKit's speech engines and microphone picker, the BugKitVoice dictation adapter, tracing, BugKitCamera's quality choice, rate meter and clip playback, and BugKitPrivateBrowsing's rules. Python tests cover listener parsing, deduplication, independent crash discovery, evidence retries, doctor/status JSON and deployment commands with fake tools.
 
 With XcodeGen and a selected iOS simulator, run `scripts/test-ios-diagnostics.sh <simulator-udid>` to check accessibility redaction, traversal limits and control capture. With `xcbeautify` installed (`brew install xcbeautify`) the console shows its summary; without it, the raw output. The whole xcodebuild output is kept in `DerivedData/BugKitDiagnostics/test.log` (or `$BUG_KIT_TEST_LOG`), and the exit status is xcodebuild's.
 
@@ -341,10 +342,12 @@ Host tests do not exercise the iOS UI. Typecheck it with an installed iOS SDK:
 modules="$(mktemp -d)"
 xcrun --sdk iphoneos swiftc -emit-module -module-name BugKitKeychain -swift-version 6 -target arm64-apple-ios17.0 \
   -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -emit-module-path "$modules/BugKitKeychain.swiftmodule" Sources/BugKitKeychain/*.swift
+xcrun --sdk iphoneos swiftc -emit-module -module-name BugKit -swift-version 6 -target arm64-apple-ios17.0 \
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -I "$modules" -emit-module-path "$modules/BugKit.swiftmodule" Sources/BugKit/*.swift
+xcrun --sdk iphoneos swiftc -emit-module -module-name VoiceKit -swift-version 6 -application-extension -target arm64-apple-ios17.0 \
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -emit-module-path "$modules/VoiceKit.swiftmodule" Sources/VoiceKit/*.swift
 xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -target arm64-apple-ios17.0 \
-  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -I "$modules" Sources/BugKit/*.swift
-xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -application-extension -target arm64-apple-ios17.0 \
-  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Sources/VoiceKit/*.swift
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -I "$modules" Sources/BugKitVoice/*.swift
 bash scripts/check-tracing.sh  # BugKitTracing: builds for an extension, and refuses text made at run time
 ```
 

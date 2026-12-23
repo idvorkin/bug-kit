@@ -452,7 +452,7 @@ Part of the [BugKit stories](README.md).
   - the paste has the message, `context: BugReportSheet.dictation`, `build:` with the version and commit, and the
     state (`auth`, `mic`, `recognizer` or `error`, and `mic_busy`), one per line;
   - when something failed underneath (the audio session, the recognizer, the engine), the state says what: `where`
-    (`start`, `audio_send` or `recognizer`), the error's own words as `error`, and its `domain` and `code` (#117);
+    (`start`, `audio_send`, `recognizer` or `finish`), the error's own words as `error`, and its `domain` and `code` (#117);
   - when the microphone itself stopped, `where` says which: `engine_config` (the
     audio engine was reconfigured, with the same fields as its `dictation_engine_config` log line), `interruption`
     or `audio_overflow` (#128);

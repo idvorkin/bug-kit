@@ -2,8 +2,8 @@
 
 Part of the [BugKit stories](README.md). Igor, 2026-12-02, on Larry's shared-code page (S1, thread
 igor2-88g.1989): *"Do them all."* VoiceKit is the package's second library: speech to words, the same in an app
-and a keyboard extension. BugKit's own dictation moves to it later, in its own change. It has no UI and links nothing from BugKit, so a keyboard can use
-it (bug-kit#26). Design: [../superpowers/specs/2026-12-02-voicekit-design.md](../superpowers/specs/2026-12-02-voicekit-design.md).
+and a keyboard extension. It has no UI and links nothing from BugKit, so a keyboard can use it (bug-kit#26).
+BugKit apps can opt in through [story 059](#user-story-059). Design: [../superpowers/specs/2026-12-02-voicekit-design.md](../superpowers/specs/2026-12-02-voicekit-design.md).
 
 ---
 
@@ -87,7 +87,7 @@ Scenario: Forced mode finalizes every second
     - stop waits for Metadata, or ends after its cap and says so;
     - a service `Error` message, an unreadable reply and a dropped socket each end the session once with
       `SpeechEngineError`, whose description names no words, no reply body and no key;
-    - every log line carries only counts, durations and modes.
+    - log lines contain no keys or transcripts.
     - a refused key and no network have errors of their own (bead bug-uhm, Igor's answer on igor2-88g.2017), in the
       "refused key and no network" commit: `SpeechSocketFailureTests` refuse a real URLSession WebSocket with HTTP 401
       and 403 from a local server. Once connected, every later drop is a lost connection, whatever the cause (Larry,
@@ -121,7 +121,7 @@ Scenario: A refused key and no network are told apart
   Given the service refuses the key, or the device has no network, before the session has connected
   When the session ends
   Then a refused key and no network each have an error of their own, apart from a connection that was lost
-  And the error and the log lines name only which one it was: no key, address, reply body or words
+  And the error and the log lines carry no key, address, reply body or words
 
 Scenario: A connection that was made and then lost is a lost connection
   Given a session that has connected
@@ -234,4 +234,138 @@ Scenario: A call keeps its echo cancellation
   Given an app in a call
   When it uses the picker
   Then the picker changes only which input is asked for
+```
+
+---
+
+### User Story 057:
+
+- **Summary:** Turn speech into words with ElevenLabs' Scribe v3 Live
+- **From:** bead bug-8zu9. Design: [the Scribe spec](../superpowers/specs/2026-12-22-voicekit-scribe-design.md)
+- **Status:** VoiceKit's `ScribeSpeechEngine`, in this story's commit. Verified on the host by `ScribeSpeechEngineTests`
+  against a fake socket replaying the documented messages. Not yet run: the real service, which alone can show how a
+  stop is timed.
+
+#### Use Case:
+- **As someone** who dictates and is not always heard right by one service
+- **I want to** have another service behind the same button
+- **so that** I can use the one that hears me best
+
+#### Acceptance Criteria:
+
+```gherkin
+Scenario: Words grow, then settle
+  Given a Scribe session that is ready
+  When I speak, and the service revises and then settles what it heard, by itself or when asked
+  Then each guess replaces the last one, and settled words stay as they are when the next stretch begins
+
+Scenario: Stop waits for the last words
+  Given a session with sound the service has not settled
+  When I stop
+  Then any sound since the last commit is committed
+  And the session ends once the send and every outstanding reply complete, even when a transcript is empty
+
+Scenario: The last words never settle
+  Given a stop the service never answers
+  When a few seconds have passed
+  Then the session ends with a finish failure, the copyable state says it took too long, and the words already shown stay
+
+Scenario: A stop near a recording commit
+  Given the engine commits every 25 seconds of submitted sound to precede the service's own automatic commits
+  When I stop before, during or after a recording commit reply
+  Then the session waits for all requested commit replies, even when the final answer is delayed
+  And it sends no additional commit if there is no new sound since the last request
+  And a stalled stop send or outstanding reply at the deadline causes a timeout
+
+Scenario: A throttled stop commit
+  Given the service refuses the stop commit with commit_throttled
+  When the engine waits a second within the finish cap
+  Then it retries the commit once with no repeated audio
+  And another refusal is a service error
+
+Scenario: A slow start
+  Given a token or a connection that takes a while
+  When I tap to dictate
+  Then it is starting, not listening, until the service is ready
+  And if the service never gets ready or the start is cancelled, it waits a bounded time for the connection to close
+```
+
+---
+
+### User Story 058:
+
+- **Summary:** A session's token never leaves the connection it opened
+- **From:** bead bug-8zu9. Design: [the Scribe spec](../superpowers/specs/2026-12-22-voicekit-scribe-design.md)
+- **Status:** in story 057's commit. Verified on the host by `SpeechEngineDictationTests`, with a real URLSession WebSocket
+  refused and dropped by a local server, through to the dictation's log and copyable state. Not yet read in a phone's log.
+
+#### Use Case:
+- **As someone** who copies an error or files a report
+- **I want to** have it say what failed and nothing that opens my account
+- **so that** I can share it
+
+#### Acceptance Criteria:
+
+```gherkin
+Scenario: A refused or dropped connection
+  Given a token in the connection's address
+  When the connection is refused or dropped
+  Then the error, the log and the copyable state name the kind of failure, and the log its status or close code
+  And none of them holds the token, the address or the server's words
+
+Scenario: A key is not a token
+  Given an app that hands Scribe a vendor key by mistake
+  When a session starts
+  Then it fails before any connection is made
+
+Scenario: The service refuses authentication
+  Given Scribe sends auth_error
+  When the session has not yet become ready
+  Then the error is credentialRejected
+  And after readiness an auth_error is a serviceError with the same documented reply type in the log
+
+Scenario: Commit accounting
+  Given a stop ends a Scribe session
+  When I read its finish log
+  Then it includes the counts of commits sent and replies received
+  And an unasked commit has a fixed log event with no spoken words
+
+Scenario: The app has no token to give
+  Given an app that could not get a token and says why
+  When I start dictating
+  Then the app's own reason is what the copyable state carries
+```
+
+---
+
+### User Story 059:
+
+- **Summary:** Any VoiceKit engine can be BugKit's dictation
+- **From:** bead bug-8zu9. Design: [the Scribe spec](../superpowers/specs/2026-12-22-voicekit-scribe-design.md)
+- **Status:** the `BugKitVoice` product, in story 057's commit. Verified on the host by `SpeechEngineDictationTests`
+  with a fake engine and the real `NoteDictation`. Not yet run in an app.
+
+#### Use Case:
+- **As someone** who builds an app with BugKit's dictation button
+- **I want to** give it a VoiceKit engine
+- **so that** a new service needs no second copy of its protocol
+
+#### Acceptance Criteria:
+
+```gherkin
+Scenario: Spoken words join the note
+  Given an app that gives BugKit's dictation a VoiceKit engine
+  When I speak and stop
+  Then the note shows the whole of what was heard after what was typed, each guess replacing the last
+  And dictation waits for the engine to finish all requested commits before saving
+
+Scenario: A finish failure
+  Given the engine fails to finish
+  When dictation ends
+  Then the note stays and the copyable state includes the error's description, domain and code
+
+Scenario: Apps that don't use it
+  Given an app that links only BugKit or only VoiceKit
+  When it updates
+  Then it builds unchanged and links nothing more
 ```

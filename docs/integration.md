@@ -395,9 +395,22 @@ let reporter = BugReporter(hooks: hooks, options: options)
 
 `fetchDeepgramToken` and `keyStore` are your app's code; BugKit does not provide a token server or store keys. Deepgram receives audio when this provider is selected, so the app's voice-input/privacy text should describe that. No vendor credentials or spoken text are written into dictation event logs. The adapter uses [Deepgram's streaming Listen API](https://developers.deepgram.com/reference/speech-to-text/listen-streaming), with Nova-3 by default, configurable model/language, and [API-key or temporary-token authentication](https://developers.deepgram.com/guides/fundamentals/token-based-authentication). It sends `CloseStream` and drains final results before saving.
 
+To use a [VoiceKit](#voicekit-speech-to-words-in-an-app-or-a-keyboard) engine here, link the `BugKitVoice` product too,
+import `BugKitVoice` and `VoiceKit`, and return a fresh `SpeechEngineDictationProvider` with a fresh engine (story 059).
+Pass `requiresSpeechAuthorization: true` for `AppleSpeechEngine`. An error your `credential` closure throws is shown and
+logged as it is, so it must hold no key, token, address or spoken text:
+
+```swift
+dictationProvider: {
+  SpeechEngineDictationProvider(name: "Scribe", engine: ScribeSpeechEngine(log: speechLog)) {
+    .accessToken(try await speechServer.fetchScribeToken())
+  }
+}
+```
+
 To use your own server/library, conform an actor or a Sendable type to `BugDictationProvider`, then return a fresh instance from the same hook. `start()` returns an `AsyncThrowingStream<String, Error>`. Each value is the complete spoken text so far, replacing the previous spoken value. BugKit prefixes the text typed before dictation. Audio chunks passed to `appendAudio` are mono signed little-endian PCM16 at 16 kHz. `finish()` must drain final text and close the stream; `cancel()` must promptly unblock network work and close the stream behind the values already in it: after a failure BugKit calls it, then reads those last words, waiting at most a second for both. The capture queue is bounded; a service that falls behind reports an error rather than dropping words silently.
 
-“Log it” and “Log it and another” wait for the provider's final words. When “Log it and another” is used while dictating, the fresh report starts listening again by itself, in either `options.another` style; a restart that cannot happen (host holds the mic, permission withdrawn) shows the usual dictation problem and each attempted restart is logged as `dictation_carried`. A finish failure keeps the sheet and current note open. Cancel/dismiss invalidates permission, audio and provider callbacks so they cannot write into a later report. The UI shows startup/finish progress and disables duplicate operations.
+“Log it” and “Log it and another” wait for the provider's final words. When “Log it and another” is used while dictating, the fresh report starts listening again by itself, in either `options.another` style; a restart that cannot happen (host holds the mic, permission withdrawn) shows the usual dictation problem and each attempted restart is logged as `dictation_carried`. A finish failure keeps the sheet and current note open, with the [underlying error details](report-format.md#dictation-interruption-records) in the copied problem. Cancel/dismiss invalidates permission, audio and provider callbacks so they cannot write into a later report. The UI shows startup/finish progress and disables duplicate operations.
 
 Apple dictation treats zero-duration partial timing as unavailable, so a later timing revision does not append that partial again. It uses the duration of submitted PCM audio to recognize a genuinely later stretch, and final corrections replace the current stretch. A cumulative final that starts before the current stretch replaces only the earlier stretches its clock overlaps, even when it revises their words; untouched earlier stretches stay. After a clock reset, or without ranges for earlier stretches, which stretches a final covers is ambiguous, so completed speech is kept and the final revises only the current stretch. `DictationJoin` callers can pass `observedAudioEnd:` (the submitted audio duration when observing a result); without timing evidence it favors a revision over guessing that speech restarted. This avoids text-based deduplication and retains deliberate repeated timed utterances. The one text check: a single transcript that is exactly one phrase of two or more words twice with nothing between ("…to archiveI should…", which on-device recognition can hand over) is kept once; a one-word double, or a phrase repeated with a space or comma, stays as spoken.
 
@@ -502,9 +515,10 @@ guard !PrivateBrowsing.withholds(bundle: bundle, title: title, profile: profile)
 ## VoiceKit: speech to words in an app or a keyboard
 
 VoiceKit is the package's second library (`.product(name: "VoiceKit", package: "bug-kit")`), with no UI and nothing
-from BugKit, so a keyboard extension can link it (bug-kit#26). It is not in 0.3.18 or earlier. Stories 050–052 and 054–056; designs in
-`docs/superpowers/specs/2026-12-02-voicekit-design.md` and
-`docs/superpowers/specs/2026-12-03-voicekit-microphones-design.md`.
+from BugKit, so a keyboard extension can link it (bug-kit#26). It is not in 0.3.18 or earlier. Stories 050–052 and 054–059; designs in
+`docs/superpowers/specs/2026-12-02-voicekit-design.md`,
+`docs/superpowers/specs/2026-12-03-voicekit-microphones-design.md` and
+`docs/superpowers/specs/2026-12-22-voicekit-scribe-design.md`.
 
 ```swift
 import VoiceKit
@@ -512,7 +526,7 @@ import VoiceKit
 var options = DeepgramSpeechEngine.Options()
 options.finalization = .live            // or .service (exact, slower) or .forced(every: .seconds(1))
 let engine = DeepgramSpeechEngine(options: options) { event, fields in
-  log(event, fields)                      // counts, durations and modes only
+  log(event, fields)                      // safe diagnostic fields
 }
 let segments = try await engine.start { .apiKey(key) }
 let reader = Task { @MainActor in
@@ -533,16 +547,36 @@ try await reader.value
 
 - Your capture loop feeds 16 kHz mono PCM16 and returns after it has sent the last chunk. Empty chunks are ignored;
   a chunk that ends mid-sample throws `invalidAudio`. The five-second
-  `finish()` deadline covers the stop request and final results.
+  `finish()` deadline covers the stop request and final results. Socket engines allow up to one additional second
+  for socket closure on finish, cancellation or a failed readiness wait.
 - Pass a key or token to each Deepgram `start` call. VoiceKit sends it in the WebSocket handshake to
   `api.deepgram.com` using the `token` or `bearer` subprotocol.
+- `ScribeSpeechEngine` (stories 057, 058) is ElevenLabs' Scribe v3 Live. Give each `start` a new
+  `.accessToken`: a single-use `realtime_scribe` token your server makes. An `.apiKey` throws `missingCredential`
+  before connecting. After obtaining the token, `start` waits up to ten seconds for the service to be ready.
+  A readiness timeout throws `connectionLost`. Open the microphone after a successful `start`.
+  It asks for zero retention (`enable_logging=false`), which ElevenLabs grants to
+  enterprise accounts only: `speech.retention` with `zero: false` in the log means it was not given, so tell people the
+  service may keep the sound. It always requests `scribe_v3_live` in English; its words carry no times and segment
+  starts identify successive stretches. It commits every 25 seconds of submitted sound. Stop commits any new sound
+  and waits for all outstanding commit replies and completion of its send. A throttled stop commit is retried once
+  without repeating audio, within the same finish cap. Outstanding replies or sends at the cap throw
+  `finishTimedOut`; the words already shown stay. See the [commit accounting design](superpowers/specs/2026-12-22-voicekit-scribe-design.md#stop)
+  for the assumption about when the service commits on its own. An `auth_error` before readiness is `credentialRejected`;
+  after readiness it is `serviceError`.
+- After a socket session starts, failures log `speech.error` with `kind`, `results`, whether the connection `opened`,
+  and, when available, the handshake's `http` status, the `close` code and URLSession's error number (`net`). Scribe's
+  `reply` is a documented error type or a fixed diagnostic label (`undocumented` or `never_ready`). Its `speech.ready`
+  event includes `ms` (time waiting for readiness). Its `speech.finish` includes `commits_sent` (including retries)
+  and `commit_answers` (committed transcripts, including unasked commits). `speech.commit_unasked` identifies a commit
+  reply received without a request outstanding. VoiceKit delivers these events to the supplied `SpeechLog` callback.
 - `AppleSpeechEngine` (iOS) uses `start()` and requires on-device recognition. The app requests speech permission.
 - Keep reading segments while audio flows. If 64 are waiting unread, the next one ends the session with
   `segmentOverflow`; the ones already waiting can still be read.
 - Call `SpeechTranscript.update(segment)` for each segment to get the whole note.
-- Session failures use `SpeechEngineError` and carry no words, reply body, address or key. A refused key is
-  `credentialRejected` and a device with no network is `noNetwork`, each only when the session never connected. Any
-  other failure to connect is `connectionLost`, and so is every connection lost after it was made, whatever the cause
+- Session failures use `SpeechEngineError` and carry no words, reply body, address or key. For transport failures,
+  a refused key is `credentialRejected` and a device with no network is `noNetwork`, each only when the session
+  never connected. Any other failure to connect is `connectionLost`, and so is every connection lost after it was made, whatever the cause
   (Larry, 2026-12-02, igor2-88g.2014). Cancellation uses `CancellationError`.
 - `MicrophonePicker` (stories 054–056) lists microphones, remembers a pick and keeps it while recording. Make one
   with `SystemMicrophoneSession()` and `MicrophoneStore.defaults()` (pass your own `UserDefaults` in an extension).
