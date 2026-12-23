@@ -1,7 +1,8 @@
 import BugKitPrivateBrowsing
 import Testing
 
-// Story 090. The titles and toolbar identifiers are the ones read from the real browsers (dates in PrivateBrowsing).
+// Story 090. The Edge, Chrome, Safari and DuckDuckGo markers are the ones read from real windows, in English (dates in
+// PrivateBrowsing). Firefox's title and Safari Technology Preview's profile are assumed, not read from a real window.
 private let edge = "com.microsoft.edgemac"
 private let chrome = "com.google.Chrome"
 private let safari = "com.apple.Safari"

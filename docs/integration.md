@@ -495,6 +495,9 @@ guard !PrivateBrowsing.withholds(bundle: bundle, title: title, profile: profile)
   not recognised, so `redact` keeps its URL; use `withholds` where that would be a leak.
 - Only the listed `browsers` and their beta, dev and canary builds are checked. A browser not in the list is never
   private: add it here, with the marker read from a real window.
+- Listed does not mean verified. The markers were read from real Edge, Chrome, Safari and DuckDuckGo windows, in
+  English. Brave, Firefox and Safari Technology Preview use assumed markers, and no private window of Arc or Vivaldi has
+  been seen. A private window with another marker, or in another language, is taken for a normal one.
 
 ## VoiceKit: speech to words in an app or a keyboard
 

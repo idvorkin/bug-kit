@@ -13,9 +13,10 @@ it may be kept.
 
 **Status**:
 - `PrivateBrowsing` in the new `BugKitPrivateBrowsing` product. Host (Mac): `PrivateBrowsingTests` (both apps' cases).
-  The titles and toolbar identifiers were read from real Edge, Chrome, Safari and DuckDuckGo windows; Brave's and
-  Firefox's markers, and Safari Technology Preview's, are not checked on a real window yet. Reading the window through
-  Accessibility is each app's rung.
+  The markers were read from real Edge, Chrome, Safari and DuckDuckGo windows, in English only; Brave's and Firefox's
+  markers, and Safari Technology Preview's, are not checked on a real window yet. Arc and Vivaldi are listed, but no
+  private window of either has been seen, so theirs may go unrecognised. Reading the window through Accessibility is
+  each app's rung.
 
 **Use Case**: as the person using these Mac apps, I want private browsing kept out of all of them by the same rules, so
 that a browser's new marker is learned once and no app keeps what another holds back.

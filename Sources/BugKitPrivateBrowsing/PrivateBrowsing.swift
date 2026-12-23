@@ -6,11 +6,13 @@ import Foundation
 public enum PrivateBrowsing {
   /// What the browsers put at the end of a private window's title, as Accessibility reads it.
   /// Seen 2026-11-21: Edge "Example Domain - Microsoft Edge (InPrivate)", Chrome "… - Google Chrome (Incognito)".
-  /// Not seen: Brave's "(Private)" and Firefox's "Private Browsing". Safari marks its windows differently: see
-  /// `safariProfile(toolbarIdentifier:)`.
+  /// Not seen: Brave's "(Private)" and Firefox's "Private Browsing", nor any private window of Arc or Vivaldi, so
+  /// theirs may go unrecognised. Safari marks its windows differently: see `safariProfile(toolbarIdentifier:)`.
+  /// Every marker here, and Safari's and DuckDuckGo's below, is the English one; other languages are not checked.
   public static let titleMarkers = ["(InPrivate)", "(Incognito)", "(Private)", "Private Browsing"]
 
   /// The browsers whose titles are checked, with their beta, dev and canary builds (`<id>.<channel>`).
+  /// Being listed does not mean its private windows were seen: see `titleMarkers`.
   /// Other apps are never private: a document called "Budget (Private)" keeps its title.
   public static let browsers = [
     "com.microsoft.edgemac", "com.google.Chrome", "com.brave.Browser", "org.mozilla",
