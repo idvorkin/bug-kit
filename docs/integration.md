@@ -130,10 +130,15 @@ NavigationStack { WhatsNewView(feed: whatsNew, logger: log.logger) }
 - BugKit hears iOS's shake at `UIWindow`, so a shake over a sheet, an alert or a focused text field still opens
   the report. Only the shaken window's scene opens it, so each scene can have its own `.bugReporting`. Remove any
   app-owned `ShakeDetector` or `UIWindow.motionEnded` override: two overrides collide.
-- `reporter.lastStatus` says "Problem logged. Thanks." after a save, for a status line.
+- `reporter.lastStatus` says "Problem logged. Thanks." after a save, for a status line, and "The report was not saved"
+  when bugs.jsonl did not take it. The dialog closes or empties only once the report is saved: until then it says
+  "Saving…", and when the save fails it stays open with the note and the reason, so the person can try again (bug-pqh5).
+  A custom sheet calls `await reporter.save(another:)`, which returns the outcome, or `reporter.log(another:)`, which
+  does not wait for it.
 - `reporter.onOutcome = { outcome in ... }` (and the published `reporter.lastOutcome`) says what became of the report
   (#120): `.saved(id:queued:)` once bugs.jsonl holds it (`queued` when the CloudKit delivery took it to upload; the
-  upload itself is later and not reported), `.failed(id:)` when bugs.jsonl did not take it, `.cancelled` when the
+  upload itself is later and not reported), `.failed(id:)` when bugs.jsonl did not take it (it is not uploaded then, so
+  logging the kept note again files it once), `.cancelled` when the
   dialog closed without saving or could not be shown. Show "Sent ✓" on `.saved`, not when the dialog closes. "Log it
   and another" gives one `.saved` per report. Outcomes arrive as they finish: a save is asynchronous, so a report's
   `.saved` or `.failed` can arrive after a later `.cancelled` (for example "Log it and another" then Cancel), and

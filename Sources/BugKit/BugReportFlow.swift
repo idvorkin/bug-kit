@@ -2,7 +2,8 @@ import Foundation
 
 /// The dialog's logic, apart from SwiftUI so the host tests can drive it.
 ///
-/// - "Log it" saves the note and closes the dialog.
+/// - "Log it" saves the note and closes the dialog. The dialog stays, with its words, until the report is saved
+///   (`startSaving`, then `endSaving`), so one that could not be saved loses nothing (bug-pqh5).
 /// - "Log it and another" saves the note, then opens a fresh report. Two styles, both from the apps:
 ///   - `.keepMoment` (EA #212, MM story 061): the dialog stays up with an empty note and a new `draft`, and the next
 ///     report keeps the moment that opened the dialog (its screenshot), since the dialog now covers the screen.
@@ -28,9 +29,12 @@ public struct BugReportFlow: Equatable, Sendable {
   /// "Log it and another" was tapped while dictating: the fresh report should start listening by itself.
   public private(set) var dictateNext = false
 
+  /// "Log it" was tapped and the report is being written.
+  public private(set) var isSaving = false
+
   public init() {}
 
-  public var canLog: Bool { !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+  public var canLog: Bool { !isSaving && !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
   /// Opens a fresh report. Returns false when one is already open (a second shake while typing must not wipe
   /// the note). `dialogOnScreen: false` says the open report's dialog is gone without a cancel or save (the phone
@@ -46,7 +50,27 @@ public struct BugReportFlow: Equatable, Sendable {
     draft = UUID()
     savedThisTime = 0
     screenshotDropped = false
+    isSaving = false
     return true
+  }
+
+  /// "Log it" or "Log it and another" was tapped: returns the trimmed note to save, or nil when there is nothing to
+  /// save or a save is under way. The note stays until `endSaving`.
+  public mutating func startSaving() -> String? {
+    guard isPresented, canLog else { return nil }
+    isSaving = true
+    return note.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// The save `startSaving` began has ended. Saved: the dialog closes or empties, as `log` does, and this returns
+  /// true. Not saved: it stays as it was, to try again. False too when that dialog has gone meanwhile (`draft` is the
+  /// one it had when the save began).
+  public mutating func endSaving(
+    draft: UUID, saved: Bool, another: Bool, style: AnotherStyle = .keepMoment, dictating: Bool = false
+  ) -> Bool {
+    guard isPresented, isSaving, self.draft == draft else { return false }
+    isSaving = false
+    return saved && log(another: another, style: style, dictating: dictating) != nil
   }
 
   /// "Log it" (`another: false`) or "Log it and another" (`another: true`). Returns the trimmed note to save, or
@@ -90,6 +114,7 @@ public struct BugReportFlow: Equatable, Sendable {
 
   public mutating func cancel() {
     isPresented = false
+    isSaving = false
     reopenPending = false
     dictateNext = false
     note = ""

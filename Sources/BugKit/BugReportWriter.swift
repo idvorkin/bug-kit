@@ -207,7 +207,8 @@ public struct BugReportWriter: Sendable {
     if let reason { fields["reason"] = .string(reason) }
     logger(event, fields)
     var queued = false
-    if let delivery {
+    // Not when bugs.jsonl refused it (bug-pqh5): the person logs the note again, and both would be filed.
+    if indexWritten, let delivery {
       do {
         try await delivery.enqueue(report, documents: store.documents)
         queued = true
