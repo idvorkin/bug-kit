@@ -196,6 +196,53 @@ import Testing
         == ["Read recipes from across the kitchen", "Fixes"])
   }
 
+  @Test(arguments: [
+    ("aaaaaaa1", "Search as I type (story 012)", "Search as I type", false),
+    ("aaaaaaa1", "Bigger photos (story 014)", "Bigger photos", false),
+    ("bbbbbbb2", "Search as I type (story 012)", "Search as I type", true),
+  ]) func aCommitItsStorysStatusNamesFirstIsNoFixWhateverItsTitleNames(
+    sha: String, title: String, words: String, isFix: Bool
+  ) {
+    let change = commit(sha, title, hours: 1)
+    let row = days([change])[0].rows[0]
+    #expect(row.isFixes == isFix)
+    #expect(row.parts.map(\.text) == [words])
+    #expect(WhatsNew.unsaid(touching: [change], all: [change], from: from) == (isFix ? .smallFix : nil))
+  }
+
+  @Test func aCommitNamedLaterOnAStatusLineIsAFix() {
+    let later = commit("bbbbbbb2", "Search as I type (story 012)", hours: 1)
+    let from = WhatsNew.Sources(
+      stories: WhatsNew.stories(fromMarkdown: markdown), evidence: [12: .init(commits: ["aaaaaaa1", "bbbbbbb2"])])
+    #expect(WhatsNew.unsaid(touching: [later], all: [later], from: from) == .smallFix)
+  }
+
+  @Test func aStoryBuiltBeforeAFixOnItInTheSameChangeIsNoFix() {
+    let history = [
+      commit("bbbbbbb2", "Merge pull request #40 from me/index", parents: ["0000000", "abababa2"], hours: 3),
+      commit("abababa2", "Quicker (story 014)", parents: ["ccccccc3"], hours: 2),
+      commit("ccccccc3", "Share photos (story 014)", parents: ["0000000"], hours: 1),
+      commit("0000000", "Start", hours: -900),
+    ]
+    #expect(say(days(history)) == ["2026-10-05 Quicker [Quicker]"])
+  }
+
+  @Test(arguments: [true, false]) func aMergeItsStorysStatusNamesFirstIsNoFix(touchesTheApp: Bool) {
+    let merge = commit("ccccccc3", "Merge pull request #40 from me/photos", parents: ["0000000", "ddddddd5"], hours: 3)
+    let brought = [
+      commit("ddddddd5", "Bigger photos (story 014)", parents: ["ddddddd6"], hours: 2),
+      commit("ddddddd6", "Stars line up (story 013)", parents: ["0000000"], hours: 1),
+    ]
+    let touching = (touchesTheApp ? [merge] : []) + brought
+    let history = [merge] + brought + [commit("0000000", "Start", hours: -900)]
+    #expect(
+      say(days(history, touching: Set(touching.map(\.sha))))
+        == ["2026-10-05 Stars line up [Stars line up | Bigger photos]"])
+    #expect(
+      WhatsNew.unsaid(touching: touching, all: [merge] + brought, from: from)
+        == .firstOf(parts: 2, words: "Stars line up"))
+  }
+
   @Test func theCheckSaysHowAChangeWithoutItsOwnWordsWillStand() {
     let built = commit("aaaaaaa1", "An index")
     let fix = commit("ddddddd4", "Faster search (story 012)")

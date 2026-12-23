@@ -27,7 +27,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **When:** I open *What's new*
 - **Then:**
   - I see one section per day, newest first;
-  - each change is a row, with its story and issue under it, or its number of parts ([story 100](#user-story-100));
+  - each change is a row that says what changed; one with several parts says how many and opens to them, each with its story and issue ([story 100](#user-story-100));
   - there are no status or merge lines;
   - the log has `ui` open_whats_new with the days and changes.
 
@@ -198,7 +198,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 ### User Story 101:
 
 - **Summary:** What's new starts with a few plain lines on what I can do now
-- **Status:** `WhatsNewNote`, `WhatsNew.build(…notes:)`, `scripts/whats-new.sh --notes`, `BugKitNewerBuild.notes`. Verified on the host by `WhatsNewRowsTests` and `scripts/tests/test_whats_new.py`; on a simulator (iPhone 17, iOS 27.3, 2026-12-23) with a made-up feed, at the standard and the largest text size, and in `BugKitUpdatesView`
+- **Status:** `WhatsNewNote`, `WhatsNew.build(…notes:)`, `scripts/whats-new.sh`, `BugKitNewerBuild.notes`. Verified on the host by `WhatsNewRowsTests` and `scripts/tests/test_whats_new.py`; on a simulator (iPhone 17, iOS 27.3, 2026-12-23) with a made-up feed, at the standard and the largest text size, and in `BugKitUpdatesView`
 - **Issues:** bug-hya4
 - **Spec:** [What you can do now, then one row per change](../superpowers/specs/2026-12-23-whats-new-rows-design.md)
 

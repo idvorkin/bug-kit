@@ -481,6 +481,8 @@ public enum WhatsNew {
     /// The words describe the whole story (its Summary, or the commit's own trailer), so they outlast a later fix's
     /// words on the same day.
     var whole = false
+    /// Its commit built a story: it is the first a story's Status names, or its title starts with "Story NNN".
+    var built = false
   }
 
   /// Which stories a commit changed, and in whose words (#221). In order: the commit's own "Whats-New:" line; the
@@ -496,27 +498,30 @@ public enum WhatsNew {
 
     let news = { (ids: [Int]) in ids.filter { !from.tooling.contains($0) }.sorted() }
     let listed = news(from.evidence.filter { $0.value.commits.contains { names($0, commit.sha) } }.map(\.key))
-    let built = listed.filter {
-      names(from.evidence[$0]?.commits.first ?? "", commit.sha) && from.stories[$0]?.summary.isEmpty == false
-    }
+    let built = storiesBuilt(by: commit, from)
     let title = parse(subject: subject)
     let parsed = title ?? parse(subject: subject, body: commit.body, issueStories: from.issueStories)
     let named = news([parsed?.story].compactMap { $0 })
     let ids = unique(named + listed + news(storiesOfBeads(in: commit, from)))
+    let builds = !built.isEmpty || title?.leading == true && !named.isEmpty
     let (own, issue) = ownWords(parsed?.text ?? subject, beadPrefix: from.beadPrefix)
 
     if case .words(let words) = said {
       return ids.first.map {
-        [Change(story: $0, others: Array(ids.dropFirst()), text: words, issue: parsed?.issue ?? issue, whole: true)]
+        [
+          Change(
+            story: $0, others: Array(ids.dropFirst()), text: words, issue: parsed?.issue ?? issue, whole: true,
+            built: builds)
+        ]
       } ?? []
     }
     if matches(unseenType, subject) != nil || matches(revertType, subject) != nil { return [] }
     if commit.isMerge && !mergeTitles {
-      return built.map { Change(story: $0, text: from.stories[$0]?.summary ?? "", whole: true) }
+      return built.map { Change(story: $0, text: from.stories[$0]?.summary ?? "", whole: true, built: true) }
     }
     if title == nil || named.isEmpty {
       if !built.isEmpty {
-        var lines = built.map { Change(story: $0, text: from.stories[$0]?.summary ?? "", whole: true) }
+        var lines = built.map { Change(story: $0, text: from.stories[$0]?.summary ?? "", whole: true, built: true) }
         // It also says it changes an older story: that part is only in its own words.
         if let story = named.first, !built.contains(story), !own.isEmpty {
           lines.append(Change(story: story, text: own, issue: parsed?.issue ?? issue))
@@ -534,8 +539,16 @@ public enum WhatsNew {
     return [
       Change(
         story: story, others: summary == nil ? Array(ids.dropFirst()) : [], text: text, issue: parsed?.issue ?? issue,
-        whole: summary != nil)
+        whole: summary != nil, built: builds)
     ]
+  }
+
+  /// The stories whose Status names this commit first.
+  private static func storiesBuilt(by commit: Commit, _ from: Sources) -> [Int] {
+    from.evidence.filter { id, evidence in
+      !from.tooling.contains(id) && names(evidence.commits.first ?? "", commit.sha)
+        && from.stories[id]?.summary.isEmpty == false
+    }.map(\.key).sorted()
   }
 
   /// Not a merge under a title of its own ("Search as I type (story 012)").
@@ -620,7 +633,7 @@ public enum WhatsNew {
       var parts = lines(brought, from, reportsByIssue, asMade: true)
       let said = saidWords(change, brought)
       let text = said ?? words(for: change, parts: parts, from)
-      let small = said == nil && parts.allSatisfy { $0.fix == true }
+      let small = said == nil && buildsNoStory(parts, of: [change] + brought, from)
       // The same words about the same story twice in a day are one row, the newer. A row that stays keeps the part
       // whose words it says.
       let newer = { (part: WhatsNewItem) in
@@ -713,10 +726,10 @@ public enum WhatsNew {
         let story = ([change.story] + change.others).first { !taken($0) } ?? change.story
         if let i = items.firstIndex(where: { $0.story == story }) {
           if !fixed.isEmpty { items[i].fixedReports = unique((items[i].fixedReports ?? []) + fixed) }
+          if change.built { items[i].fix = false }
           // Where a story was built, its line says what it is, not what the last fix was.
           if change.whole, whole.insert(story).inserted {
             items[i].text = change.text
-            items[i].fix = false
             if asMade { made.append(items.remove(at: i)) }
           }
           continue
@@ -725,11 +738,18 @@ public enum WhatsNew {
         made.append(
           WhatsNewItem(
             story: story, text: change.text, issue: change.issue ?? from.stories[story]?.issue, sha: commit.sha,
-            link: from.stories[story]?.link, fixedReports: fixed.isEmpty ? nil : unique(fixed), fix: !change.whole))
+            link: from.stories[story]?.link, fixedReports: fixed.isEmpty ? nil : unique(fixed), fix: !change.built))
       }
       items = asMade ? made + items : items + made
     }
     return items
+  }
+
+  /// Whether a change only changed stories that were there. A merge under git's own title gives no part, so what its
+  /// story's Status says of it is read here.
+  private static func buildsNoStory(_ parts: [WhatsNewItem], of commits: [Commit], _ from: Sources) -> Bool {
+    parts.allSatisfy { $0.fix == true }
+      && !commits.contains { $0.isMerge && !storiesBuilt(by: $0, from).isEmpty }
   }
 
   /// A change's own words for its reader: a "Whats-New:" line of its merge, else of the newest commit that has one.
@@ -794,7 +814,7 @@ public enum WhatsNew {
     let parts = lines(touching, from, [:], asMade: true)
     let merge = all.first.flatMap { $0.isMerge && !isSync($0) ? $0 : nil }
     guard let first = parts.first, saidWords(merge, touching) == nil else { return nil }
-    if parts.allSatisfy({ $0.fix == true }) { return .smallFix }
+    if buildsNoStory(parts, of: [merge].compactMap { $0 } + touching, from) { return .smallFix }
     let text = merge.flatMap { words(for: $0, parts: parts, from) } ?? first.text
     return parts.count > 1 ? .firstOf(parts: parts.count, words: text) : nil
   }

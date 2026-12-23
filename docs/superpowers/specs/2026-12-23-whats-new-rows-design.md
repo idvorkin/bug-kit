@@ -67,8 +67,9 @@ never cut.
 ## Small fixes
 
 A change is a small fix when it built no story and nobody gave it a `Whats-New:` line: all it did was change what
-existing stories already describe. A change that builds a story is one whose commit is the first on that story's Status
-line, or whose title starts with "Story 012:".
+existing stories already describe. A change that builds a story is one with a commit, or a merge, that is the first on
+that story's Status line, or a commit whose title starts with "Story 012:". A story named in brackets, or a Status line
+that names the commit later, does not make it one.
 
 A day's small fixes share one row, **Fixes**, with their number under it ("7 fixes"). It is the day's last row, is
 closed like the others, and opens to each fix in the words of its commit. A fix that deserves a row of its own gets one
@@ -113,7 +114,8 @@ A home row that was dismissed comes back once, after the update that brings this
 - A day with a file of three lines shows them first; the same day without the file shows only its rows.
 - A day of ten merged pull requests holding fifty stories shows ten rows, or fewer where some are small fixes or have
   nothing to show.
-- Every line the old list had is in some row, once.
+- Every line the old list had is in some row. It is in one row only, unless an older change that day keeps its row and
+  needs the part again ([the parts](#the-parts)).
 - A closed row, opened, shows its parts; each part opens its story. A plain row opens its story.
 - No story number shows until a row is opened.
 - The largest text size cuts no words.

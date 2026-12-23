@@ -167,7 +167,7 @@ For Apple dictation, add `NSSpeechRecognitionUsageDescription` and `NSMicrophone
      Issue-first brackets also work: `Add the panel (#12; story 007)` and
      `Fix two things (#12, #13; stories 007, 004)`. The first named story and first issue are used;
      each story still appears at most once per change.
-   - Lines for the reader go in `docs/whats-new/2026-10-06.md` (or `--notes <dir>`), one file per roll-out, named by its
+   - Lines for the reader go in `docs/whats-new/2026-10-06.md`, one file per roll-out, named by its
      day, a second that day `2026-10-06-2.md`: two to five plain lines on what they can now do, merged before the build.
      They stand at the top of their day, on the home row, and in Updates (story 101). With no file, a day has its rows.
    - Under them is one row per change (story 100): a merged pull request, or a commit made straight on the branch, on the
