@@ -17,8 +17,8 @@
 #   - one signing build at a time on this Mac: the whole run holds `lockf -k -t 900 ~/tmp/agent/locks/xcode-signing.lock`
 #     (MM mmn-af8), and inside it waits for any unlocked `xcodebuild … -allowProvisioningUpdates` (anchored pgrep);
 #   - a failed build never installs the previous bundle: success is "BUILD SUCCEEDED" in the output (EA #43);
-#   - the app installed is the commit it names: a checkout pulled, switched or edited since the run began stops it (65),
-#     before the build or after it, with nothing installed (bug-px4n);
+#   - the app installed is the commit it names: a checkout pulled, switched or edited after the commit is read
+#     (under the lock) stops it (65), before the build or after it, with nothing installed (bug-px4n);
 #   - after the installs, the installed bundle goes over the air (ota-upload.sh, in the background; never fails the run);
 #   - inside the lock, signing-guard.sh waits up to 2 minutes for Mac unlock (then exits 80, nothing built) and
 #     prevents display sleep during the build;
