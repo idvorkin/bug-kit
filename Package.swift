@@ -18,6 +18,8 @@ let package = Package(
     // The camera feed the Mac apps share (story 080): capture, a clip in its place, the quality setting, the meters.
     // Links nothing else of BugKit; the capture half is macOS and iOS, the quality and meters build anywhere.
     .library(name: "BugKitCamera", targets: ["BugKitCamera"]),
+    // Whether a browser window is private (story 090). Foundation only, links nothing else.
+    .library(name: "BugKitPrivateBrowsing", targets: ["BugKitPrivateBrowsing"]),
   ],
   targets: [
     .target(name: "BugKitKeychain"),
@@ -28,9 +30,11 @@ let package = Package(
     .target(name: "BugKitTracing", dependencies: ["CBugKitTracing"]),
     .target(name: "BugKitCameraCore"),
     .target(name: "BugKitCamera", dependencies: ["BugKitCameraCore"]),
+    .target(name: "BugKitPrivateBrowsing"),
     .testTarget(name: "BugKitTests", dependencies: ["BugKit", "BugKitKeychain"]),
     .testTarget(name: "VoiceKitTests", dependencies: ["VoiceKit"]),
     .testTarget(name: "BugKitTracingTests", dependencies: ["BugKitTracing"]),
     .testTarget(name: "BugKitCameraTests", dependencies: ["BugKitCamera", "BugKitCameraCore"]),
+    .testTarget(name: "BugKitPrivateBrowsingTests", dependencies: ["BugKitPrivateBrowsing"]),
   ]
 )

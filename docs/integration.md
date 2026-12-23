@@ -471,6 +471,34 @@ clip.start()
 - `event` receives the `camera.*` session-log lines; pass the app's own log so they land beside its other events.
 - An app's own camera rules (which camera opens first, a USB check, a bit rate for its recorder) stay in the app.
 
+## BugKitPrivateBrowsing: is this browser window private?
+
+BugKitPrivateBrowsing (`.product(name: "BugKitPrivateBrowsing", package: "bug-kit")`) holds the rules that tell a
+private browser window from a normal one (story 090). It is Foundation only and links nothing else of BugKit. The app
+reads the window through Accessibility and passes the strings in.
+
+```swift
+import BugKitPrivateBrowsing
+
+// Safari names the window's profile in its tab-group button's AXIdentifier; other browsers mark the title.
+let profile = PrivateBrowsing.isSafari(bundle: bundle)
+  ? PrivateBrowsing.safariProfile(toolbarIdentifier: tabGroupButtonIdentifier) : nil
+
+// Before storing a window: title and URL are nil when it is private.
+let kept = PrivateBrowsing.redact(bundle: bundle, title: title, url: url, profile: profile)
+
+// Before sharing what a window shows: also true for a browser window with no title.
+guard !PrivateBrowsing.withholds(bundle: bundle, title: title, profile: profile) else { return }
+```
+
+- `isPrivate` and `redact` answer for a window recognised as private. A browser window whose title could not be read is
+  not recognised, so `redact` keeps its URL; use `withholds` where that would be a leak.
+- Only the listed `browsers` and their beta, dev and canary builds are checked. A browser not in the list is never
+  private: add it here, with the marker read from a real window.
+- Listed does not mean verified. The markers were read from real Edge, Chrome, Safari and DuckDuckGo windows, in
+  English. Brave, Firefox and Safari Technology Preview use assumed markers, and no private window of Arc or Vivaldi has
+  been seen. A private window with another marker, or in another language, is taken for a normal one.
+
 ## VoiceKit: speech to words in an app or a keyboard
 
 VoiceKit is the package's second library (`.product(name: "VoiceKit", package: "bug-kit")`), with no UI and nothing
