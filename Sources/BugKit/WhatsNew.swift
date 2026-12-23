@@ -29,6 +29,9 @@ public struct WhatsNewItem: Codable, Equatable, Sendable {
     self.fixedReports = fixedReports
   }
 
+  /// One commit can give a line to several stories, so its sha alone does not name a line.
+  public var id: String { "\(sha.lowercased())/\(story)" }
+
   /// "Story 133 · #142", the small line under a change.
   public var caption: String {
     let story = String(format: "Story %03d", self.story)

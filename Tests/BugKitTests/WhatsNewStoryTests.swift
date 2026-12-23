@@ -58,6 +58,15 @@ import Testing
         == ["12 Find a recipe by its ingredients", "20 Recipes: a retry waits its turn"])
   }
 
+  @Test func theLinesOfOneCommitAreToldApart() throws {
+    let days = WhatsNew.build(
+      commits: [commit("aaaaaaa1", "Recipes: a retry waits its turn", body: "Story 020 too.")], from: sources(),
+      now: day.addingTimeInterval(86_000))
+    let feed = try #require(WhatsNewFeed.decode(JSONEncoder().encode(WhatsNewFeed(generated: "", days: days))))
+    #expect(feed.days.flatMap(\.items).map(\.sha) == ["aaaaaaa1", "aaaaaaa1"])
+    #expect(Set(feed.days.flatMap(\.items).map(\.id)).count == 2)
+  }
+
   @Test func aLaterCommitOfAStoryShowsItsOwnWords() {
     #expect(
       lines([commit("bbbbbbb2c", "fix(find): two words match both (my-app-zzzz)")]) == ["12 Two words match both"])

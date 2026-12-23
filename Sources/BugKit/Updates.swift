@@ -232,7 +232,7 @@ public enum BugKitUpdates {
       var seen = Set<String>()
       let added = items.filter { item in
         let sha = item.sha.lowercased()
-        guard !known.contains(where: { sameCommit($0, sha) }), seen.insert(sha).inserted else { return false }
+        guard !known.contains(where: { sameCommit($0, sha) }), seen.insert(item.id).inserted else { return false }
         return true
       }
       return BugKitNewerBuild(build: build, added: added)

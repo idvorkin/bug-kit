@@ -138,7 +138,7 @@
             if entry.added.isEmpty {
               Text("No story changes listed.").font(.caption).foregroundStyle(.secondary)
             } else {
-              ForEach(entry.added, id: \.sha) { item in
+              ForEach(entry.added, id: \.id) { item in
                 VStack(alignment: .leading, spacing: 1) {
                   Text("• " + item.text).font(.subheadline)
                   Text(item.caption).font(.caption2).foregroundStyle(.secondary)
