@@ -1,7 +1,7 @@
 # What's new finds a change's story, and says when it can't
 
 [#221](https://github.com/idvorkin/bug-kit/issues/221), bead bug-pmpn. Stories
-[032 and 060](../../stories/04-whats-new.md).
+[032 and 039](../../stories/04-whats-new.md).
 
 ## Summary
 
@@ -61,4 +61,4 @@ or one from a source archive, must not fail over a sentence.
 
 ## Acceptance criteria
 
-The scenarios of stories 032 and 060.
+The scenarios of stories 032 and 039.

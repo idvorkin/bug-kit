@@ -112,7 +112,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 ---
 
-### User Story 060:
+### User Story 039:
 
 - **Summary:** A change to the app that What's new would not mention is named before it ships
 - **From:** [#221](https://github.com/idvorkin/bug-kit/issues/221)

@@ -186,7 +186,7 @@ For Apple dictation, add `NSSpeechRecognitionUsageDescription` and `NSMicrophone
      Other Markdown files with no story headings are ignored. `--stories` takes a directory.
    - Without git history it writes an empty feed and never fails the build.
    - `whats-new.sh --check origin/main..HEAD`, with the same `--path` and `--tooling`, fails when a branch changes the
-     app and What's new would not mention it (story 060). Run it in the app's tests, and over
+     app and What's new would not mention it (story 039). Run it in the app's tests, and over
      `<last installed commit>..HEAD` with `--each-merge` before an install; never in the build phase. Exit 0 is fine,
      1 names the commits, 3 means it could not tell. It needs scripts version 2 (`bugkit-scripts.sh --min 2`).
    - `--fixed-reports` adds "Fixed in this build". The script reads the repo's issues with one `gh issue list`
