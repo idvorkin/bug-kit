@@ -185,12 +185,14 @@ Part of the [BugKit stories](README.md).
 
 - **Summary:** A crash comes back with the logs (technical)
 - **From:** EA story 036, #87; CG story 144, 509da33
-- **Issues:** #131
+- **Issues:** #131, bug-kn75
 - **Status:**
   - `CrashReports`. The announce-once is verified on the host by `crashFilesAreAnnouncedOnceThenRenamed`.
   - The MetricKit subscriber and the signal and exception handlers are verified by typecheck and build.
   - `scripts/symbolicate.sh` (EA's, generalized). It is verified on the host by `scripts/tests/test_symbolicate.py`
     against a real arm64 binary and its dSYM. That test found that the older `atos -l 0x0` recipe never resolved.
+  - bug-kn75: an app whose binary name has a space gets its symbols too, verified on the host by
+    `test_an_app_name_with_a_space_still_gets_symbols`.
   - A real crash in a BugKit app is still to come.
   - On the simulator a crash ends at its file, with no system report and so no Mac "quit unexpectedly" dialog (#131).
     The host keeps the system report, verified by `aHostCrashStillReachesTheSystemReport`; the simulator side is
