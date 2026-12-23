@@ -11,6 +11,12 @@ private struct Delivery: BugReportDelivery {
   func enqueue(_ report: BugReport, documents: URL) async throws { if fails { throw Refused() } }
 }
 
+/// Remembers what it was asked to upload.
+private actor Uploads: BugReportDelivery {
+  private(set) var ids: [UUID] = []
+  func enqueue(_ report: BugReport, documents: URL) async throws { ids.append(report.id) }
+}
+
 private let info = BugAppInfo(
   app: "Demo", bundle: "com.example.demo", build: "1.0 (1)", commit: "abc1234", device: "iPhone18,1")
 
@@ -59,5 +65,20 @@ private func save(_ writer: BugReportWriter) async -> (report: BugReport, indexW
     #expect(saved.outcome == .failed(id: saved.report.id))
     #expect(!saved.outcome.isSaved)
     #expect(!BugReportOutcome.cancelled.isSaved)
+  }
+
+  // bug-pqh5: the person keeps the note and logs it again, so an upload of the failed one would be filed twice.
+  @Test func aReportBugsJsonlDidNotTakeIsNotUploaded() async throws {
+    let docs = try folder("failed-upload")
+    let store = BugStore(documents: docs)
+    try FileManager.default.createSymbolicLink(
+      at: store.index, withDestinationURL: docs.appendingPathComponent("missing/bugs.jsonl"))
+    let uploads = Uploads()
+    let writer = BugReportWriter(store: store, info: info, logger: { _, _ in }, delivery: uploads)
+    #expect(await !save(writer).outcome.isSaved)
+    #expect(await uploads.ids.isEmpty)
+    try FileManager.default.removeItem(at: store.index)
+    let again = await save(writer)
+    #expect(await uploads.ids == [again.report.id])
   }
 }
