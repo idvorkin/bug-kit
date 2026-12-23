@@ -553,8 +553,9 @@ try await reader.value
   `api.deepgram.com` using the `token` or `bearer` subprotocol.
 - `ScribeSpeechEngine` (stories 057, 058) is ElevenLabs' Scribe v3 Live. Give each `start` a new
   `.accessToken`: a single-use `realtime_scribe` token your server makes. An `.apiKey` throws `missingCredential`
-  before connecting. After obtaining the token, `start` waits up to ten seconds for the service to be ready,
-  so open the microphone after it. It asks for zero retention (`enable_logging=false`), which ElevenLabs grants to
+  before connecting. After obtaining the token, `start` waits up to ten seconds for the service to be ready.
+  A readiness timeout throws `connectionLost`. Open the microphone after a successful `start`.
+  It asks for zero retention (`enable_logging=false`), which ElevenLabs grants to
   enterprise accounts only: `speech.retention` with `zero: false` in the log means it was not given, so tell people the
   service may keep the sound. It always requests `scribe_v3_live` in English; its words carry no times and segment
   starts identify successive stretches. It commits every 25 seconds of submitted sound. Stop commits any new sound

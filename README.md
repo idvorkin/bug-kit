@@ -332,7 +332,7 @@ for script in scripts/*.sh; do bash -n "$script"; done
 
 On Linux, `just test-linux` (`scripts/test-linux.sh` says what it needs) runs the host tests that need no Apple framework, then cross-builds the package and its tests for macOS, iOS and the simulator with a Darwin Swift SDK. It does not replace `swift test` on the Mac.
 
-Swift tests cover storage, concurrent writes, report flow, dictation merging and the dictation controller, logs, crashes, What's new, VoiceKit's speech engine and microphone picker, tracing, BugKitCamera's quality choice, rate meter and clip playback, and BugKitPrivateBrowsing's rules. Python tests cover listener parsing, deduplication, independent crash discovery, evidence retries, doctor/status JSON and deployment commands with fake tools.
+Swift tests cover storage, concurrent writes, report flow, dictation merging and the dictation controller, logs, crashes, What's new, VoiceKit's speech engines and microphone picker, the BugKitVoice dictation adapter, tracing, BugKitCamera's quality choice, rate meter and clip playback, and BugKitPrivateBrowsing's rules. Python tests cover listener parsing, deduplication, independent crash discovery, evidence retries, doctor/status JSON and deployment commands with fake tools.
 
 With XcodeGen and a selected iOS simulator, run `scripts/test-ios-diagnostics.sh <simulator-udid>` to check accessibility redaction, traversal limits and control capture. With `xcbeautify` installed (`brew install xcbeautify`) the console shows its summary; without it, the raw output. The whole xcodebuild output is kept in `DerivedData/BugKitDiagnostics/test.log` (or `$BUG_KIT_TEST_LOG`), and the exit status is xcodebuild's.
 
@@ -342,10 +342,12 @@ Host tests do not exercise the iOS UI. Typecheck it with an installed iOS SDK:
 modules="$(mktemp -d)"
 xcrun --sdk iphoneos swiftc -emit-module -module-name BugKitKeychain -swift-version 6 -target arm64-apple-ios17.0 \
   -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -emit-module-path "$modules/BugKitKeychain.swiftmodule" Sources/BugKitKeychain/*.swift
+xcrun --sdk iphoneos swiftc -emit-module -module-name BugKit -swift-version 6 -target arm64-apple-ios17.0 \
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -I "$modules" -emit-module-path "$modules/BugKit.swiftmodule" Sources/BugKit/*.swift
+xcrun --sdk iphoneos swiftc -emit-module -module-name VoiceKit -swift-version 6 -application-extension -target arm64-apple-ios17.0 \
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -emit-module-path "$modules/VoiceKit.swiftmodule" Sources/VoiceKit/*.swift
 xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -target arm64-apple-ios17.0 \
-  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -I "$modules" Sources/BugKit/*.swift
-xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -application-extension -target arm64-apple-ios17.0 \
-  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" Sources/VoiceKit/*.swift
+  -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -I "$modules" Sources/BugKitVoice/*.swift
 bash scripts/check-tracing.sh  # BugKitTracing: builds for an extension, and refuses text made at run time
 ```
 

@@ -82,4 +82,4 @@ Never the service's own text, a close reason, an address, a token or words.
   socket to close. Cancelling while waiting for readiness also awaits that cleanup.
 - With a real local connection that refuses or drops, neither the error, the log nor the dictation's copyable state
   holds the token, the address or the server's text.
-- An app's own reason for having no token reaches the person unchanged.
+- Through the `BugKitVoice` adapter, an app's own reason for having no token reaches the person unchanged.
