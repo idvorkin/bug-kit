@@ -162,6 +162,28 @@ private let mb = 1_000_000
   #expect(try Data(contentsOf: f.documents.appendingPathComponent("logs/run.jsonl")) == log)
 }
 
+@Test func aSessionLogOverTheLimitWithTheStateFilesKeepsTheScreenshot() async throws {
+  let f = TrimFixture(); defer { f.clean() }
+  let (_, sent) = try await f.send(
+    ["logs/run.jsonl": 19_800_000, "bugs/sample/accessibility.json": 500_000, "bugs/sample/screen.png": mb],
+    log: "logs/run.jsonl")
+  let payload = try #require(sent)
+  #expect(
+    Set(payload.files.keys) == ["logs/run.jsonl", "bugs/sample/accessibility.json", "bugs/sample/screen.png"])
+  #expect(
+    payload.report.context["not_uploaded"]
+      == .object(["logs/run.jsonl": ["bytes": 19_800_000, "kept_end_bytes": 18_500_000]]))
+}
+
+@Test func bigStateFilesLeaveTheSessionLogLessThanHalf() async throws {
+  let f = TrimFixture(); defer { f.clean() }
+  let (_, sent) = try await f.send(
+    ["logs/run.jsonl": 19 * mb, "bugs/sample/state.json": 15 * mb], log: "logs/run.jsonl")
+  let payload = try #require(sent)
+  #expect(payload.files["bugs/sample/state.json"]?.count == 15 * mb)
+  #expect(payload.files["logs/run.jsonl"]?.count == 5 * mb)
+}
+
 @Test func theStateAndReportFilesAreNeverLeftOut() async throws {
   let f = TrimFixture(); defer { f.clean() }
   let (_, sent) = try await f.send([

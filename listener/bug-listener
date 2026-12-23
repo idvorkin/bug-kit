@@ -428,8 +428,12 @@ def tilde(p: Path) -> str:
     return "~/" + str(p.relative_to(HOME)) if p.is_relative_to(HOME) else str(p)
 
 
-def megabytes(size: Any) -> str:
-    return f"{size / 1e6:.1f} MB" if isinstance(size, (int, float)) else "size unknown"
+def file_size(size: Any) -> str:
+    if not isinstance(size, (int, float)):
+        return "size unknown"
+    if size < 1000:
+        return f"{size} bytes"
+    return f"{int(size // 1000)} kB" if size < 1e6 else f"{size / 1e6:.1f} MB"
 
 
 def issue_body(rec: dict, key: str, dev: dict, a: dict, local: Path) -> str:
@@ -449,10 +453,11 @@ def issue_body(rec: dict, key: str, dev: dict, a: dict, local: Path) -> str:
         rows.append(("File", f"`{tilde(local / f)}` on the Mac"))
     for path, was in left_out(rec).items():
         was = was if isinstance(was, dict) else {}
-        end = f"; the last {megabytes(was['kept_end_bytes'])} came" if "kept_end_bytes" in was else ""
-        rows.append(("Not uploaded", f"`{path}` ({megabytes(was.get('bytes'))}{end})"))
+        end = f"; the last {file_size(was['kept_end_bytes'])} came" if "kept_end_bytes" in was else ""
+        rows.append(("Not uploaded", f"`{path}` ({file_size(was.get('bytes'))}{end})"))
     if left_out(rec):
-        rows.append(("Complete", "no: the files not uploaded are still on the device; the next device pull adds them"))
+        rows.append(("Complete", "no: the files not uploaded are missing from this copy and still on the device. They may come later: "
+                     "when the listener next pulls it, over the cable or the network, it comments here. Wait for that, or pull the device."))
     context = {k: v for k, v in (rec.get("context") or {}).items() if k != "not_uploaded"}
     context.update({k: v for k, v in rec.items() if k not in FIXED})  # older lines keep context at the top level
     rows += [(k, v) for k, v in sorted(context.items())]
@@ -799,16 +804,35 @@ def pending(entry: dict, rec: dict, reason: str, a: dict, dev: dict) -> None:
                         "first_seen": first, "last_attempt": now()}
 
 
+def hand_over(a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Optional[str], extra: dict) -> None:
+    """Appends the report's inbox line with the `extra` fields, and notifies unless it only `completes` an earlier one."""
+    with INBOX.open("a") as f:
+        f.write(json.dumps({"t": now(), "app": a["name"], "bundle": a["bundle"], "repo": a.get("repo"), "device": dev["dir"],
+                            "key": key, "kind": rec.get("kind", "report"), "reported_at": rec.get("reported_at"),
+                            "note": rec.get("note"), "tracker": a["tracker"]["kind"], "ref": ref,
+                            "dir": str(local), **extra}, ensure_ascii=False) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    log("inbox", key=key, app=a["name"], device=dev["dir"], ref=ref)
+    if not extra.get("completes"):
+        notify(f"{'Seen again' if extra.get('seen_again') else 'Bug'}: {a['name']}",
+               f"{title_of(rec)} ({dev['type']}) {ref or ''}".strip() + (f" ({extra['filing']})" if extra.get("filing") else ""))
+
+
 def deliver(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: dict,
             keys_field: str, seen: dict, summary: dict, key: Optional[str] = None) -> bool:
     key = key or rec["id"]
     receipt = a["bundle"] + ":" + key
     prior = seen.get("_deliveries", {}).get(receipt)
     noted_before = receipt in seen.get("_creating", {})
+    owed = owed_field(left_out(rec))
     if prior is None and rec.get("id") and not DRY:
         # bug-xkni: the create can go through although it fails or the listener is stopped. Noted before it, because an
         # issue somebody else filed wakes nobody, except after our own failed create of the same report.
-        seen.setdefault("_creating", {})[receipt] = now()
+        # The files an earlier attempt's copy came without stay in the note: that attempt may have made the issue.
+        noted = seen.setdefault("_creating", {}).get(receipt)
+        seen["_creating"][receipt] = {**owed_field(noted.get("not_uploaded") if isinstance(noted, dict) else None),
+                                      "t": now(), **owed}
         save_seen(seen)
     outcome, ref = ("already_filed", prior.get("ref")) if prior is not None else filer.file(a, rec, key, dev, local)
     log("file", key=key, outcome=outcome, ref=ref, tracker=a["tracker"]["kind"], app=a["name"], device=dev["dir"])
@@ -828,26 +852,15 @@ def deliver(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: dic
     if outcome == "seen_again":
         summary["seen_again"] += 1
     filing = {"filing": prior["filing"]} if prior and prior.get("filing") else {}
-    owed = owed_field(left_out(rec))
     if not DRY:
         if rec.get("id"):
             seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": False, **filing, **owed}
             seen.get("_creating", {}).pop(receipt, None)
             pending(entry, {**rec, "id": key}, "inbox", a, dev)
             save_seen(seen)  # retain tracker acknowledgement even when the inbox append fails
-        with INBOX.open("a") as f:
-            f.write(json.dumps({"t": now(), "app": a["name"], "bundle": a["bundle"], "repo": a.get("repo"), "device": dev["dir"],
-                                "key": key, "kind": rec.get("kind", "report"), "reported_at": rec.get("reported_at"),
-                                "note": rec.get("note"), "tracker": a["tracker"]["kind"], "ref": ref,
-                                "dir": str(local), **({"seen_again": True} if outcome == "seen_again" else {}), **filing, **owed},
-                               ensure_ascii=False) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
+        hand_over(a, rec, dev, local, key, ref, {**({"seen_again": True} if outcome == "seen_again" else {}), **filing, **owed})
         if rec.get("id"):
             seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": True, **owed}
-        log("inbox", key=key, app=a["name"], device=dev["dir"], ref=ref)
-        notify(f"{'Seen again' if outcome == 'seen_again' else 'Bug'}: {a['name']}",
-               f"{title_of(rec)} ({dev['type']}) {ref or ''}".strip() + (f" ({filing['filing']})" if filing else ""))
     entry[keys_field].append(key)
     entry.setdefault("pending", {}).pop(key, None)
     save_seen(seen)
@@ -862,9 +875,11 @@ def owed_files(seen: dict, a: dict, key: str) -> dict:
 def complete(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: dict, seen: dict, summary: dict,
              key: str) -> None:
     """bug-b1lc: the device's own copy of a report whose CloudKit copy came incomplete is on the Mac. Says so on the
-    same issue and in one inbox line with `completes`; nothing is filed again."""
+    same issue and in one inbox line: the report's ordinary one if that was never written, else one with `completes`.
+    Nothing is filed again."""
     receipt = a["bundle"] + ":" + key
-    ref, files = seen["_deliveries"][receipt].get("ref"), owed_files(seen, a, key)
+    prior, files = seen["_deliveries"][receipt], owed_files(seen, a, key)
+    ref = prior.get("ref")
     if DRY:
         print(f"  WOULD COMPLETE {a['name']} / {dev['dir']} {key} on {ref}", flush=True)
         return
@@ -873,17 +888,12 @@ def complete(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: di
         pending(entry, {**rec, "id": key}, "tracker", a, dev)
         save_seen(seen)
         return
-    with INBOX.open("a") as f:
-        f.write(json.dumps({"t": now(), "app": a["name"], "bundle": a["bundle"], "repo": a.get("repo"),
-                            "device": dev["dir"], "key": key, "kind": rec.get("kind", "report"),
-                            "reported_at": rec.get("reported_at"), "note": rec.get("note"),
-                            "tracker": a["tracker"]["kind"], "ref": ref, "dir": str(local), "completes": True},
-                           ensure_ascii=False) + "\n")
-        f.flush()
-        os.fsync(f.fileno())
+    filing = {"filing": prior["filing"]} if prior.get("filing") else {}
+    hand_over(a, rec, dev, local, key, ref, {"completes": True} if prior.get("inbox") else filing)
     seen["_deliveries"][receipt] = {"ref": ref, "inbox": True}
     summary["completed"] += 1
-    entry["keys"].append(key)
+    if key not in entry["keys"]:
+        entry["keys"].append(key)
     entry.setdefault("pending", {}).pop(key, None)
     log("completed", key=key, app=a["name"], device=dev["dir"], ref=ref, files=len(files))
     save_seen(seen)
@@ -905,9 +915,10 @@ def already_filed(filer: Filer, a: dict, rec: dict, dev: dict, entry: dict, keys
             and filer.has_own_marker(a, rec)):
         # bug-xkni: an issue somebody else filed wakes nobody, except after our own failed create of the same report:
         # that create may have made it. Keep its receipt; deliver writes the inbox line, which says so.
-        del seen["_creating"][receipt]
+        noted = seen["_creating"].pop(receipt)  # a plain time in notes from before bug-b1lc
+        owed = noted.get("not_uploaded") if isinstance(noted, dict) else left_out(rec)
         seen.setdefault("_deliveries", {})[receipt] = {
-            "ref": stop[1], "inbox": False, "filing": POSSIBLY_OTHERS, **owed_field(left_out(rec))}
+            "ref": stop[1], "inbox": False, "filing": POSSIBLY_OTHERS, **owed_field(owed)}
         save_seen(seen)
         return False
     if stop[0] == "error":
@@ -974,7 +985,7 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
     entry = seen.setdefault(pair, {"since": now()})
     first = "keys" not in entry
     known = set(entry.get("keys", []))
-    fresh = dict((k, r) for k, r in reports if k not in known)
+    fresh = dict((k, r) for k, r in reports if k not in known or owed_files(seen, a, k))
     log("index", reports=len(reports), new=len(fresh), first_contact=first, **ctx)
     if first and not backfill:
         # Baseline only what is already filed (#65): a report the app's own filer never filed is filed now, the
@@ -1012,7 +1023,7 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
     for key, rec in fresh.items():
         summary["new"] += 1
         log("report", key=key, reported_at=rec.get("reported_at"), title=title_of(rec), **ctx)
-        owed = bool(owed_files(seen, a, key))
+        owed = owed_files(seen, a, key)
         if not owed and dev.get("type") == "Mac" and filed_by_app(a, rec, dev, entry, seen, summary, key):
             continue
         if not owed and already_filed(filer, a, rec, dev, entry, "keys", seen, summary, key):
@@ -1029,7 +1040,7 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
             log("evidence_pending", key=key, **ctx)
             save_seen(seen)
             continue
-        if owed:
+        if owed_files(seen, a, key):
             complete(filer, a, rec, dev, local, entry, seen, summary, key)
         else:
             deliver(filer, a, rec, dev, local, entry, "keys", seen, summary, key)

@@ -522,22 +522,26 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Then:**
   - it goes without its biggest files, as few as bring it under the limit;
   - it names each file left out and how big it is, and so do the issue and the inbox line;
+  - the issue says these files are still on the device and may come with a later pull, so a fixer can wait or pull;
   - the note, the context and the state files (`report.json`, `state.json`, `interactions.jsonl`,
     `accessibility.json`) always go;
   - the report on the device is unchanged and complete, and is not pruned after 30 days as a whole uploaded one is.
 
 - **Scenario:** The session log is the problem
-- **Given:** leaving out every other file is not enough, or the log is over the limit by itself
+- **Given:** leaving out every other file is not enough, or the log is over the limit with only the state files
 - **When:** the report is uploaded
 - **Then:** the end of the log goes, from the start of a line, as much as fits beside the small files; the report says
   how big the whole log is and how much of its end came.
 
 - **Scenario:** The device is in reach again
 - **Given:** the listener filed the incomplete copy from iCloud
-- **When:** it next pulls that device, over the cable or the network, even if it never met the device before
+- **When:** it next pulls that device, over the cable or the network, even if it never met the device before, or met it
+  before the iCloud copy came
 - **Then:**
   - the whole report is copied to the Mac;
   - the same issue gets one comment naming the files that came, and the inbox one line with `completes: true`;
+  - when the report's ordinary inbox line was never written (the create timed out, or the inbox or the iCloud copy
+    failed), that line and its notification come instead;
   - no second issue is filed, and later polls do nothing more;
   - when a file can't be copied or the comment fails, the next poll tries again.
 

@@ -84,11 +84,14 @@ struct CloudReportPayload: Codable, Sendable {
 
   private static func fitting(_ sizes: [String: Int], log: String?) throws -> [String: Part] {
     var kept = sizes
-    // A log over the limit by itself is cut whatever else goes: then it needs only half, and small files stay too.
-    if let log, let size = kept[log], size > maxFileBytes { kept[log] = maxFileBytes / 2 }
+    let others = sizes.filter { $0.key != log }
+    let optional = others.filter { !stateFiles.contains(($0.key as NSString).lastPathComponent) }
+    let state = others.values.reduce(0, +) - optional.values.reduce(0, +)
+    // A log over the limit with only the state files is cut whatever else goes: then it needs only half, and small
+    // files stay too.
+    if let log, let size = kept[log], size + state > maxFileBytes { kept[log] = min(size, maxFileBytes / 2) }
     var total = kept.values.reduce(0, +)
-    let biggestFirst = sizes.filter { $0.key != log && !stateFiles.contains(($0.key as NSString).lastPathComponent) }
-      .sorted { ($0.value, $1.key) > ($1.value, $0.key) }
+    let biggestFirst = optional.sorted { ($0.value, $1.key) > ($1.value, $0.key) }
     for (path, size) in biggestFirst where total > maxFileBytes || kept.count > maxFiles {
       kept[path] = nil
       total -= size
