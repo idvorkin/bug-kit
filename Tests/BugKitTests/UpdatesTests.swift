@@ -53,6 +53,19 @@ private let index = CockpitBuildIndex(builds: [
   #expect(newer[0].build.installURL?.scheme == "itms-services")
 }
 
+@Test func aCommitThatBuiltTwoStoriesAddsALineForEach() {
+  let both = feed([item(12, "cccc3333"), item(13, "cccc3333"), item(12, "CCCC3333"), item(1, "aaaa1111")])
+  let index = CockpitBuildIndex(builds: [
+    build("app-cccc3333", sha: "cccc3333", at: "2026-11-30T12:00:00Z", changes: both),
+    build("app-aaaa1111", sha: "aaaa1111", at: "2026-11-28T12:00:00Z", changes: ownFeed),
+  ])
+  let running = BugKitRunningBuild(bundleID: bundle, commit: "aaaa1111", feed: ownFeed)
+  guard case .behind(let newer) = BugKitUpdates.status(running: running, index: index) else {
+    Issue.record("expected behind"); return
+  }
+  #expect(newer.map { $0.added.map(\.story) } == [[12, 13]])
+}
+
 @Test func upToDateWhenTheNewestListedBuildIsThisCommit() {
   let running = BugKitRunningBuild(bundleID: bundle, commit: "cccc3333", feed: nil)
   #expect(BugKitUpdates.status(running: running, index: index) == .upToDate(index.builds[0]))

@@ -132,7 +132,7 @@ extension WhatsNewFeed {
         if let days = feed?.days, !days.isEmpty {
           ForEach(days, id: \.day) { day in
             Section(WhatsNew.label(day: day.day, style: .long)) {
-              ForEach(day.items, id: \.sha) { item in
+              ForEach(day.items, id: \.id) { item in
                 if let link = item.link.flatMap(URL.init(string:)) {
                   Button {
                     logger(

@@ -167,8 +167,17 @@ For Apple dictation, add `NSSpeechRecognitionUsageDescription` and `NSMicrophone
      Issue-first brackets also work: `Add the panel (#12; story 007)` and
      `Fix two things (#12, #13; stories 007, 004)`. The first named story and first issue are used;
      each story still appears at most once per day.
-   - A subject that starts with "Story NNN:" shows its story's Summary. Any other shows its own words as a sentence:
-     a conventional-commit prefix (`feat(widgets):`, `fix:`) and a bead id at the end (`(bead my-app-slpk)`, or
+   - It also counts when a story's Status line names the commit, or a story's Issues or Status line lists the bead in
+     the commit's title or message (#221); beads are known only when `.beads/metadata.json` names the prefix. The first
+     commit a Status names built the story, so it shows the story's Summary, unless its title names a story; a later one
+     shows its own words. A Status commit that is no longer in history is passed over.
+   - Left out: commits typed `test`, `docs`, `refactor`, `chore`, `build`, `ci` or `style`, and reverts, unless they
+     carry a `Whats-New: <words>` line (below). Give `--path` more than once to say what the app is
+     (`--path app --path ':(exclude)app/Tests'`), and `--tooling 09-tooling.md` for a story file about building and testing.
+   - A line `Whats-New: <words>` in the message of a commit that reaches a story gives the words to show;
+     `Whats-New: none` leaves the commit out.
+   - A subject that starts with "Story NNN:" shows its story's Summary. Other words taken from a subject become
+     a sentence: a conventional-commit prefix (`feat(widgets):`, `fix:`) and a bead id at the end (`(bead my-app-slpk)`, or
      `(my-app-slpk)` when `.beads/metadata.json` names the prefix) are left out. An area label (`Chat: …`) stays.
      A bracket at the end that holds a bead id among issues and stories (`(#12, my-app-slpk, story 007)`) is left out
      whole; its first issue becomes the change's issue when the subject gives no other. `(#12, #13)` alone stays.
@@ -177,6 +186,10 @@ For Apple dictation, add `NSSpeechRecognitionUsageDescription` and `NSMicrophone
      `### User Story NNN:` heading in that file and links to `stories.md#user-story-NNN`.
      Other Markdown files with no story headings are ignored. `--stories` takes a directory.
    - Without git history it writes an empty feed and never fails the build.
+   - `whats-new.sh --check origin/main..HEAD`, with the same `--path` and `--tooling`, fails when a branch changes the
+     app and What's new would not mention it (story 039). Run it in the app's tests, and over
+     `<last installed commit>..HEAD` with `--each-merge` before an install; never in the build phase. Exit 0 is fine,
+     1 names the commits, 3 means it could not tell. It needs scripts version 2 (`bugkit-scripts.sh --min 2`).
    - `--fixed-reports` adds "Fixed in this build". The script reads the repo's issues with one `gh issue list`
      (20 s cap). A change whose commit closes an issue (`Fixes #12`) then carries that issue's bug-report ids
      (`<!-- bug-id:… -->`, which bug-listener writes). On the device, pass the reports to the views and each one

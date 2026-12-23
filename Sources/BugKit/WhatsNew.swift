@@ -1,4 +1,4 @@
-//  What's new, by day (CG story 148, #165, #232, #246): an app's story commits over the last month, made at build
+//  What's new, by day (CG story 148, #165, #232, #246, #221): an app's story commits over the last month, made at build
 //  time from `git log` and the stories' own summaries, each change linking to its story. Foundation only and
 //  self-contained: scripts/whats-new.sh compiles this file with plain swiftc for the app's build phase, and the app
 //  decodes what it wrote (`WhatsNewFeed.decode`). WhatsNewView (iOS) shows it.
@@ -28,6 +28,9 @@ public struct WhatsNewItem: Codable, Equatable, Sendable {
     self.link = link
     self.fixedReports = fixedReports
   }
+
+  /// One commit can give a line to several stories, so its sha alone does not name a line.
+  public var id: String { "\(sha.lowercased())/\(story)" }
 
   /// "Story 133 · #142", the small line under a change.
   public var caption: String {
@@ -78,12 +81,15 @@ public enum WhatsNew {
     public var subject: String
     /// The message under the subject, where a commit may name its story instead (#246).
     public var body: String
+    /// It has more than one parent.
+    public var isMerge: Bool
 
-    public init(sha: String, date: Date, subject: String, body: String = "") {
+    public init(sha: String, date: Date, subject: String, body: String = "", isMerge: Bool = false) {
       self.sha = sha
       self.date = date
       self.subject = subject
       self.body = body
+      self.isMerge = isMerge
     }
   }
 
@@ -104,15 +110,19 @@ public enum WhatsNew {
   /// A heading "### User Story 096:" is the anchor `user-story-096` on GitHub; links are `<baseURL><file>#user-story-NNN`,
   /// with `baseURL` such as `https://github.com/<owner>/<repo>/blob/main/docs/stories/`.
 
-  /// The `git log --format='%h%x1f%cI%x1f%s%x1f%b%x1e'` text → commits. Unit separators between the fields and a
-  /// record separator after each commit, since a subject or a message can hold any other character (#246).
+  /// The `git log --format='%h%x1f%cI%x1f%s%x1f%b%x1f%p%x1e'` text → commits. Unit separators between the fields and a
+  /// record separator after each commit, since a subject or a message can hold any other character (#246). The parents
+  /// (%p) can be left out: a merge is then known only by git's own title for it.
   public static func commits(fromLog log: String) -> [Commit] {
     let iso = ISO8601DateFormatter()
     return log.split(separator: "\u{1e}").compactMap { record -> Commit? in
       let f = record.trimmingCharacters(in: .whitespacesAndNewlines)
-        .split(separator: "\u{1f}", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+        .split(separator: "\u{1f}", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
       guard f.count >= 3, let date = iso.date(from: f[1]) else { return nil }
-      return Commit(sha: f[0], date: date, subject: f[2], body: f.count > 3 ? f[3] : "")
+      return Commit(
+        sha: f[0], date: date, subject: f[2],
+        body: f.count > 3 ? f[3].trimmingCharacters(in: .whitespacesAndNewlines) : "",
+        isMerge: f.count > 4 && f[4].contains(" "))
     }
   }
 
@@ -125,10 +135,53 @@ public enum WhatsNew {
     public var leading: Bool
   }
 
+  /// What a story records about its own work (#221): the commits its Status line names, in the order it names them,
+  /// and the beads its Issues and Status lines name.
+  public struct Evidence: Equatable, Sendable {
+    public var commits: [String]
+    public var beads: Set<String>
+
+    public init(commits: [String] = [], beads: Set<String> = []) {
+      self.commits = commits
+      self.beads = beads
+    }
+  }
+
+  /// Everything the stories say, read once and used for every commit.
+  public struct Sources: Sendable {
+    public var stories: [Int: Story]
+    public var issueStories: [Int: Int]
+    public var evidence: [Int: Evidence]
+    /// Stories about building and testing the app, never news.
+    public var tooling: Set<Int>
+    /// The repo's own bead prefix ("my-app"), so an id that ends a subject without the word "bead" is known as one.
+    public var beadPrefix: String?
+
+    public init(
+      stories: [Int: Story] = [:], issueStories: [Int: Int] = [:], evidence: [Int: Evidence] = [:],
+      tooling: Set<Int> = [], beadPrefix: String? = nil
+    ) {
+      self.stories = stories
+      self.issueStories = issueStories
+      self.evidence = evidence
+      self.tooling = tooling
+      self.beadPrefix = beadPrefix
+    }
+  }
+
   // MARK: Subjects
 
+  /// The titles git and GitHub give a merge: "Merge branch 'find'", "Merge pull request #9 from …".
+  private static let mergeTitle = #"Merge (?:(?:(?:remote-tracking )?branch(?:es)?|tags?|commits?) '|pull request #)"#
+  /// "Story 012 Status names aaaaaaa1", "Stories 012 and 013: status for aaaaaaa1"; not "Story 012: Status bar …".
+  private static let statusNote =
+    #"(?:Story\s+\d+\s*:?|Stories\s+\d[^:]*:)\s*[Ss]tatus(?:\s+names\b|:?\s+(?:for\s+)?(?=[a-f]*[0-9])[0-9a-f]{7,40}\b)"#
+  /// Merges carry other commits' work; a no-mistakes fix or a Status note belongs to the change it follows.
+  private static let followUpTitle = #"\#(mergeTitle)|no-mistakes\(|\#(statusNote)"#
+  private static let followUp = try! NSRegularExpression(pattern: "^(?:\(followUpTitle))")
   private static let bookkeeping = try! NSRegularExpression(
-    pattern: #"^(Merge\b|WIP\b|wip\b|fixup!|squash!|amend!|Revert\b|no-mistakes\(|Story\s+\d+\s*:?\s*Status\b)"#)
+    pattern: #"^(?:\#(followUpTitle)|WIP\b|wip\b|fixup!|squash!|amend!|Revert\b)"#)
+  private static let gitMerge = try! NSRegularExpression(pattern: "^\(mergeTitle)")
   private static let leadingStory = try! NSRegularExpression(
     pattern: #"^Story\s+(\d+)\s*(?:\(#(\d+)\))?\s*[:—–-]?\s*(.*)$"#, options: [.caseInsensitive])
   private static let bracketStories = try! NSRegularExpression(
@@ -143,6 +196,35 @@ public enum WhatsNew {
   private static let commitPrefix = try! NSRegularExpression(
     pattern: #"^(?:(?:feat|fix|docs|test|refactor|chore|build|ci|style|perf)|(?!revert\b)[a-z]+(?=\())"#
       + #"(?:\([^()]*\))?!?:\s+(?=\S)"#)
+
+  /// "test(chat): ", "docs: ": a commit whose own type says there is nothing in it for the person using the app.
+  private static let unseenType = try! NSRegularExpression(
+    pattern: #"^(?:docs|test|refactor|chore|build|ci|style)(?:\([^()]*\))?!?:\s"#)
+  /// "revert(chat): …" says the opposite of what it did; like "Revert …" it shows only in words of its own (a trailer).
+  private static let revertType = try! NSRegularExpression(pattern: #"^revert(?:\([^()]*\))?!?:"#)
+  /// "Chat parser tests judge how the work grows": a title about tests, as far as its first colon or semicolon.
+  private static let aboutTests = try! NSRegularExpression(
+    pattern: #"^[^:;]*\btests?\b"#, options: [.caseInsensitive])
+  private static let trailer = try! NSRegularExpression(
+    pattern: #"^Whats-New:[ \t]*(\S.*?)[ \t]*$"#, options: [.caseInsensitive, .anchorsMatchLines])
+  private static let sha = try! NSRegularExpression(
+    pattern: #"(?<=/commit/)[0-9a-f]{7,40}(?![\w-])"#
+      + #"|(?<![\w-])(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![\w-])"#)
+
+  /// "none", also with a reason after it ("none (internal)"); not "None of the recipes are lost".
+  private static let saidNone = try! NSRegularExpression(
+    pattern: #"^none(?:$|\s*[.,;:!(]|\s+[-–—])"#, options: [.caseInsensitive])
+
+  /// The commit's own answer, a "Whats-New: …" line in its message (#221): the words to show, or "none" when nothing
+  /// in it can be seen. Words win over a "none" from another commit squashed into the same message.
+  enum Trailer: Equatable { case none, words(String) }
+
+  static func trailer(in body: String) -> Trailer? {
+    let said = trailer.matches(in: body, range: NSRange(body.startIndex..., in: body)).compactMap { group($0, 1, body) }
+      .map(sentence)
+    if let words = said.first(where: { matches(saidNone, $0) == nil }) { return .words(words) }
+    return said.isEmpty ? nil : Trailer.none
+  }
 
   /// #246: a subject naming no story still reaches one through the message ("Story 200.") or through the issue
   /// it names, which a story's Issues line lists. Shown under its own words, since it is the change itself.
@@ -176,6 +258,35 @@ public enum WhatsNew {
       }
     }
     return out
+  }
+
+  /// Each story's commits and beads (#221), from its Status and Issues lines and the indented lines under them.
+  public static func evidence(fromMarkdown markdown: String, beadPrefix: String?) -> [Int: Evidence] {
+    let bead = beadPrefix.map(beadID)
+    var out: [Int: Evidence] = [:]
+    var current: Int?
+    var inField = ""
+    for line in markdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+      if line.hasPrefix("#") {
+        let heading = "### User Story "
+        current = line.hasPrefix(heading) ? Int(line.dropFirst(heading.count).prefix { $0.isNumber }) : nil
+        inField = ""
+      } else if line.hasPrefix("- **Status:**") {
+        inField = "Status"
+      } else if line.hasPrefix("- **Issues:**") {
+        inField = "Issues"
+      } else if line.hasPrefix("- ") || line.trimmingCharacters(in: .whitespaces).isEmpty {
+        inField = ""
+      }
+      guard let id = current, !inField.isEmpty else { continue }
+      if inField == "Status" {
+        for commit in all(sha, in: line) where out[id]?.commits.contains(commit) != true {
+          out[id, default: Evidence()].commits.append(commit)
+        }
+      }
+      if let bead { out[id, default: Evidence()].beads.formUnion(all(bead, in: line)) }
+    }
+    return out.filter { $0.value != Evidence() }
   }
 
   /// Nil for a subject that is no story's change: bookkeeping, or no story named.
@@ -269,6 +380,103 @@ public enum WhatsNew {
     return out
   }
 
+  // MARK: One commit's changes
+
+  /// One line a commit gives. `others`: its other stories, for a day whose line for `story` is already taken.
+  struct Change: Equatable {
+    var story: Int
+    var others: [Int] = []
+    var text: String
+    var issue: Int?
+    /// The words describe the whole story (its Summary, or the commit's own trailer), so they outlast a later fix's
+    /// words on the same day.
+    var whole = false
+  }
+
+  /// Which stories a commit changed, and in whose words (#221). In order: the commit's own "Whats-New:" line; the
+  /// story its title names; the stories whose Status names this commit first, so it built them, each in its Summary;
+  /// then, in the commit's own words, the story its message or issue names, one whose Status names the commit later,
+  /// or one that lists its bead. Empty when it reaches no story, or is tests, docs or tooling.
+  static func changes(_ commit: Commit, _ from: Sources) -> [Change] {
+    let subject = commit.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+    let said = trailer(in: commit.body)
+    if subject.isEmpty || isMerge(commit, subject) || said == Trailer.none { return [] }
+
+    let news = { (ids: [Int]) in ids.filter { !from.tooling.contains($0) }.sorted() }
+    let listed = news(from.evidence.filter { $0.value.commits.contains { names($0, commit.sha) } }.map(\.key))
+    let built = listed.filter {
+      names(from.evidence[$0]?.commits.first ?? "", commit.sha) && from.stories[$0]?.summary.isEmpty == false
+    }
+    let title = parse(subject: subject)
+    let parsed = title ?? parse(subject: subject, body: commit.body, issueStories: from.issueStories)
+    let named = news([parsed?.story].compactMap { $0 })
+    let ids = unique(named + listed + news(storiesOfBeads(in: commit, from)))
+    let (own, issue) = ownWords(parsed?.text ?? subject, beadPrefix: from.beadPrefix)
+
+    if case .words(let words) = said {
+      return ids.first.map {
+        [Change(story: $0, others: Array(ids.dropFirst()), text: words, issue: parsed?.issue ?? issue, whole: true)]
+      } ?? []
+    }
+    if matches(unseenType, subject) != nil || matches(revertType, subject) != nil { return [] }
+    if title == nil || named.isEmpty {
+      if !built.isEmpty {
+        var lines = built.map { Change(story: $0, text: from.stories[$0]?.summary ?? "", whole: true) }
+        // It also says it changes an older story: that part is only in its own words.
+        if let story = named.first, !built.contains(story), !own.isEmpty {
+          lines.append(Change(story: story, text: own, issue: parsed?.issue ?? issue))
+        }
+        return lines
+      }
+      if matches(bookkeeping, subject) != nil { return [] }
+    }
+    guard let story = ids.first else { return [] }
+    // Only its bead leads here: nobody named this commit, so a title about tests is taken at its word.
+    if named.isEmpty, listed.isEmpty, matches(aboutTests, subject) != nil { return [] }
+    let summary = title?.leading == true && !named.isEmpty ? from.stories[story]?.summary : nil
+    let text = summary ?? own
+    guard !text.isEmpty else { return [] }
+    return [
+      Change(
+        story: story, others: summary == nil ? Array(ids.dropFirst()) : [], text: text, issue: parsed?.issue ?? issue,
+        whole: summary != nil)
+    ]
+  }
+
+  /// A merge under a title of its own ("Search as I type (story 012)") is read like any other commit.
+  private static func isMerge(_ commit: Commit, _ subject: String) -> Bool {
+    matches(gitMerge, subject) != nil || commit.isMerge && subject.hasPrefix("Merge ")
+  }
+
+  /// The stories that list a bead the commit names: in its title, else in its message.
+  private static func storiesOfBeads(in commit: Commit, _ from: Sources) -> [Int] {
+    guard let bead = from.beadPrefix.map(beadID) else { return [] }
+    let title = all(bead, in: commit.subject)
+    let beads = title.isEmpty ? all(bead, in: commit.body) : title
+    return from.evidence.filter { !$0.value.beads.isDisjoint(with: beads) }.map(\.key)
+  }
+
+  /// A subject as a sentence, without its commit prefix, its issue bracket or its trailing bead bracket.
+  private static func ownWords(_ subject: String, beadPrefix: String?) -> (text: String, issue: Int?) {
+    var text = subject
+    var issue: Int?
+    if let m = matches(bracketIssue, text) {
+      issue = group(m, 1, text).flatMap(Int.init)
+      text = remove(m, from: text)
+    }
+    if let m = matches(trailingBeads(prefix: beadPrefix), text) {
+      let bracket = group(m, 0, text) ?? ""
+      issue = matches(hashNumber, bracket).flatMap { group($0, 1, bracket) }.flatMap(Int.init) ?? issue
+      text = remove(m, from: text)
+    }
+    return (sentence(withoutCommitPrefix(text)), issue)
+  }
+
+  /// A Status line's sha and a log's can be cut to different lengths.
+  private static func names(_ a: String, _ b: String) -> Bool {
+    min(a.count, b.count) >= 7 ? a.hasPrefix(b) || b.hasPrefix(a) : a == b
+  }
+
   // MARK: The feed
 
   /// Commits newest first (as `git log` gives them) → days newest first, one line per story per day, within
@@ -277,6 +485,15 @@ public enum WhatsNew {
   public static func build(
     commits: [Commit], stories: [Int: Story], issueStories: [Int: Int] = [:], reportsByIssue: [Int: [String]] = [:],
     beadPrefix: String? = nil, now: Date, days: Int = 30, timeZone: TimeZone = .current
+  ) -> [WhatsNewDay] {
+    build(
+      commits: commits, from: Sources(stories: stories, issueStories: issueStories, beadPrefix: beadPrefix),
+      reportsByIssue: reportsByIssue, now: now, days: days, timeZone: timeZone)
+  }
+
+  public static func build(
+    commits: [Commit], from: Sources, reportsByIssue: [Int: [String]] = [:], now: Date, days: Int = 30,
+    timeZone: TimeZone = .current
   ) -> [WhatsNewDay] {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = timeZone
@@ -287,37 +504,69 @@ public enum WhatsNew {
     dayFormat.locale = Locale(identifier: "en_US_POSIX")
     dayFormat.dateFormat = "yyyy-MM-dd"
 
-    let beads = trailingBeads(prefix: beadPrefix)
     var order: [String] = []
     var byDay: [String: [WhatsNewItem]] = [:]
-    var seen = Set<String>()
+    var whole = Set<String>()
     for commit in commits.sorted(by: { $0.date > $1.date }) where commit.date >= since && commit.date <= now {
-      guard let parsed = parse(subject: commit.subject, body: commit.body, issueStories: issueStories) else { continue }
       let day = dayFormat.string(from: commit.date)
       // Each commit's fixed reports, even one folded into its story's line for the day.
       let fixed = closedIssues(subject: commit.subject, body: commit.body).flatMap { reportsByIssue[$0] ?? [] }
-      guard seen.insert("\(day)/\(parsed.story)").inserted else {
-        if !fixed.isEmpty, let i = byDay[day]?.firstIndex(where: { $0.story == parsed.story }) {
-          byDay[day]![i].fixedReports = unique((byDay[day]![i].fixedReports ?? []) + fixed)
+      for change in changes(commit, from) {
+        let taken = { (id: Int) in
+          change.whole ? whole.contains("\(day)/\(id)") : byDay[day]?.contains { $0.story == id } == true
         }
-        continue
+        // Two fixes on one story in a day: the older goes under another story that names it, else into the newer's line.
+        let story = ([change.story] + change.others).first { !taken($0) } ?? change.story
+        if let i = byDay[day]?.firstIndex(where: { $0.story == story }) {
+          if !fixed.isEmpty { byDay[day]![i].fixedReports = unique((byDay[day]![i].fixedReports ?? []) + fixed) }
+          // The day a story was built, its line says what it is, not what the last fix of the day was.
+          if change.whole, whole.insert("\(day)/\(story)").inserted { byDay[day]![i].text = change.text }
+          continue
+        }
+        if change.whole { whole.insert("\(day)/\(story)") }
+        if byDay[day] == nil { order.append(day) }
+        byDay[day, default: []].append(
+          WhatsNewItem(
+            story: story, text: change.text, issue: change.issue ?? from.stories[story]?.issue, sha: commit.sha,
+            link: from.stories[story]?.link, fixedReports: fixed.isEmpty ? nil : unique(fixed)))
       }
-      let story = stories[parsed.story]
-      let bracket = matches(beads, parsed.text)
-      let own = bracket.map { sentence(remove($0, from: parsed.text)) } ?? parsed.text
-      let bracketIssue = bracket.flatMap { group($0, 0, parsed.text) }.flatMap { words in
-        matches(hashNumber, words).flatMap { group($0, 1, words) }
-      }
-      .flatMap(Int.init)
-      let text = parsed.leading ? (story?.summary ?? own) : own
-      guard !text.isEmpty else { continue }
-      if byDay[day] == nil { order.append(day) }
-      byDay[day, default: []].append(
-        WhatsNewItem(
-          story: parsed.story, text: text, issue: parsed.issue ?? bracketIssue ?? story?.issue, sha: commit.sha,
-          link: story?.link, fixedReports: fixed.isEmpty ? nil : unique(fixed)))
     }
     return order.map { WhatsNewDay(day: $0, items: byDay[$0] ?? []) }
+  }
+
+  // MARK: The check
+
+  /// Whether one change to the app (a branch, or a merge) says something in What's new (#221).
+  public enum Verdict: Equatable, Sendable {
+    /// The lines it gives.
+    case shows([String])
+    /// Nothing in it needs a line: tests, docs, tooling, or only follow-ups.
+    case nothingToShow
+    /// A "Whats-New: none" in one of its commits.
+    case saysNone(sha: String)
+    /// The commits that should have given a line.
+    case missing([Commit])
+  }
+
+  /// `touching`: the change's commits that touch the app; `all`: every commit of it, where a "Whats-New: none" counts
+  /// even on an empty commit added afterwards.
+  public static func verdict(touching: [Commit], all: [Commit], from: Sources) -> Verdict {
+    let lines = unique(touching.flatMap { changes($0, from).map(\.text) })
+    if !lines.isEmpty { return .shows(lines) }
+    if let none = all.first(where: { trailer(in: $0.body) == Trailer.none }) { return .saysNone(sha: none.sha) }
+    let silent = touching.filter { commit in
+      let subject = commit.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+      return !isMerge(commit, subject) && matches(followUp, subject) == nil && matches(unseenType, subject) == nil
+        && !namesOnlyTooling(commit, from)
+    }
+    return silent.isEmpty ? .nothingToShow : .missing(silent)
+  }
+
+  private static func namesOnlyTooling(_ commit: Commit, _ from: Sources) -> Bool {
+    let parsed = parse(subject: commit.subject, body: commit.body, issueStories: from.issueStories)
+    let listed = from.evidence.filter { $0.value.commits.contains { names($0, commit.sha) } }.map(\.key)
+    let ids = [parsed?.story].compactMap { $0 } + listed + storiesOfBeads(in: commit, from)
+    return !ids.isEmpty && ids.allSatisfy(from.tooling.contains)
   }
 
   // MARK: What the screens say
@@ -348,8 +597,8 @@ public enum WhatsNew {
 
   // MARK: Helpers
 
-  private static func unique(_ ids: [String]) -> [String] {
-    var seen = Set<String>()
+  private static func unique<T: Hashable>(_ ids: [T]) -> [T] {
+    var seen = Set<T>()
     return ids.filter { seen.insert($0).inserted }
   }
 
@@ -370,15 +619,34 @@ public enum WhatsNew {
     let id = #"[a-z0-9]+(?:-[a-z0-9]+)+(?:\.\d+)*"#
     let own = prefix.map { "|" + NSRegularExpression.escapedPattern(for: $0) + #"-[a-z0-9]+(?:\.\d+)*"# } ?? ""
     let bead = #"(?:beads?\s+\#(id)\#(own))"#
-    let entry = #"(?:\#(bead)|\#(id)|#\d+|(?i:story|stories)\s+\d+)"#
+    // A second bead of the same epic is often written short: "(my-app-k3f9.2, k3f9.4)".
+    let entry = #"(?:\#(bead)|\#(id)|[a-z0-9]+(?:\.\d+)+|#\d+|(?i:story|stories)\s+\d+)"#
     let separator = #"\s*[,;]\s*"#
     return try! NSRegularExpression(
       pattern: #"\s*\((?=(?:\#(entry)\#(separator))*\#(bead)\s*[,;)])\#(entry)(?:\#(separator)\#(entry))*\)$"#)
   }
 
-  /// Trimmed, first letter capitalised unless the word has its own capitals ("iPad"), no trailing full stop.
+  /// "my-app-k3f9", "my-app-k3f9.2": one of the repo's own beads. Not a part of a path or a URL, which can hold the
+  /// repo's name ("…/my-app-ios/issues/9").
+  private static func beadID(prefix: String) -> NSRegularExpression {
+    try! NSRegularExpression(
+      pattern: #"(?<![\w/-])"# + NSRegularExpression.escapedPattern(for: prefix) + #"-[a-z0-9]+(?:\.\d+)*(?![\w/-])"#)
+  }
+
+  private static func all(_ regex: NSRegularExpression, in s: String) -> [String] {
+    regex.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { group($0, 0, s) }
+  }
+
+  /// `*words*`, `**words**` and "`code`": the feed is shown as plain text, so its marks would be read as they are.
+  private static let marks = try! NSRegularExpression(
+    pattern: #"(?<![\w*])(\*{1,2})(?=\S)([^*]*[^*\s])\1(?![\w*])|`([^`]+)`"#)
+
+  /// Trimmed, first letter capitalised unless the word has its own capitals ("iPad"), no trailing full stop, and
+  /// without Markdown's marks.
   private static func sentence(_ text: String) -> String {
-    var s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    var s = marks.stringByReplacingMatches(
+      in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$2$3"
+    ).trimmingCharacters(in: .whitespacesAndNewlines)
     while s.hasSuffix(".") { s.removeLast() }
     guard let first = s.first, !s.prefix(while: { $0.isLetter }).dropFirst().contains(where: \.isUppercase) else {
       return s
