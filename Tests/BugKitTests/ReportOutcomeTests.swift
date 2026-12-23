@@ -26,7 +26,9 @@ private func folder(_ name: String) throws -> URL {
   return url
 }
 
-private func save(_ writer: BugReportWriter, callerKeepsNote: Bool = false) async -> (
+private func save(
+  _ writer: BugReportWriter, callerKeepsNote: Bool = false
+) async -> (
   report: BugReport, indexWritten: Bool, outcome: BugReportOutcome
 ) {
   await writer.write(
