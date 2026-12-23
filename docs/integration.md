@@ -130,11 +130,13 @@ NavigationStack { WhatsNewView(feed: whatsNew, logger: log.logger) }
 - BugKit hears iOS's shake at `UIWindow`, so a shake over a sheet, an alert or a focused text field still opens
   the report. Only the shaken window's scene opens it, so each scene can have its own `.bugReporting`. Remove any
   app-owned `ShakeDetector` or `UIWindow.motionEnded` override: two overrides collide.
-- `reporter.lastStatus` says "Problem logged. Thanks." after a save, for a status line, and "The report was not saved"
-  when bugs.jsonl did not take it. The dialog closes or empties only once the report is saved: until then it says
+- `reporter.lastStatus` says "Problem logged. Thanks." after a save, for a status line, "Problem logged, without its
+  picture or files" when only its folder could not be made, and "The report was not saved" when bugs.jsonl did not
+  take it. The dialog closes or empties only once the report is saved: until then it says
   "Saving…", and when the save fails it stays open with the note and the reason, so the person can try again, or take
-  the words with *Copy note* (bug-pqh5). The note and the picture can't be changed while it saves. A custom sheet calls `await reporter.save(another:)`, which returns the outcome, or `reporter.log(another:)`, which
-  does not wait for it.
+  the words with *Copy note* (bug-pqh5). The note and the picture can't be changed while it saves. A custom
+  sheet calls `await reporter.save(another:)`, which returns the outcome, or `reporter.log(another:)`, which does not
+  wait for it; it shows `reporter.flow.isSaving` and `reporter.saveProblem` itself.
 - `reporter.onOutcome = { outcome in ... }` (and the published `reporter.lastOutcome`) says what became of the report
   (#120): `.saved(id:queued:)` once bugs.jsonl holds it (`queued` when the CloudKit delivery took it to upload; the
   upload itself is later and not reported), `.failed(id:)` when bugs.jsonl did not take it (it is not uploaded then, so
