@@ -106,9 +106,10 @@ public struct BugReportFlow: Equatable, Sendable {
     return true
   }
 
-  /// Exclude the captured screenshot from every report about this moment.
+  /// Exclude the captured screenshot from every report about this moment. Ignored while a report is being saved: that
+  /// one already has the picture.
   public mutating func dropScreenshot() {
-    guard isPresented else { return }
+    guard isPresented, !isSaving else { return }
     screenshotDropped = true
   }
 

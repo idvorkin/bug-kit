@@ -249,7 +249,7 @@
       if options.copySessionLog { hooks.flushLog() }
       let saved = await writer.write(
         note: note, screen: screen, context: context, screenshotPNG: png, log: sessionLog, extraFiles: extra,
-        diagnostics: diagnostics, screenshotDropped: screenshotDropped)
+        diagnostics: diagnostics, screenshotDropped: screenshotDropped, callerKeepsNote: true)
       let logged = flow.endSaving(
         draft: draft, saved: saved.outcome.isSaved, another: another, style: options.another, dictating: dictating)
       if saved.outcome.isSaved {
@@ -260,7 +260,7 @@
         lastStatus = "The report was not saved"
         if flow.isPresented, flow.draft == draft {
           saveProblem = BugProblem(
-            message: "The report could not be saved. Your note is still here: try again, or copy it.",
+            message: "The report could not be saved. Your note is still here: try again, or copy the note.",
             context: "BugReportSheet.save", build: writer.info.buildLine,
             extra: [
               "report": .string(saved.report.id.uuidString), "folder_made": .bool(!saved.report.folder.isEmpty),
@@ -301,9 +301,10 @@
       present(source: .another, in: window)
     }
 
-    /// Remove the image from the current moment; context and other evidence remain attached.
+    /// Remove the image from the current moment; context and other evidence remain attached. Ignored while a report is
+    /// being saved.
     public func dropScreenshot() {
-      guard flow.isPresented, screenshot != nil else { return }
+      guard flow.isPresented, !flow.isSaving, screenshot != nil else { return }
       flow.dropScreenshot()
       screenshot = nil
     }
@@ -516,9 +517,10 @@
             }
             if let problem = reporter.saveProblem {
               if reporter.options.copyableErrors {
-                BugProblemView(problem: problem, logger: reporter.hooks.logger)
+                BugProblemView(problem: problem, logger: reporter.hooks.logger, note: reporter.flow.note)
               } else {
                 Text(problem.message).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
+                CopyNoteButton(note: reporter.flow.note, context: problem.context, logger: reporter.hooks.logger)
               }
             }
             if reporter.flow.savedThisTime > 0 {
@@ -543,6 +545,7 @@
                       .contentShape(Rectangle())
                   }
                   .buttonStyle(.plain)
+                  .disabled(reporter.flow.isSaving)
                   .accessibilityLabel("Remove screenshot")
                   .accessibilityIdentifier("report-remove-screenshot")
                 }

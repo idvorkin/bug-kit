@@ -44,6 +44,17 @@ import Testing
     #expect(!recaptured.isPresented && recaptured.reopenPending)
   }
 
+  @Test func thePictureCannotBeRemovedWhileItsReportIsSaved() {
+    var flow = open("the timer skipped a rest")
+    let draft = flow.draft
+    _ = flow.startSaving()
+    flow.dropScreenshot()
+    #expect(!flow.screenshotDropped)
+    #expect(flow.endSaving(draft: draft, saved: false, another: false) == false)
+    flow.dropScreenshot()
+    #expect(flow.screenshotDropped)
+  }
+
   @Test func aSaveThatEndsAfterItsDialogClosedLeavesTheNextOneAlone() {
     var flow = open("first")
     let draft = flow.draft
