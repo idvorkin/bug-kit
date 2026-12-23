@@ -27,7 +27,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **When:** I open *What's new*
 - **Then:**
   - I see one section per day, newest first;
-  - each change appears once per story per day, with its story and issue under it;
+  - each change is a row, with its story and issue under it, or its number of parts ([story 100](#user-story-100));
   - there are no status or merge lines;
   - the log has `ui` open_whats_new with the days and changes.
 
@@ -146,6 +146,108 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** It cannot tell
 - **Given:** no git history, a commit that is not there, or no compiler
 - **Then:** it exits 3 and says it did not check; the build phase never runs the check, and still never fails a build
+
+---
+
+### User Story 100:
+
+- **Summary:** A long day in What's new is one row per change, and a row opens to its parts
+- **Status:** `WhatsNew.build(commits:from:history:)`, `WhatsNewChange` and `WhatsNewView`. Verified on the host by `WhatsNewRowsTests` and `scripts/tests/test_whats_new.py`; on a simulator (iPhone 17, iOS 27.3, 2026-12-23) with made-up feeds: closed, opened and closed again, the largest text size, a feed from an older build, and the row's accessibility element saying its number of parts and whether it is open. `BugKitUpdatesView` lists the same rows there. Nobody has listened to VoiceOver read them (bug-r0kw)
+- **Issues:** bug-hya4
+- **Spec:** [What you can do now, then one row per change](../superpowers/specs/2026-12-23-whats-new-rows-design.md)
+
+#### Use Case:
+- **As someone** who installs a build that brought ten changes
+- **I want to** see ten rows, and open the ones I care about
+- **so that** I can read the day on a phone
+
+#### Acceptance Criteria:
+- **Scenario:** A day of merged pull requests
+- **Given:** a day on which three pull requests were merged: one built eight stories, one built two, one fixed one
+- **When:** I open *What's new*
+- **Then:** the day has three rows, the newest merge first, all closed; two say how many parts they have; the third is under *Fixes* ([story 102](#user-story-102))
+
+- **Scenario:** Opening a row
+- **Given:** the row with eight parts
+- **When:** I tap it
+- **Then:** it opens in place to eight parts in the order they were made; each says its story and opens it; the log has `ui` open_change with the number of parts
+
+- **Scenario:** What a row says
+- **Given:** a pull request whose merge or commits have a "Whats-New: Share several photos at once" line
+- **Then:** the row says those words
+- **And:** without such a line it says the part for the story the merge names, else the first part; never a branch's name or a pull request's title
+
+- **Scenario:** Several parts and no words for them all
+- **Given:** a branch whose commits give two parts, and none has a "Whats-New:" line
+- **When:** its tests run `whats-new.sh --check`
+- **Then:** the check passes with a warning: the words the row will show, and how to give better ones
+
+- **Scenario:** A pull request that took two days
+- **Given:** its commits are from Monday and it was merged on Tuesday
+- **Then:** it is one row, on Tuesday
+
+- **Scenario:** With VoiceOver, or at the largest text size
+- **Then:** VoiceOver says the row's words, its number of parts, and whether it is open; no words are cut
+
+- **Scenario:** A feed without changes
+- **Given:** a feed from an older build
+- **Then:** each line is a row of its own
+
+---
+
+### User Story 101:
+
+- **Summary:** What's new starts with a few plain lines on what I can do now
+- **Status:** `WhatsNewNote`, `WhatsNew.build(…notes:)`, `scripts/whats-new.sh --notes`, `BugKitNewerBuild.notes`. Verified on the host by `WhatsNewRowsTests` and `scripts/tests/test_whats_new.py`; on a simulator (iPhone 17, iOS 27.3, 2026-12-23) with a made-up feed, at the standard and the largest text size, and in `BugKitUpdatesView`
+- **Issues:** bug-hya4
+- **Spec:** [What you can do now, then one row per change](../superpowers/specs/2026-12-23-whats-new-rows-design.md)
+
+#### Use Case:
+- **As someone** who opens a new build with a minute to spare
+- **I want to** read two to five lines, written for me, on what I can now do
+- **so that** I know what to try without reading what each commit did
+
+#### Acceptance Criteria:
+- **Scenario:** Lines for this build
+- **Given:** `docs/whats-new/2026-10-06.md` holds three lines, merged before the build
+- **When:** I open *What's new*
+- **Then:** Oct 6 starts with those three lines, above its rows; the home screen's line says the first of them
+
+- **Scenario:** Nobody wrote any
+- **Given:** no file for the day
+- **Then:** the day has just its rows, and the build neither fails nor warns
+
+- **Scenario:** A second build the same day
+- **Given:** `2026-10-06-2.md` as well
+- **Then:** its lines come first; a home row I had dismissed comes back
+
+- **Scenario:** Before installing
+- **Given:** *Updates* lists a newer build that carries lines mine doesn't
+- **Then:** its lines are above its changes
+
+---
+
+### User Story 102:
+
+- **Summary:** A day's small fixes share one row in What's new
+- **Status:** `WhatsNewItem.fix` and `WhatsNewChange.rows`. Verified on the host by `WhatsNewRowsTests`; on a simulator (iPhone 17, iOS 27.3, 2026-12-23) with a made-up feed: closed, then opened
+- **Issues:** bug-hya4
+- **Spec:** [What you can do now, then one row per change](../superpowers/specs/2026-12-23-whats-new-rows-design.md)
+
+#### Use Case:
+- **As someone** reading a day of changes
+- **I want to** see the small fixes as one row
+- **so that** the larger changes stand out, and I can still open the fixes
+
+#### Acceptance Criteria:
+- **Scenario:** Three fixes and a feature
+- **Given:** a day with one change that built a story and three that only changed what stories already describe
+- **When:** I open *What's new*
+- **Then:** the feature has its row, and below it *Fixes* says "3 fixes" and opens to the three, each in its own words, with its story
+
+- **Scenario:** A fix worth its own row
+- **Given:** one of the fixes has a "Whats-New:" line
+- **Then:** it is a row of its own, in those words
 
 ---
 

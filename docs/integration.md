@@ -166,7 +166,18 @@ For Apple dictation, add `NSSpeechRecognitionUsageDescription` and `NSMicrophone
      message, or names an issue that a story's Issues line lists.
      Issue-first brackets also work: `Add the panel (#12; story 007)` and
      `Fix two things (#12, #13; stories 007, 004)`. The first named story and first issue are used;
-     each story still appears at most once per day.
+     each story still appears at most once per change.
+   - Lines for the reader go in `docs/whats-new/2026-10-06.md` (or `--notes <dir>`), one file per roll-out, named by its
+     day, a second that day `2026-10-06-2.md`: two to five plain lines on what they can now do, merged before the build.
+     They stand at the top of their day, on the home row, and in Updates (story 101). With no file, a day has its rows.
+   - Under them is one row per change (story 100): a merged pull request, or a commit made straight on the branch, on the
+     day it was merged. A row with several stories says how many parts it has and opens to them. Its words are a
+     `Whats-New: <words>` line, the merge's own or one of its commits', else the line for the story the merge names, else
+     its first line. Put a `Whats-New:` line in a change that holds several stories: `--check` warns when it is missing.
+   - A change that built no story and has no `Whats-New:` line is a small fix. A day's small fixes share one row, Fixes
+     (story 102).
+   - Tests can find a row that opens as `whats-new-change-<sha>` (`whats-new-change-fixes`), and a part or a plain row as
+     `whats-new-story-<n>`.
    - It also counts when a story's Status line names the commit, or a story's Issues or Status line lists the bead in
      the commit's title or message (#221); beads are known only when `.beads/metadata.json` names the prefix. The first
      commit a Status names built the story, so it shows the story's Summary, unless its title names a story; a later one

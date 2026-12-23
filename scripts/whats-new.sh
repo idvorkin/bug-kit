@@ -4,13 +4,16 @@
 # or a compiler the app gets an empty feed and says "nothing new". A change shown in its commit's own words loses the
 # commit's "feat(chat): " and the bead id at its end (#217). A commit's story comes from its title or message, or from
 # the story that names the commit on its Status line or the commit's bead on its Issues or Status line (#221).
+# Lines are grouped by the merge that brought them, one row per change (story 100).
 #
-#   scripts/whats-new.sh <out.json> [--repo <dir>] [--stories <dir>] [--path <git pathspec>]… [--tooling <story file>]…
+#   scripts/whats-new.sh <out.json> [--repo <dir>] [--stories <dir>] [--notes <dir>] [--path <git pathspec>]… [--tooling <story file>]…
 #                        [--base-url <url>] [--days N] [--fixed-reports]
 #   scripts/whats-new.sh --check <base>..<head> [--each-merge] [--repo …] [--stories …] [--path …]… [--tooling …]…
 #
 #   --repo      the app's checkout (default: the current directory's git root)
 #   --stories   its user stories, "### User Story NNN:" + "- **Summary:**" (default: <repo>/docs/stories)
+#   --notes     the lines written for each roll-out's readers, "2026-10-06.md", two to five lines in each, shown at the
+#               top of their day (story 101; default: <repo>/docs/whats-new; none is fine)
 #   --path      only commits touching this path; give it again for more, ':(exclude)…' for tests (CG: native)
 #   --tooling   a story file (its name in the stories folder) about building and testing the app: never news
 #   --base-url  where the stories folder is on the web, for each change's link, e.g.
@@ -28,7 +31,7 @@
 #     "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/whats-new.json" --repo "$SRCROOT" --base-url "<url>"'
 set -uo pipefail
 usage="usage: whats-new.sh <out.json> [options] | --check <base>..<head> [--each-merge] [options]"
-out="" range="" each_merge="" repo="" stories="" base="" days=30 fixed_reports=""
+out="" range="" each_merge="" repo="" stories="" notes="" base="" days=30 fixed_reports=""
 paths=() tooling=()
 [ $# -gt 0 ] || { echo "$usage" >&2; exit 2; }
 case "$1" in --*) ;; *) out=$1; shift ;; esac
@@ -36,7 +39,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --fixed-reports) fixed_reports=1; shift; continue ;;
     --each-merge) each_merge=1; shift; continue ;;
-    --check | --repo | --stories | --path | --tooling | --base-url | --days) ;;
+    --check | --repo | --stories | --notes | --path | --tooling | --base-url | --days) ;;
     *) echo "whats-new: unknown option $1" >&2; exit 2 ;;
   esac
   [ $# -ge 2 ] || { echo "whats-new: $1 needs a value" >&2; exit 2; }
@@ -44,6 +47,7 @@ while [ $# -gt 0 ]; do
     --check) range=$2 ;;
     --repo) repo=$2 ;;
     --stories) stories=$2 ;;
+    --notes) notes=$2 ;;
     --path) [ -z "$2" ] || paths+=("$2") ;;
     --tooling) tooling+=(--tooling "$2") ;;
     --base-url) base=$2 ;;
@@ -55,6 +59,7 @@ if [ -n "$out" ] && [ -n "$range" ] || [ -z "$out$range" ]; then echo "$usage" >
 kit=$(cd "$(dirname "$0")/.." && pwd)
 repo=${repo:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}
 stories=${stories:-$repo/docs/stories}
+notes=${notes:-$repo/docs/whats-new}
 cache=${DERIVED_FILE_DIR:-${TMPDIR:-/tmp}/bugkit-whats-new}
 mkdir -p "$cache"
 work=$(mktemp -d "$cache/run.XXXXXX") || work=""
@@ -108,7 +113,10 @@ if [ -n "$range" ]; then
   exit "$status"
 fi
 
-log --since="$((days + 1)).days" -- ${paths[@]+"${paths[@]}"} >"$work/log.txt" || cannot "no git history"
+# A merge shows on the day it arrived (story 100), and its branch's commits can be weeks older.
+since="$((days + 60)).days"
+log --since="$since" -- ${paths[@]+"${paths[@]}"} >"$work/log.txt" || cannot "no git history"
+log --since="$since" >"$work/history.txt" || cannot "no git history"
 issues=""
 if [ -n "$fixed_reports" ]; then
   # Xcode's PATH has no Homebrew. A hung network call must not hold the build: cap it, then carry on without.
@@ -124,4 +132,4 @@ if [ -n "$fixed_reports" ]; then
     echo "whats-new: no gh; no fixed reports" >&2
   fi
 fi
-"$tool" "${read_stories[@]}" --log "$work/log.txt" --out "$out" --days "$days" --issues "$issues" || cannot "the tool failed"
+"$tool" "${read_stories[@]}" --log "$work/log.txt" --history "$work/history.txt" --notes "$notes" --out "$out" --days "$days" --issues "$issues" || cannot "the tool failed"

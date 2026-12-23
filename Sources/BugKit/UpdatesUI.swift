@@ -135,13 +135,16 @@
             } else {
               Text("Commit unknown").font(.caption).foregroundStyle(.secondary)
             }
-            if entry.added.isEmpty {
+            ForEach(entry.notes) { note in
+              ForEach(Array(note.lines.enumerated()), id: \.offset) { _, line in Text(line).font(.subheadline.bold()) }
+            }
+            if entry.added.isEmpty, entry.notes.isEmpty {
               Text("No story changes listed.").font(.caption).foregroundStyle(.secondary)
             } else {
-              ForEach(entry.added, id: \.id) { item in
+              ForEach(WhatsNewChange.rows(entry.added)) { row in
                 VStack(alignment: .leading, spacing: 1) {
-                  Text("• " + item.text).font(.subheadline)
-                  Text(item.caption).font(.caption2).foregroundStyle(.secondary)
+                  Text("• " + row.text).font(.subheadline)
+                  if let count = row.count { Text(count).font(.caption2).foregroundStyle(.secondary) }
                 }
               }
             }

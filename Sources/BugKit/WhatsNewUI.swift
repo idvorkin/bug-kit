@@ -132,23 +132,14 @@ extension WhatsNewFeed {
         if let days = feed?.days, !days.isEmpty {
           ForEach(days, id: \.day) { day in
             Section(WhatsNew.label(day: day.day, style: .long)) {
-              ForEach(day.items, id: \.id) { item in
-                if let link = item.link.flatMap(URL.init(string:)) {
-                  Button {
-                    logger(
-                      "ui", ["action": "open_story", "story": .int(item.story), "url": .string(link.absoluteString)])
-                    openURL(link)
-                  } label: {
-                    HStack {
-                      ChangeLine(item: item, fixes: item.fixes(in: reports))
-                      Spacer()
-                      Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    }
-                  }
-                  .tint(.primary)
-                  .accessibilityIdentifier("whats-new-story-\(item.story)")
-                } else {
-                  ChangeLine(item: item, fixes: item.fixes(in: reports))
+              ForEach(day.notes ?? []) { NoteLines(note: $0) }
+              ForEach(day.rows) { row in
+                if let count = row.count {
+                  ChangeRow(
+                    row: row, count: count, fixes: row.parts.flatMap { $0.fixes(in: reports) }, logger: logger
+                  ) { part($0, text: $0.text, caption: $0.caption) }
+                } else if let item = row.parts.first {
+                  part(item, text: row.text, caption: nil)
                 }
               }
             }
@@ -166,20 +157,100 @@ extension WhatsNewFeed {
           [
             "action": "open_whats_new", "from": .string(from), "days": .int(days.count),
             "changes": .int(days.reduce(0) { $0 + $1.items.count }),
+            "rows": .int(days.reduce(0) { $0 + $1.rows.count }),
             "fixed_reports": .int(feed?.fixes(in: reports).count ?? 0),
           ])
+      }
+    }
+
+    /// A story's line, which opens the story: a part of an open row, or a change's only part, whose row leaves out the
+    /// story's number.
+    @ViewBuilder private func part(_ item: WhatsNewItem, text: String, caption: String?) -> some View {
+      let line = ChangeLine(text: text, caption: caption, fixes: item.fixes(in: reports))
+      if let link = item.link.flatMap(URL.init(string:)) {
+        Button {
+          logger("ui", ["action": "open_story", "story": .int(item.story), "url": .string(link.absoluteString)])
+          openURL(link)
+        } label: {
+          HStack {
+            line
+            Spacer()
+            Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+          }
+        }
+        .tint(.primary)
+        .accessibilityHint("Opens its story")
+        .accessibilityIdentifier("whats-new-story-\(item.story)")
+      } else {
+        line
+      }
+    }
+  }
+
+  /// What the reader can now do (story 101), one line under the other at the top of a day.
+  private struct NoteLines: View {
+    let note: WhatsNewNote
+
+    var body: some View {
+      VStack(alignment: .leading, spacing: 8) {
+        ForEach(Array(note.lines.enumerated()), id: \.offset) { _, line in
+          HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "sparkle").font(.footnote).foregroundStyle(.tint).accessibilityHidden(true)
+            Text(line).fontWeight(.medium)
+          }
+          .accessibilityElement(children: .combine)
+        }
+      }
+      .padding(.vertical, 4)
+      .accessibilityIdentifier("whats-new-note-\(note.id)")
+    }
+  }
+
+  /// A change with several parts (story 100), closed until tapped. The system's disclosure says to VoiceOver that it
+  /// opens and whether it is open.
+  private struct ChangeRow<Part: View>: View {
+    let row: WhatsNewChange
+    let count: String
+    let fixes: [WhatsNewFix]
+    let logger: BugLogger
+    let part: (WhatsNewItem) -> Part
+    // Not @State: see WhatsNewRow's dismissal.
+    private var open = SwiftUI.State<Bool>(initialValue: false)
+
+    init(
+      row: WhatsNewChange, count: String, fixes: [WhatsNewFix], logger: @escaping BugLogger,
+      @ViewBuilder part: @escaping (WhatsNewItem) -> Part
+    ) {
+      self.row = row; self.count = count; self.fixes = fixes; self.logger = logger; self.part = part
+    }
+
+    var body: some View {
+      DisclosureGroup(
+        isExpanded: Binding(
+          get: { open.wrappedValue },
+          set: { opened in
+            open.wrappedValue = opened
+            if opened { logger("ui", ["action": "open_change", "parts": .int(row.parts.count)]) }
+          })
+      ) {
+        ForEach(row.parts, id: \.id) { part($0) }
+      } label: {
+        ChangeLine(text: row.text, caption: count, fixes: fixes)
+          .accessibilityElement(children: .combine)
+          .accessibilityIdentifier("whats-new-change-\(row.id)")
       }
     }
   }
 
   private struct ChangeLine: View {
-    let item: WhatsNewItem
+    let text: String
+    let caption: String?
     let fixes: [WhatsNewFix]
 
     var body: some View {
       VStack(alignment: .leading, spacing: 3) {
-        Text(item.text)
-        Text(item.caption).font(.caption).foregroundStyle(.secondary)
+        Text(text)
+        if let caption { Text(caption).font(.caption).foregroundStyle(.secondary) }
         ForEach(Array(fixes.enumerated()), id: \.offset) { _, fix in
           Label(fix.line(), systemImage: "checkmark.circle.fill")
             .font(.caption).foregroundStyle(.green)

@@ -156,9 +156,13 @@ public struct BugKitNewerBuild: Equatable, Sendable, Identifiable {
   public var build: CockpitBuild
   /// The stories in its feed that are in neither this build's feed nor the next older listed build's.
   public var added: [WhatsNewItem]
+  /// The lines written for its readers that are in neither feed (story 101), the latest first.
+  public var notes: [WhatsNewNote]
   public var id: String { build.id }
 
-  public init(build: CockpitBuild, added: [WhatsNewItem]) { self.build = build; self.added = added }
+  public init(build: CockpitBuild, added: [WhatsNewItem], notes: [WhatsNewNote] = []) {
+    self.build = build; self.added = added; self.notes = notes
+  }
 }
 
 public enum BugKitUpdates {
@@ -235,9 +239,13 @@ public enum BugKitUpdates {
         guard !known.contains(where: { sameCommit($0, sha) }), seen.insert(item.id).inserted else { return false }
         return true
       }
-      return BugKitNewerBuild(build: build, added: added)
+      let older = offset + 1 < builds.count ? notes(builds[offset + 1].changes) : []
+      let read = Set((notes(running.feed) + older).map(\.id))
+      return BugKitNewerBuild(build: build, added: added, notes: notes(build.changes).filter { !read.contains($0.id) })
     }
   }
+
+  private static func notes(_ feed: WhatsNewFeed?) -> [WhatsNewNote] { (feed?.days ?? []).flatMap { $0.notes ?? [] } }
 
   private static func shas(_ feed: WhatsNewFeed?) -> Set<String> {
     Set((feed?.days ?? []).flatMap(\.items).map { $0.sha.lowercased() })

@@ -2,7 +2,7 @@
 //  (compiled in beside this file by scripts/whats-new.sh, not part of the package) and writes the app's JSON, or
 //  judges whether each change gives a line (`--check`).
 //  Usage: whats-new --stories <dir> [--base-url <url>] [--bead-prefix <prefix>] [--tooling <story file>]…
-//           --log <log file> --out <out.json> [--days 30] [--issues <issues.json: `gh issue list --json number,body`>]
+//           --log <log file> [--history <log of every commit>] [--notes <dir>] --out <out.json> [--days 30] [--issues <issues.json: `gh issue list --json number,body`>]
 //         whats-new --stories <dir> … --check <changes file>
 //  The changes file: each change is \u{1d}<its name>\u{1c}<log of its commits touching the app>\u{1c}<log of all of them>.
 
@@ -13,7 +13,9 @@ func complain(_ text: String) { FileHandle.standardError.write(Data((text + "\n"
 var options: [String: [String]] = [:]
 var rest = CommandLine.arguments.dropFirst()
 let known = [
-  "--stories", "--base-url", "--bead-prefix", "--tooling", "--log", "--out", "--days", "--issues", "--check",
+  "--stories", "--base-url", "--bead-prefix", "--tooling", "--log", "--history", "--notes", "--out", "--days",
+  "--issues",
+  "--check",
 ]
 while let name = rest.popFirst() {
   guard known.contains(name), let value = rest.popFirst() else {
@@ -75,11 +77,25 @@ if let changes = option("--check") {
       continue
     }
     let name = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
-    let verdict = WhatsNew.verdict(touching: commits(parts[1]), all: commits(parts[2]), from: from)
+    let (touching, all) = (commits(parts[1]), commits(parts[2]))
+    let verdict = WhatsNew.verdict(touching: touching, all: all, from: from)
     switch verdict {
     case .shows(let lines):
       print("ok   \(name): What's new says")
       for line in lines { print("       \(line)") }
+      switch WhatsNew.unsaid(touching: touching, all: all, from: from) {
+      case .smallFix:
+        print(
+          "       It builds no story, so it goes under the day's Fixes; a Whats-New line gives it a row of its own.")
+      case .firstOf(let parts, let words):
+        print(
+          """
+          warn \(name): \(parts) parts, and no line says what they add up to. Their row will read “\(words)”.
+                 For better words, put a line "Whats-New: <what the reader can now do>" in the message of a commit that
+                 changes the app, or of the merge.
+          """)
+      case nil: break
+      }
     case .nothingToShow: print("ok   \(name): nothing in it for What's new")
     case .saysNone(let sha): print("ok   \(name): \(sha) says Whats-New: none")
     case .missing(let commits):
@@ -112,11 +128,26 @@ let reportsByIssue =
   option("--issues").map {
     WhatsNew.reportsByIssue(fromIssueList: (try? Data(contentsOf: URL(fileURLWithPath: $0))) ?? Data())
   } ?? [:]
+/// Lines written for the reader (story 101). None is fine; a file the app will not show is worth a word in the log.
+var notes: [WhatsNewNote] = []
+if let folder = option("--notes"), let names = try? FileManager.default.contentsOfDirectory(atPath: folder) {
+  for name in names.sorted() where name.hasSuffix(".md") && name != "README.md" {
+    guard let note = WhatsNewNote(name: String(name.dropLast(3)), text: text("\(folder)/\(name)")) else {
+      complain("whats-new: \(name) is not shown: no line in it, or its name is not a day like 2026-10-06.md")
+      continue
+    }
+    if !(2...5).contains(note.lines.count) {
+      complain("whats-new: \(name) has \(note.lines.count) line(s); two to five read best")
+    }
+    notes.append(note)
+  }
+}
 let now = Date()
 let feed = WhatsNewFeed(
   generated: ISO8601DateFormatter().string(from: now),
   days: WhatsNew.build(
-    commits: commits, from: from, reportsByIssue: reportsByIssue, now: now,
+    commits: commits, from: from, history: WhatsNew.commits(fromLog: text(option("--history"))), notes: notes,
+    reportsByIssue: reportsByIssue, now: now,
     days: option("--days").flatMap(Int.init) ?? 30))
 let encoder = JSONEncoder()
 encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -128,5 +159,5 @@ do {
 }
 let fixed = feed.days.flatMap(\.items).reduce(0) { $0 + ($1.fixedReports?.count ?? 0) }
 print(
-  "whats-new: \(commits.count) commits, \(from.stories.count) stories -> \(feed.days.count) days, \(feed.days.reduce(0) { $0 + $1.items.count }) changes, \(fixed) fixed reports"
+  "whats-new: \(commits.count) commits, \(from.stories.count) stories -> \(feed.days.count) days, \(feed.days.reduce(0) { $0 + $1.rows.count }) rows, \(feed.days.reduce(0) { $0 + $1.items.count }) changes, \(fixed) fixed reports"
 )
