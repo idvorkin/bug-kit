@@ -333,6 +333,9 @@ never stops on a missing account.
     launches, each have a time limit (`scripts/bounded.sh`), because they run while the Mac-wide build or signing lock
     is held. Verified on the host by `test_ota_build_a_hanging_*` and `Tests/scripts/test_deploy_all.py`'s
     `test_*_that_hangs_*` (fakes that sleep). Not yet seen on a real stalled device.
+  - bug-px4n: `deploy-all.sh` installs nothing when the checkout changed since the run began. Verified on the host by
+    `Tests/scripts/test_deploy_all.py`'s `test_a_checkout_that_changes_*` (a real git checkout, fake build tools).
+    Not yet run against a real app.
 
 **As** the person who installs every app from the builds page, **I want** each app's `just ota` to be the same
 shared script and every build to carry the commit count as its build number, **so that** any app publishes the same
@@ -350,6 +353,13 @@ way, on a locked Mac, and a newer build always shows a bigger number.
   another commit
 - **When:** `ota-build.sh` runs
 - **Then:** it stops before copying anything and says why (65, 78 or 1)
+
+- **Given:** `deploy-all.sh` is running, and before its build ends the app's checkout is pulled, switched to another
+  branch, or a tracked file in it is edited
+- **When:** it is about to build, or the build has ended
+- **Then:** it installs nothing, says the checkout changed and to deploy again, and exits 65, so the app on a device is
+  always the commit it names. Edits made before the run are built as before and marked `-dirty`; a new untracked file
+  and a project file `xcodegen` rewrites do not count as a change
 
 - **Given:** the copy to the builds host hangs (a pending Tailscale SSH check)
 - **When:** the time limit passes

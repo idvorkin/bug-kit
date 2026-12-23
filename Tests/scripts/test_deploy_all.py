@@ -15,7 +15,7 @@ UNLOCKED = '#!/bin/bash\necho \'"CGSSessionScreenIsLocked" = No\'\n'
 
 
 def deploy(tmp_path, dry_run=False, account_error=None, ioreg_script=UNLOCKED, xcodebuild_fail=None,
-           xcodebuild_note=None, watch=False):
+           xcodebuild_note=None, watch=False, pgrep_script="#!/bin/bash\nexit 1\n", xcodegen=False):
     tools = tmp_path / "bin"
     tools.mkdir(exist_ok=True)
     calls = tmp_path / "calls.jsonl"
@@ -46,7 +46,7 @@ else:
                           "echo '** BUILD SUCCEEDED **'\n")
     xcodebuild.chmod(0o755)
     pgrep = tools / "pgrep"
-    pgrep.write_text("#!/bin/bash\nexit 1\n")
+    pgrep.write_text(pgrep_script)
     pgrep.chmod(0o755)
     ioreg = tools / "ioreg"
     ioreg.write_text(ioreg_script)
@@ -60,7 +60,7 @@ else:
     config = tmp_path / "apps.json"
     config.write_text(json.dumps({"apps": [{"name": "app", "bundle": "app.bundle", "repo": str(tmp_path),
         "build": {"scheme": "App", "project": "App.xcodeproj", "app": "Build/My App.app",
-                  "watch_app": "Build/My App.app/Watch/Watch.app"}}]}))
+                  "watch_app": "Build/My App.app/Watch/Watch.app", **({"xcodegen": "."} if xcodegen else {})}}]}))
     # A temporary HOME and no ASC_* values: the guard never finds the real Mac's App Store Connect key (story 029).
     env = {**{k: v for k, v in os.environ.items() if not k.startswith("ASC_")}, "HOME": str(tmp_path),
            "PATH": f"{tools}:{os.environ['PATH']}", "BUG_KIT_CONFIG": str(config),
@@ -188,3 +188,70 @@ def test_a_watch_install_that_hangs_stops_at_its_limit_and_the_deploy_says_so(tm
     assert result.returncode == 1, result.stdout + result.stderr
     assert "test-phone: installed and launched" in result.stdout
     assert "test-watch: watch install did not finish within 1 s" in result.stdout
+
+
+# bug-px4n: the build bakes in the commit read at the start, so it must be the code that was built.
+def git_app(tmp_path):
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=Test", "-c", "user.email=test@example.com",
+           "-c", "commit.gpgsign=false"]
+    (tmp_path / "App.swift").write_text("let version = 1\n")
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    subprocess.run([*git, "add", "App.swift"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "one"], check=True)
+    return " ".join(f"'{part}'" for part in git)
+
+
+CHANGES = {
+    "commit": "echo 'let version = 2' >'{repo}/App.swift'; {git} commit -qam two",
+    "branch": "{git} checkout -q -b other",
+    "edit": "echo 'let version = 2' >'{repo}/App.swift'",
+}
+
+
+def change(tmp_path, git, kind):
+    marker = tmp_path / "changed"  # once: a second call to the fake changes nothing
+    return f"[ -e '{marker}' ] || {{ touch '{marker}'; {CHANGES[kind].format(repo=tmp_path, git=git)}; }}\n"
+
+
+@pytest.mark.parametrize("kind", CHANGES)
+def test_a_checkout_that_changes_during_the_build_installs_nothing(tmp_path, kind):
+    git = git_app(tmp_path)
+    result, calls = deploy(tmp_path, ioreg_script=UNLOCKED + change(tmp_path, git, kind))  # the guard, before xcodebuild
+    assert result.returncode == 65, result.stdout + result.stderr
+    assert "changed" in result.stderr and "nothing installed" in result.stderr
+    assert not calls.exists()
+
+
+@pytest.mark.parametrize("kind", CHANGES)
+def test_a_checkout_that_changes_while_waiting_for_another_build_builds_nothing(tmp_path, kind):
+    git = git_app(tmp_path)
+    result, calls = deploy(tmp_path, pgrep_script="#!/bin/bash\n" + change(tmp_path, git, kind) + "exit 1\n")
+    assert result.returncode == 65, result.stdout + result.stderr
+    assert "nothing built" in result.stderr
+    assert not calls.exists()
+
+
+def test_a_checkout_dirty_from_the_start_still_installs(tmp_path):
+    git_app(tmp_path)
+    (tmp_path / "App.swift").write_text("let version = 2\n")
+    result, calls = deploy(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(calls.read_text().splitlines()) == 2
+
+
+def test_a_new_untracked_file_does_not_stop_the_deploy(tmp_path):
+    git_app(tmp_path)
+    result, calls = deploy(tmp_path, ioreg_script=UNLOCKED + f"touch '{tmp_path}/notes.txt'\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(calls.read_text().splitlines()) == 2
+
+
+def test_what_xcodegen_rewrites_does_not_stop_the_deploy(tmp_path):
+    git_app(tmp_path)
+    (tmp_path / "bin").mkdir()
+    xcodegen = tmp_path / "bin" / "xcodegen"
+    xcodegen.write_text(f"#!/bin/bash\necho '// generated' >>'{tmp_path}/App.swift'\n")
+    xcodegen.chmod(0o755)
+    result, calls = deploy(tmp_path, xcodegen=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(calls.read_text().splitlines()) == 2
