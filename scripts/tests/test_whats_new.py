@@ -176,6 +176,38 @@ def test_check_each_merge_names_the_one_without_a_line(repo):
     assert result.stdout.count("\nok ") + result.stdout.startswith("ok ") == 2
 
 
+def test_check_each_merge_judges_mains_changes_one_by_one_when_main_was_merged_in(repo):
+    repo.story(13, "Star a recipe")
+    start = repo.commit("Story 13 written", None)
+    repo.git("checkout", "-q", "-b", "side")
+    repo.commit("Bigger type (story 012)", "app/type.txt")
+    repo.git("checkout", "-q", "main")
+    repo.commit("Story 013: a star on each recipe", "app/star.txt")
+    repo.commit("A bigger picture", "app/picture.txt")
+    repo.git("checkout", "-q", "side")
+    repo.git("merge", "-q", "--no-ff", "-m", "Merge branch 'main' into side", "main")
+    result = repo.run("--check", f"{start}..side", "--each-merge")
+    assert result.returncode == 1
+    heads = [line.split(" ", 2) for line in result.stdout.splitlines() if line.startswith(("ok ", "FAIL "))]
+    said = sorted((line.split()[0], " ".join(line.split()[2:]).split(":")[0]) for line in map(" ".join, heads))
+    assert said == [("FAIL", "A bigger picture"), ("ok", "Bigger type (story 012)"), ("ok", "Story 013")]
+
+
+def test_check_each_merge_names_the_words_of_the_story_the_merge_names(repo):
+    repo.story(13, "Star a recipe")
+    start = repo.commit("Story 13 written", None)
+    repo.git("checkout", "-q", "-b", "side")
+    repo.commit("Story 012: search", "app/search.txt")
+    repo.commit("Story 013: stars", "app/star.txt")
+    repo.git("checkout", "-q", "main")
+    repo.git("merge", "-q", "--no-ff", "-m", "Merge side", "-m", "Stars (story 013)", "side")
+    result = repo.run("--check", f"{start}..main", "--each-merge")
+    assert result.returncode == 0 and "Their row will read “Star a recipe”" in result.stdout
+    repo.feed()
+    days = json.loads((repo.root.parent / "feed.json").read_text())["days"]
+    assert {item["changeText"] for day in days for item in day["items"]} == {"Star a recipe"}
+
+
 def test_without_history_the_build_gets_an_empty_feed_and_the_check_cannot_tell(tmp_path, cache):
     bare = tmp_path / "exported"
     (bare / "docs" / "stories").mkdir(parents=True)

@@ -44,6 +44,11 @@ without a `- ` in front; empty lines and headings are left out.
 A change is a merged pull request, with every commit its merge brought. A commit made straight on the main branch is
 a change of its own, and so is each commit in a build from an unmerged branch.
 
+Where main was merged into the branch, or into itself by a pull, main's changes and the branch's own commits each keep
+their row and their day, and that merge has none. Such a merge is known by git's own title for it: "Merge branch
+'main'", with or without "of <url>" or "into <branch>", or "Merge remote-tracking branch 'origin/main'", for any remote,
+and the same with `master`. **A limit:** under any other title it is one change, with everything it brought.
+
 A change belongs to the day it arrived, which is the day of its merge, even when its commits are older. Days are newest
 first, and so are the changes in a day.
 
@@ -75,7 +80,9 @@ Parts are the lines What's new had before: one per story, in the words chosen by
 [the earlier design](2026-12-23-whats-new-finds-the-story-design.md). Within a change they stand in the order they were
 made, so what the change set out to do comes before the fixes that followed. One story gives one part per change.
 
-Two changes on one day that say the same words for the same story are one row, the newer.
+Two changes on one day that say the same words for the same story are one row, the newer. A change with its own
+`Whats-New:` words keeps its row and all its parts. When only some of an older change's parts are said again, it keeps
+its row with the others, and the part whose words the row says.
 
 ## A row's words
 

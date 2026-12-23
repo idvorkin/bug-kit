@@ -268,6 +268,10 @@ public enum WhatsNew {
   private static let bookkeeping = try! NSRegularExpression(
     pattern: #"^(?:\#(followUpTitle)|WIP\b|wip\b|fixup!|squash!|amend!|Revert\b)"#)
   private static let gitMerge = try! NSRegularExpression(pattern: "^\(mergeTitle)")
+  /// Git's own titles for bringing main into a branch, or into itself with a pull.
+  private static let syncTitle = try! NSRegularExpression(
+    pattern: #"^Merge (?:branch '(?:main|master)'|remote-tracking branch '[^'/]+/(?:main|master)')"#
+      + #"(?: of .+| into \S+)?$"#)
   private static let leadingStory = try! NSRegularExpression(
     pattern: #"^Story\s+(\d+)\s*(?:\(#(\d+)\))?\s*[:—–-]?\s*(.*)$"#, options: [.caseInsensitive])
   private static let bracketStories = try! NSRegularExpression(
@@ -482,8 +486,10 @@ public enum WhatsNew {
   /// Which stories a commit changed, and in whose words (#221). In order: the commit's own "Whats-New:" line; the
   /// story its title names; the stories whose Status names this commit first, so it built them, each in its Summary;
   /// then, in the commit's own words, the story its message or issue names, one whose Status names the commit later,
-  /// or one that lists its bead. Empty when it reaches no story, or is tests, docs or tooling.
-  static func changes(_ commit: Commit, _ from: Sources) -> [Change] {
+  /// or one that lists its bead. Empty when it reaches no story, or is tests, docs or tooling. `mergeTitles`: read a
+  /// merge under a title of its own like any other commit, for a log without its history; else a merge gives only its
+  /// "Whats-New:" line, or the Summary of a story whose Status says it built it.
+  static func changes(_ commit: Commit, _ from: Sources, mergeTitles: Bool) -> [Change] {
     let subject = commit.subject.trimmingCharacters(in: .whitespacesAndNewlines)
     let said = trailer(in: commit.body)
     if subject.isEmpty || isMerge(commit, subject) || said == Trailer.none { return [] }
@@ -505,6 +511,9 @@ public enum WhatsNew {
       } ?? []
     }
     if matches(unseenType, subject) != nil || matches(revertType, subject) != nil { return [] }
+    if commit.isMerge && !mergeTitles {
+      return built.map { Change(story: $0, text: from.stories[$0]?.summary ?? "", whole: true) }
+    }
     if title == nil || named.isEmpty {
       if !built.isEmpty {
         var lines = built.map { Change(story: $0, text: from.stories[$0]?.summary ?? "", whole: true) }
@@ -529,7 +538,7 @@ public enum WhatsNew {
     ]
   }
 
-  /// A merge under a title of its own ("Search as I type (story 012)") is read like any other commit.
+  /// Not a merge under a title of its own ("Search as I type (story 012)").
   private static func isMerge(_ commit: Commit, _ subject: String) -> Bool {
     matches(gitMerge, subject) != nil || commit.isMerge && subject.hasPrefix("Merge ")
   }
@@ -609,19 +618,24 @@ public enum WhatsNew {
       let day = dayFormat.string(from: change.date)
       let brought = grouped[change.sha] ?? []
       var parts = lines(brought, from, reportsByIssue, asMade: true)
-      // The same words about the same story twice in a day are one row, the newer.
-      parts.removeAll { part in
-        guard let i = byDay[day]?.firstIndex(where: { $0.story == part.story && $0.text == part.text }) else {
-          return false
-        }
-        if let fixed = part.fixedReports {
-          byDay[day]![i].fixedReports = unique((byDay[day]![i].fixedReports ?? []) + fixed)
-        }
-        return true
-      }
       let said = saidWords(change, brought)
       let text = said ?? words(for: change, parts: parts, from)
       let small = said == nil && parts.allSatisfy { $0.fix == true }
+      // The same words about the same story twice in a day are one row, the newer. A row that stays keeps the part
+      // whose words it says.
+      let newer = { (part: WhatsNewItem) in
+        byDay[day]?.firstIndex { $0.story == part.story && $0.text == part.text }
+      }
+      if said == nil {
+        let stays = !parts.allSatisfy { newer($0) != nil }
+        parts.removeAll { part in
+          guard let i = newer(part), !(stays && !small && part.text == text) else { return false }
+          if let fixed = part.fixedReports {
+            byDay[day]![i].fixedReports = unique((byDay[day]![i].fixedReports ?? []) + fixed)
+          }
+          return true
+        }
+      }
       for i in parts.indices {
         parts[i].change = change.sha
         parts[i].changeText = text
@@ -649,31 +663,41 @@ public enum WhatsNew {
     }
   }
 
-  /// The main line's commits, newest first, and which of them brought each commit of `history`: the merge of its
-  /// branch, or itself.
-  private static func arrivals(_ history: [Commit]) -> (changes: [Commit], arrival: [String: String]) {
+  /// The changes of `history`, newest first, and which of them brought each commit: the merge of its branch, or itself.
+  /// They are the commits of the main line; where main was merged in, of main's own line and of the branch's, and that
+  /// merge is no change.
+  static func arrivals(_ history: [Commit]) -> (changes: [Commit], arrival: [String: String]) {
     let known = Dictionary(history.map { ($0.sha, $0) }) { first, _ in first }
-    var changes: [Commit] = []
-    var next = history.first
-    while let commit = next {
-      changes.append(commit)
-      next = commit.parents.first.flatMap { known[$0] }
-    }
-    var arrival = Dictionary(uniqueKeysWithValues: changes.map { ($0.sha, $0.sha) })
-    // Oldest first: a commit two merges can reach arrived with the first.
-    for change in changes.reversed() {
-      var reach = Array(change.parents.dropFirst())
-      while let sha = reach.popLast() {
-        guard arrival[sha] == nil, let commit = known[sha] else { continue }
-        arrival[sha] = change.sha
-        reach += commit.parents
+    var arrival: [String: String] = [:]
+    func follow(_ tip: String) {
+      var line: [Commit] = []
+      var next = known[tip]
+      while let commit = next, arrival[commit.sha] == nil {
+        // Main's line first: what it already has is not the branch's.
+        if isSync(commit) { follow(commit.parents[1]) } else { line.append(commit) }
+        next = commit.parents.first.flatMap { known[$0] }
+      }
+      for change in line { arrival[change.sha] = change.sha }
+      // Oldest first: a commit two merges can reach arrived with the first.
+      for change in line.reversed() {
+        var reach = Array(change.parents.dropFirst())
+        while let sha = reach.popLast() {
+          guard arrival[sha] == nil, let commit = known[sha] else { continue }
+          arrival[sha] = change.sha
+          reach += commit.parents
+        }
       }
     }
-    return (changes, arrival)
+    if let tip = history.first { follow(tip.sha) }
+    return (history.filter { arrival[$0.sha] == $0.sha }, arrival)
   }
 
-  /// One line per story from commits that are newest first. `asMade`: in the order they were made, a story where it
-  /// was built, instead of newest first. `fix` says that a line only changes a story that was there.
+  private static func isSync(_ commit: Commit) -> Bool {
+    commit.parents.count > 1 && matches(syncTitle, commit.subject) != nil
+  }
+
+  /// One line per story from commits that are newest first. `asMade`, for the commits of one change: in the order they
+  /// were made, a story where it was built, and never in a merge's title, instead of newest first. `fix` says that a line only changes a story that was there.
   private static func lines(
     _ commits: [Commit], _ from: Sources, _ reportsByIssue: [Int: [String]], asMade: Bool = false
   ) -> [WhatsNewItem] {
@@ -683,7 +707,7 @@ public enum WhatsNew {
       var made: [WhatsNewItem] = []
       // Each commit's fixed reports, even one folded into its story's line.
       let fixed = closedIssues(subject: commit.subject, body: commit.body).flatMap { reportsByIssue[$0] ?? [] }
-      for change in changes(commit, from) {
+      for change in changes(commit, from, mergeTitles: !asMade) {
         let taken = { (id: Int) in change.whole ? whole.contains(id) : (items + made).contains { $0.story == id } }
         // Two fixes on one story: the older goes under another story that names it, else into the newer's line.
         let story = ([change.story] + change.others).first { !taken($0) } ?? change.story
@@ -745,7 +769,7 @@ public enum WhatsNew {
   /// `touching`: the change's commits that touch the app; `all`: every commit of it, where a "Whats-New: none" counts
   /// even on an empty commit added afterwards.
   public static func verdict(touching: [Commit], all: [Commit], from: Sources) -> Verdict {
-    let lines = unique(touching.flatMap { changes($0, from).map(\.text) })
+    let lines = unique(touching.flatMap { changes($0, from, mergeTitles: false).map(\.text) })
     if !lines.isEmpty { return .shows(lines) }
     if let none = all.first(where: { trailer(in: $0.body) == Trailer.none }) { return .saysNone(sha: none.sha) }
     let silent = touching.filter { commit in
@@ -760,16 +784,19 @@ public enum WhatsNew {
   public enum Unsaid: Equatable, Sendable {
     /// It builds no story: under the day's Fixes.
     case smallFix
-    /// Its closed row says the words of its first part. Worth a warning, not a failure: it is in the feed either way.
+    /// Its closed row says the words of one part: the one for the story its merge names, else the first. Worth a
+    /// warning, not a failure: it is in the feed either way.
     case firstOf(parts: Int, words: String)
   }
 
   /// Nil when it says its own words, has nothing to show, or is one part.
   public static func unsaid(touching: [Commit], all: [Commit], from: Sources) -> Unsaid? {
     let parts = lines(touching, from, [:], asMade: true)
-    guard let first = parts.first, saidWords(nil, all.filter(\.isMerge) + touching) == nil else { return nil }
+    let merge = all.first.flatMap { $0.isMerge && !isSync($0) ? $0 : nil }
+    guard let first = parts.first, saidWords(merge, touching) == nil else { return nil }
     if parts.allSatisfy({ $0.fix == true }) { return .smallFix }
-    return parts.count > 1 ? .firstOf(parts: parts.count, words: first.text) : nil
+    let text = merge.flatMap { words(for: $0, parts: parts, from) } ?? first.text
+    return parts.count > 1 ? .firstOf(parts: parts.count, words: text) : nil
   }
 
   private static func namesOnlyTooling(_ commit: Commit, _ from: Sources) -> Bool {

@@ -197,9 +197,6 @@ import Testing
   }
 
   @Test func theCheckSaysHowAChangeWithoutItsOwnWordsWillStand() {
-    let from = WhatsNew.Sources(
-      stories: WhatsNew.stories(fromMarkdown: markdown),
-      evidence: WhatsNew.evidence(fromMarkdown: markdown, beadPrefix: nil))
     let built = commit("aaaaaaa1", "An index")
     let fix = commit("ddddddd4", "Faster search (story 012)")
     let said = commit("ddddddd4", "Merge x", body: "Whats-New: Search", parents: ["1111111", "2222222"])
@@ -210,6 +207,137 @@ import Testing
     #expect(WhatsNew.unsaid(touching: [fix], all: [fix], from: from) == .smallFix)
     let photos = commit("ccccccc3", "Photos")
     #expect(WhatsNew.unsaid(touching: [photos], all: [photos], from: from) == nil)
+  }
+
+  // MARK: Merges with a title of their own, and merges of main
+
+  private var from: WhatsNew.Sources {
+    .init(
+      stories: WhatsNew.stories(fromMarkdown: markdown),
+      evidence: WhatsNew.evidence(fromMarkdown: markdown, beadPrefix: nil))
+  }
+
+  @Test func aMergesOwnTitleIsNeverAPart() {
+    let start = commit("0000000", "Start", hours: -900)
+    let stars = commit("ddddddd5", "Stars line up (story 013)", parents: ["0000000"], hours: 1)
+    let merge = { (title: String, body: String) in
+      self.commit("eeeeeee5", title, body: body, parents: ["0000000", "ddddddd5"], hours: 2)
+    }
+    for title in ["Index: rework the store (story 013)", "Story 013: rework the store"] {
+      #expect(say(days([merge(title, ""), stars, start])) == ["2026-10-05 Fixes [Stars line up]"])
+    }
+    #expect(
+      say(days([merge("Rework the store (story 013)", "Whats-New: Star a recipe"), stars, start]))
+        == ["2026-10-05 Star a recipe [Star a recipe]"])
+  }
+
+  @Test func aMergeInsideABranchGivesNoPartEither() {
+    let history = [
+      commit("eeeeeee5", "Merge pull request #41 from me/stars", parents: ["0000000", "f0f0f0f"], hours: 4),
+      commit("f0f0f0f", "Rework the store (story 014)", parents: ["ddddddd5", "ddddddd6"], hours: 3),
+      commit("ddddddd6", "Bigger stars (story 012)", parents: ["0000000"], hours: 2),
+      commit("ddddddd5", "Stars line up (story 013)", parents: ["0000000"], hours: 1),
+      commit("0000000", "Start", hours: -900),
+    ]
+    #expect(say(days(history)) == ["2026-10-05 Fixes [Stars line up | Bigger stars]"])
+  }
+
+  @Test func theCheckNamesAMergeWhoseOnlyWordsAreItsTitle() {
+    let merge = commit("eeeeeee5", "Rework the store (story 013)", parents: ["0000000", "ddddddd5"])
+    let quiet = commit("ddddddd5", "test: the store")
+    #expect(WhatsNew.verdict(touching: [merge, quiet], all: [merge, quiet], from: from) == .missing([merge]))
+    #expect(WhatsNew.unsaid(touching: [merge, quiet], all: [merge, quiet], from: from) == nil)
+    let stars = commit("ddddddd6", "Stars line up (story 013)")
+    #expect(WhatsNew.verdict(touching: [merge, stars], all: [merge, stars], from: from) == .shows(["Stars line up"]))
+  }
+
+  @Test func withoutTheHistoryAMergesTitleIsStillRead() {
+    let merge = commit("eeeeeee5", "Rework the store (story 013)", parents: ["0000000", "ddddddd5"])
+    let days = WhatsNew.build(
+      commits: [merge], from: from, now: monday.addingTimeInterval(86_400), timeZone: .gmt)
+    #expect(days.flatMap(\.items).map(\.text) == ["Rework the store"])
+  }
+
+  @Test(arguments: [
+    "Merge branch 'main'", "Merge branch 'main' of https://example.com/me/app", "Merge branch 'main' into stars",
+    "Merge remote-tracking branch 'origin/main'", "Merge remote-tracking branch 'upstream/master' into stars",
+    "Merge branch 'master'",
+  ]) func aMergeOfMainKeepsBothSidesChangesAsRows(title: String) {
+    let history = [
+      commit("f0f0f0f", title, parents: ["ddddddd5", "eeeeeee5"], hours: 50),
+      commit("eeeeeee5", "Merge pull request #41 from me/photos", parents: ["ddddddd4", "ccccccc3"], hours: 30),
+      commit(
+        "ddddddd5", "Whole screen", body: "Story 013.\n\nWhats-New: Cook hands-free", parents: ["0000000"], hours: 28),
+      commit("ddddddd4", "Story 012: search", parents: ["0000000"], hours: 4),
+      commit("ccccccc3", "Photos", parents: ["0000000"], hours: 3),
+      commit("0000000", "Start", hours: -900),
+    ]
+    #expect(
+      say(days(history)) == [
+        "2026-10-06 Share several photos at once [Share several photos at once]",
+        "2026-10-06 Cook hands-free [Cook hands-free]",
+        "2026-10-05 Find a recipe by its ingredients [Find a recipe by its ingredients]",
+      ])
+  }
+
+  @Test func aBranchStartedFromAnotherLeavesThatOnesCommitsToItsMerge() {
+    let history = [
+      commit("f0f0f0f", "Merge branch 'main' into stars", parents: ["ddddddd5", "eeeeeee5"], hours: 5),
+      commit("eeeeeee5", "Merge pull request #41 from me/index", parents: ["0000000", "abababa2"], hours: 4),
+      commit("ddddddd5", "Stars line up (story 013)", parents: ["abababa2"], hours: 3),
+      commit("abababa2", "The list keeps up (story 014)", parents: ["aaaaaaa1"], hours: 2),
+      commit("aaaaaaa1", "An index", parents: ["0000000"], hours: 1),
+      commit("0000000", "Start", hours: -900),
+    ]
+    #expect(
+      say(days(history)) == [
+        "2026-10-05 Find a recipe by its ingredients "
+          + "[Find a recipe by its ingredients | A recipe keeps its place | The list keeps up]",
+        "2026-10-05 Fixes [Stars line up]",
+      ])
+  }
+
+  // MARK: The same words twice in a day
+
+  private func twice(newer: String = "", older: String = "", then: String? = nil) -> [WhatsNewDay] {
+    var history = [
+      commit("eeeeeee5", "Merge pull request #41 from me/b", body: newer, parents: ["bbbbbbb2", "ddddddd5"], hours: 6),
+      commit("ddddddd5", "Story 012: again", parents: ["bbbbbbb2"], hours: 5),
+      commit("bbbbbbb2", "Merge pull request #40 from me/a", body: older, parents: ["0000000", "abababa2"], hours: 4),
+    ]
+    if let then { history.append(commit("abababa2", then, parents: ["abababa1"], hours: 3)) }
+    history += [
+      commit(then == nil ? "abababa2" : "abababa1", "Story 012: first", parents: ["0000000"], hours: 2),
+      commit("0000000", "Start", hours: -900),
+    ]
+    return days(history)
+  }
+
+  @Test func aChangeWithItsOwnWordsKeepsItsRowWhenItsPartIsSaidAgain() {
+    #expect(
+      twice(newer: "Whats-New: Search as you type", older: "Whats-New: Cook faster")[0].rows.map(\.text)
+        == ["Search as you type", "Cook faster"])
+    #expect(twice()[0].rows.map(\.text) == ["Find a recipe by its ingredients"])
+  }
+
+  @Test func aChangeThatBuiltAStoryIsNoFixWhenThatPartIsSaidAgain() {
+    let rows = twice(then: "Tweak (story 014)")[0].rows
+    #expect(rows.map(\.isFixes) == [false, false])
+    #expect(rows[1].text == "Find a recipe by its ingredients")
+    #expect(rows[1].parts.map(\.text) == ["Find a recipe by its ingredients", "Tweak"])
+    let named = twice(older: "Tweaks (story 014)", then: "Tweak (story 014)")[0].rows
+    #expect(named.map(\.text) == ["Find a recipe by its ingredients", "Tweak"])
+    #expect(named[1].parts.map(\.text) == ["Tweak"], "the part said again is in the newer row")
+  }
+
+  @Test func theCheckSaysTheWordsTheRowWillShow() {
+    let merge = commit(
+      "bbbbbbb2", "Merge pull request #40 from me/index", body: "Index work (story 013)",
+      parents: ["0000000", "aaaaaaa1"])
+    let built = commit("aaaaaaa1", "An index")
+    #expect(
+      WhatsNew.unsaid(touching: [built], all: [merge, built], from: from)
+        == .firstOf(parts: 2, words: "A recipe keeps its place"))
   }
 
   // MARK: The lines at the top (story 101)

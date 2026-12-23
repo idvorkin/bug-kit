@@ -4,6 +4,7 @@
 //  Usage: whats-new --stories <dir> [--base-url <url>] [--bead-prefix <prefix>] [--tooling <story file>]…
 //           --log <log file> [--history <log of every commit>] [--notes <dir>] --out <out.json> [--days 30] [--issues <issues.json: `gh issue list --json number,body`>]
 //         whats-new --stories <dir> … --check <changes file>
+//         whats-new --stories <dir> … --changes <log of every commit>: names each change of the log, oldest first
 //  The changes file: each change is \u{1d}<its name>\u{1c}<log of its commits touching the app>\u{1c}<log of all of them>.
 
 import Foundation
@@ -15,7 +16,7 @@ var rest = CommandLine.arguments.dropFirst()
 let known = [
   "--stories", "--base-url", "--bead-prefix", "--tooling", "--log", "--history", "--notes", "--out", "--days",
   "--issues",
-  "--check",
+  "--check", "--changes",
 ]
 while let name = rest.popFirst() {
   guard known.contains(name), let value = rest.popFirst() else {
@@ -28,7 +29,7 @@ func option(_ name: String) -> String? { options[name]?.last }
 /// The check must not pass what it could not read; a feed carries on without it.
 func unreadable(_ what: String) {
   complain("whats-new: can't read \(what)")
-  if option("--check") != nil { exit(3) }
+  if option("--check") ?? option("--changes") != nil { exit(3) }
 }
 func text(_ path: String?) -> String {
   guard let path else { return "" }
@@ -62,13 +63,21 @@ for file in files.sorted() {
   if tooling.contains(file) { from.tooling.formUnion(Set(stories.keys).union(evidence.keys)) }
 }
 
-if let changes = option("--check") {
-  func commits(_ log: String) -> [WhatsNew.Commit] {
-    let records = log.split(separator: "\u{1e}").filter { !$0.allSatisfy(\.isWhitespace) }
-    let commits = WhatsNew.commits(fromLog: log)
-    if commits.count != records.count { unreadable("a commit in \(changes)") }
-    return commits
+func commits(_ log: String, in file: String) -> [WhatsNew.Commit] {
+  let records = log.split(separator: "\u{1e}").filter { !$0.allSatisfy(\.isWhitespace) }
+  let commits = WhatsNew.commits(fromLog: log)
+  if commits.count != records.count { unreadable("a commit in \(file)") }
+  return commits
+}
+
+if let history = option("--changes") {
+  for change in WhatsNew.arrivals(commits(text(history), in: history)).changes.reversed() {
+    print("\(change.sha) \(change.subject)")
   }
+  exit(0)
+}
+
+if let changes = option("--check") {
   var failed = false
   for change in text(changes).split(separator: "\u{1d}") {
     let parts = change.split(separator: "\u{1c}", omittingEmptySubsequences: false).map(String.init)
@@ -77,7 +86,7 @@ if let changes = option("--check") {
       continue
     }
     let name = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
-    let (touching, all) = (commits(parts[1]), commits(parts[2]))
+    let (touching, all) = (commits(parts[1], in: changes), commits(parts[2], in: changes))
     let verdict = WhatsNew.verdict(touching: touching, all: all, from: from)
     switch verdict {
     case .shows(let lines):

@@ -24,7 +24,8 @@
 #   --check     write nothing; say whether the commits of the range, taken as one change, give a line. For a branch's
 #               tests and a deploy recipe, never for a build phase. Exit 0: a line, or nothing to show; 1: a change to
 #               the app that What's new would not mention; 3: it can't tell (no history, no such commit, no compiler).
-#   --each-merge  with --check: judge each merge (or commit made straight on the branch) of the range on its own
+#   --each-merge  with --check: judge each merge (or commit made straight on the branch) of the range on its own; where
+#               main was merged in under git's own title, main's changes one by one too, and not that merge
 #
 # As an Xcode (XcodeGen) build phase, with BugKit checked out by SwiftPM:
 #   script: '"$BUILD_DIR/../../SourcePackages/checkouts/bug-kit/scripts/whats-new.sh" \
@@ -95,7 +96,8 @@ if [ -n "$range" ]; then
     git -C "$repo" rev-parse -q --verify "$end^{commit}" >/dev/null 2>&1 || cannot "no commit $end in $repo"
   done
   if [ -n "$each_merge" ]; then
-    names=$(git -C "$repo" log --first-parent --reverse --format='%h %s' "$from..$to") || cannot "can't read $range"
+    log "$from..$to" >"$work/history.txt" || cannot "can't read $range"
+    names=$("$tool" "${read_stories[@]}" --changes "$work/history.txt") || cannot "can't read $range"
   else
     names=$range
   fi
