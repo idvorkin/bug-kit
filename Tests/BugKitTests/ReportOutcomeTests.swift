@@ -28,9 +28,7 @@ private func folder(_ name: String) throws -> URL {
 
 private func save(
   _ writer: BugReportWriter, callerKeepsNote: Bool = false
-) async -> (
-  report: BugReport, indexWritten: Bool, outcome: BugReportOutcome
-) {
+) async -> BugReportSaveResult {
   await writer.write(
     note: "It froze", screen: "home", context: [:], screenshotPNG: nil, log: nil, extraFiles: nil,
     callerKeepsNote: callerKeepsNote)
@@ -111,5 +109,67 @@ private func unwritableStore(_ name: String) throws -> BugStore {
     let report = try #require(await auto.report(reason: "sync_stalled"))
     #expect(!FileManager.default.fileExists(atPath: store.index.path))
     #expect(await uploads.ids == [report.id])
+  }
+
+  // MARK: An app with a sheet of its own (bug-ewd0)
+
+  private func saveChecked(
+    _ writer: BugReportWriter, screenshot: Data? = nil, log: (path: String, tMs: Int)? = nil,
+    extraFiles: BugExtraFiles? = nil
+  ) async -> BugReportSaveResult {
+    await writer.saveChecked(
+      note: "It froze", screen: "home", context: [:], screenshotPNG: screenshot, log: log, extraFiles: extraFiles)
+  }
+
+  @Test func anAppsOwnSheetIsToldWhenTheReportWasNotSavedAndWhenItIs() async throws {
+    let store = try unwritableStore("own-sheet")
+    let uploads = Uploads()
+    let writer = BugReportWriter(store: store, info: info, logger: { _, _ in }, delivery: uploads)
+    let lost = await saveChecked(writer)
+    #expect(!lost.isSaved)
+    #expect(lost.outcome == .failed(id: lost.report.id))
+    #expect(lost.failures.map(\.step) == ["bug_index"])
+    #expect(lost.failures.first?.message.isEmpty == false)
+    #expect(await uploads.ids.isEmpty, "the person logs the kept note again, so an upload would be filed twice")
+
+    try FileManager.default.removeItem(at: store.index)
+    let again = await saveChecked(writer)
+    #expect(again == .init(report: again.report, outcome: .saved(id: again.report.id, queued: true)))
+    #expect(await uploads.ids == [again.report.id])
+    #expect(try store.readAll().reports.map(\.id) == [again.report.id])
+  }
+
+  @Test func anAppsOwnSheetIsToldWhatASavedReportLacks() async throws {
+    struct NoSound: Error {}
+    let store = BugStore(documents: try folder("own-sheet-lacks"))
+    let logged = Logged()
+    let writer = BugReportWriter(store: store, info: info, logger: logged.logger, copySessionLog: true)
+    let saved = await saveChecked(writer, log: (path: "logs/gone.jsonl", tMs: 1), extraFiles: { _ in throw NoSound() })
+    #expect(saved.isSaved)
+    #expect(saved.failures.map(\.step) == ["bug_extra_files", "bug_session_log"])
+    #expect(saved.failures.first?.message == "NoSound()")
+    #expect(logged.failures == saved.failures, "the log says the same")
+  }
+
+  @Test func aReportWithNoFolderIsSavedWithoutItsFiles() async throws {
+    let store = BugStore(documents: try folder("own-sheet-folder"))
+    try Data().write(to: store.documents.appendingPathComponent("bugs"))  // a file where the folder goes
+    let saved = await saveChecked(
+      BugReportWriter(store: store, info: info, logger: { _, _ in }), screenshot: Data([1]))
+    #expect(saved.isSaved)
+    #expect(saved.failures.map(\.step) == ["bug_folder"])
+  }
+}
+
+private final class Logged: @unchecked Sendable {
+  private let lock = NSLock()
+  private var errors: [BugReportSaveResult.Failure] = []
+  var failures: [BugReportSaveResult.Failure] { lock.withLock { errors } }
+  var logger: BugLogger {
+    { event, fields in
+      guard event == "error", case .string(let step)? = fields["where"], case .string(let message)? = fields["message"]
+      else { return }
+      self.lock.withLock { self.errors.append(.init(step: step, message: message)) }
+    }
   }
 }
