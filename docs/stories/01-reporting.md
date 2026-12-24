@@ -253,7 +253,8 @@ Part of the [BugKit stories](README.md).
   - How long each audio call took (#137, bug-11qz): the fields by `DictationLaps`, verified on the host by
     `eachAudioCallIsLoggedInMillisecondsUnderItsOwnName` and `theFirstAudioIsCountedOnceFromTheRunningEngine`; both
     events carrying them by `dictationLogsHowLongEachAudioCallTook`, and only the dictation's own by
-    `aDictationThatNeverOpenedTheMicrophoneLogsNoAudioTimes`. The capture timing its calls is verified only by
+    `aDictationThatNeverOpenedTheMicrophoneLogsNoAudioTimes`; `ms_first_audio` left out, not null, when audio came
+    but its time can't be read by `audioNotYetHandledIsNotLoggedAsNone`. The capture timing its calls is verified only by
     compiling for iOS and as an app extension; the numbers are a device check, still to do.
   - The audio calls off the main thread (#137, bug-11qz), verified on the host with a capture that blocks: the main
     thread free while the microphone opens and closes (`openingAndClosingTheMicrophoneLeaveTheMainThreadFree`,
@@ -262,7 +263,12 @@ Part of the [BugKit stories](README.md).
     `aStopWaitsForARestoreStillUnderWay`); the 3-second limit (`aStopGivesUpOnAnAudioCallThatNeverReturns`,
     `aRestoreThatFinishesAfterTheStopGaveUpTouchesNothing`, `anAppsObserverOnTheMainQueueCannotHangAStop`); an
     app that drops it without waiting (`abandoningAnOpeningThatHangsWaitsForNothing`,
-    `abandoningAClosingThatHangsKeepsTheWordsAndTheCallsSession`); quick
+    `abandoningAClosingThatHangsKeepsTheWordsAndTheCallsSession`); no opening step once the turn ended while the app
+    was being asked (`anAnswerThatComesAfterTheEndOpensNothing`); the microphone listing under the same rules
+    (`aRefreshPutsTheSessionBack`, `aListingThatComesBackAfterAnAbandonTouchesNothing`,
+    `aListingThatGetsItsTurnAfterAnAbandonTouchesNothing`, `aListingLeavesTheSessionToAnAppThatTookTheMicrophone`);
+    a `finish` while the microphone closes (`aFinishDuringTheClosingSaysWhetherTheWordsAreIn`); a silent dictation
+    dropped after the notice (`aDictationDroppedAfterTheNoSoundNoticeEndsAtOnce`); quick
     stops and starts (`stoppingAndStartingQuicklyEndsInOneOpenMicrophone`); listening only from the first audio, the
     notice and the failed start (`listeningIsSaidOnlyOnceAudioArrives`,
     `everythingHeardWhileTheScreenStillSaidStartingIsSent`, `aSilentMicrophoneIsSaidThenEndsAsAFailedStart`,

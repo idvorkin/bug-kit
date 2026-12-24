@@ -72,15 +72,22 @@ closing calls that ran, and a null `ms_first_audio`.
 | `dictation_start` | `ms_input` | Finding and setting the picked microphone |
 | `dictation_start` | `ms_format` | Making the engine and reading its input format |
 | `dictation_start` | `ms_engine` | Installing the tap and starting the engine |
-| `dictation_stop` | `ms_first_audio` | From the running engine to the first audio; null when none came, also when the microphone never opened |
+| `dictation_stop` | `ms_first_audio` | From the running engine to the first audio: a number, null or left out, as below |
 | `dictation_stop` | `ms_engine_stop` | Stopping the engine and removing the tap |
 | `dictation_stop` | `ms_restore` | Putting the app's audio session back |
 | `dictation_stop` | `ms_stop_wait` | How long `stop(why:)` held the main thread for the audio work; missing for an end that waits for nothing (`finish(why:)`, a failure) |
 
 These calls run off the main thread (bead bug-11qz). A `stop(why:)` that waited its 3 seconds in vain logs
-`stop_wait_gave_up: true`, and has no other times but a null `ms_first_audio`; if the session would have been put back after that,
-`dictation_restore_skipped` says `why: "abandoned"`. An `abandon(why:)`, which never waits, logs `abandoned: true`, and
-of the times only a null `ms_first_audio` when no audio had come.
+`stop_wait_gave_up: true` and no other times; if the session would have been put back after that,
+`dictation_restore_skipped` says `why: "abandoned"`. An `abandon(why:)`, which never waits, logs `abandoned: true` and
+no times.
+
+`ms_first_audio` has three cases in every `dictation_stop`:
+
+- `null`: no audio came, also when the microphone never opened.
+- a number: when the first audio came.
+- left out: audio came, but the time couldn't be read without waiting (a `stop(why:)` that gave up, an
+  `abandon(why:)`). It is never null when audio was heard.
 
 `dictation_start` is logged when the microphone is open, before its first audio. `dictation_no_sound_yet` says that none
 came in the first 5 seconds, `opened` telling whether the microphone had opened. After 15 seconds the start has failed:

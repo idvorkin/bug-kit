@@ -11,7 +11,8 @@ protocol DictationCapture: AnyObject, Sendable {
   /// before the session is put back. It answers on the audio queue.
   var hostMicrophoneBusy: (@Sendable () -> Bool)? { get set }
   var currentInputID: String? { get }
-  func availableMicrophones() throws -> [BugMicrophone]
+  /// Lists the inputs, which opens the session for a moment and puts it back: under the same rules as `start`.
+  func availableMicrophones(turn: DictationTurn) throws -> [BugMicrophone]
   /// Opens the microphone for this turn. Each call that can block goes through `turn.opening`, and `restore`'s through
   /// its `puttingBack`, so neither goes on for a dictation that is over.
   func start(preferredInputID: String?, turn: DictationTurn) throws -> AsyncStream<Data>
@@ -98,33 +99,30 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
         category = session.category; mode = session.mode; options = session.categoryOptions
         preferred = session.preferredInput
       }
-      func restore(_ session: AVAudioSession, deactivate: Bool, turn: DictationTurn? = nil) throws {
-        func step(_ call: () throws -> Void) throws {
-          if let turn { try turn.puttingBack(call) } else { try call() }
-        }
+      func restore(_ session: AVAudioSession, deactivate: Bool, turn: DictationTurn) throws {
         let inputCategories: [AVAudioSession.Category] = [.playAndRecord, .record, .multiRoute]
         if inputCategories.contains(session.category), !inputCategories.contains(category) {
-          try step { try session.setPreferredInput(nil) }
+          try turn.puttingBack { try session.setPreferredInput(nil) }
         }
-        try step { try session.setCategory(category, mode: mode, options: options) }
+        try turn.puttingBack { try session.setCategory(category, mode: mode, options: options) }
         if category == .playAndRecord || category == .record || category == .multiRoute {
           let input = preferred.flatMap { preferred in session.availableInputs?.first { $0.uid == preferred.uid } }
-          try step { try session.setPreferredInput(input) }
+          try turn.puttingBack { try session.setPreferredInput(input) }
         }
         if deactivate, category == .ambient || category == .soloAmbient {
-          try step { try session.setActive(false, options: .notifyOthersOnDeactivation) }
+          try turn.puttingBack { try session.setActive(false, options: .notifyOthersOnDeactivation) }
         }
       }
 
-      func restoreAfterDiscovery(_ session: AVAudioSession, activated: Bool) throws {
+      func restoreAfterDiscovery(_ session: AVAudioSession, activated: Bool, turn: DictationTurn) throws {
         if activated, !AVDictationCapture.keepsDiscoveryActivation(category: category, options: options) {
           // Release our temporary mixing session before restoring a non-mixing or ducking/
           // interrupting category, so an inactive host cannot acquire exclusive audio just by listing inputs.
           // Explicit Refresh may stop a non-mixing host's I/O; do not discard the inputs
           // when AVAudioSession reports that its I/O was busy during deactivation.
-          try? session.setActive(false, options: .notifyOthersOnDeactivation)
+          try? turn.puttingBack { try session.setActive(false, options: .notifyOthersOnDeactivation) }
         }
-        try restore(session, deactivate: false)
+        try restore(session, deactivate: false, turn: turn)
       }
     }
 
@@ -243,21 +241,28 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
         options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP])
     }
 
-    func availableMicrophones() throws -> [BugMicrophone] {
+    func availableMicrophones(turn: DictationTurn) throws -> [BugMicrophone] {
       let session = AVAudioSession.sharedInstance()
       let before = SessionState(session)
-      var activated = false
+      var configured = false, activated = false
+      func putBack() throws {
+        guard configured else { return }
+        try puttingBack { try before.restoreAfterDiscovery(session, activated: activated, turn: turn) }
+      }
       do {
-        try configure(session)
-        try session.setActive(true)
+        try turn.opening(hostBusy: hostMicrophoneBusy) {
+          configured = true
+          try configure(session)
+        }
+        try turn.opening(hostBusy: hostMicrophoneBusy) { try session.setActive(true) }
         activated = true
         let inputs = (session.availableInputs ?? []).map {
           BugMicrophone(id: $0.uid, name: $0.portName, kind: $0.portType.rawValue)
         }
-        try before.restoreAfterDiscovery(session, activated: activated)
+        try putBack()
         return inputs
       } catch {
-        try? before.restoreAfterDiscovery(session, activated: activated)
+        try? putBack()
         throw error
       }
     }
@@ -301,7 +306,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
           DictationRules.micReady(sampleRate: format.sampleRate, channels: Int(format.channelCount), waited: 0) == .arm
         else { throw DictationCaptureError.noAudioFormat }
         try turn.opening(hostBusy: hostMicrophoneBusy) {
-          try timed(.engine) { try startEngine(continuation, format: format, inputID: currentInputID) }
+          try timed(.engine) { try startEngine(continuation, format: format, inputID: currentInputID, turn: turn) }
         }
         laps.opened(at: ProcessInfo.processInfo.systemUptime)
         return stream
@@ -346,7 +351,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
     /// A fresh engine whose tap reads the input's current format into the dictation's one audio stream. Starting
     /// dictation runs it once; an early engine change runs it again, and the provider hears no gap but the change.
     private func startEngine(
-      _ continuation: AsyncStream<Data>.Continuation, format: AVAudioFormat, inputID: String?
+      _ continuation: AsyncStream<Data>.Continuation, format: AVAudioFormat, inputID: String?, turn: DictationTurn
     ) throws {
       let input = engine.inputNode
       let encoder = try DictationPCMEncoder(input: format)
@@ -355,6 +360,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
       let first = DictationFirstBuffer()
       input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, queue] buffer, _ in
         if first.take() {
+          turn.hearAudio()
           let arrived = ProcessInfo.processInfo.systemUptime
           _ = queue.run { [weak self] in
             guard let self, self.generation == owner else { return }
@@ -436,7 +442,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
     /// waited for, up to two seconds, or before the first audio as long as a start may take (bug-11qz); any other error, or no format by then, stops dictation. The session's category
     /// and input are never set again here, so the rebuild stays on the microphone the route is on.
     private func rebuild(_ fields: [String: JSONValue], began: Double, token: UUID, fromRecheck: Bool) {
-      guard recording == token, capturing, let audio else { return }
+      guard recording == token, capturing, let audio, let turn else { return }
       engine = AVAudioEngine()
       let format = engine.inputNode.outputFormat(forBus: 0)
       let uptime = ProcessInfo.processInfo.systemUptime
@@ -461,7 +467,8 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
           return
         }
         do {
-          try startEngine(audio, format: format, inputID: input)
+          // The app was asked above; the turn may have ended while it answered.
+          try turn.opening(hostBusy: nil) { try startEngine(audio, format: format, inputID: input, turn: turn) }
           settling.rebuildEnded(startedAt: ProcessInfo.processInfo.systemUptime)
           logger(
             "dictation_engine_rebuilt",
@@ -470,6 +477,8 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
               "input": shapeAtStart.map { .string($0.inputPorts.joined(separator: ",")) } ?? .null,
               "mic_wait_ms": .int(Int((waited * 1000).rounded())),
             ])
+        } catch is CancellationError {
+          return
         } catch {
           rebuildFailed(fields, error: error, waited: waited)
         }
@@ -515,20 +524,27 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
       }
     }
 
-    /// bug-tk1: every stop comes through here, so this is where the app holding the microphone keeps its session.
     func restore() {
-      guard let saved else { return }
+      guard let saved, let turn else { return }
       self.saved = nil
+      do {
+        try puttingBack {
+          try timed(.restore) { try saved.restore(AVAudioSession.sharedInstance(), deactivate: true, turn: turn) }
+        }
+      } catch {
+        logger("error", ["where": "dictation_restore", "message": "Audio session settings could not be restored"])
+      }
+    }
+
+    /// bug-tk1: every stop and listing comes through here, so this is where the app holding the microphone keeps its
+    /// session.
+    private func puttingBack(_ restore: () throws -> Void) throws {
       guard DictationRules.restoresSession(hostBusy: hostMicrophoneBusy?() ?? false) else {
         logger("dictation_restore_skipped", DictationRules.restoreSkipped)
         return
       }
-      do {
-        try timed(.restore) { try saved.restore(AVAudioSession.sharedInstance(), deactivate: true, turn: turn) }
-      } catch is CancellationError {
+      do { try restore() } catch is CancellationError {
         logger("dictation_restore_skipped", ["why": "abandoned"])
-      } catch {
-        logger("error", ["where": "dictation_restore", "message": "Audio session settings could not be restored"])
       }
     }
   }

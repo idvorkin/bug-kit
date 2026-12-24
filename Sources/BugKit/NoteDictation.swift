@@ -205,8 +205,6 @@ public struct DictationJoin: Equatable, Sendable {
     private var turn: DictationTurn?
     /// The microphone is open, with or without its first audio.
     private var opened = false
-    /// This dictation's microphone gave audio, for the log.
-    private var heardAudio = false
     private var owner = UUID()
     /// This dictation lost the microphone to another app, or is restarting after that and is not listening yet: its
     /// failures are logged and keep the notice, and never become a `problem`.
@@ -264,9 +262,10 @@ public struct DictationJoin: Equatable, Sendable {
       let release = holdsHostMicrophone ? hostReleaseMicrophone : nil
       guard provider != nil || release != nil else { return }
       let audio = self.audio, turn = self.turn, backend = ending ? nil : provider, logger = self.logger
+      let heard = turn?.heardAudio == true
       let end: @MainActor () -> Void = {
         let closed = turn.map(audio.closeNow) ?? [:]
-        logger("dictation_stop", closed.merging(["why": "deinit"]) { _, why in why })
+        logger("dictation_stop", NoteDictation.stopFields(closed, why: "deinit", heardAudio: heard))
         release?()
         Task { await backend?.cancel() }
       }
@@ -310,16 +309,19 @@ public struct DictationJoin: Equatable, Sendable {
       guard !hostMicrophoneBusy() else { return }
       do {
         // A `stop` meanwhile waits for the listing, which puts the app's session back itself.
-        refreshingMicrophones = true; turn = DictationTurn()
+        let turn = DictationTurn()
+        refreshingMicrophones = true; self.turn = turn
         let listed: Result<[BugMicrophone], any Error>
-        do { listed = .success(try await audio.microphones()) } catch { listed = .failure(error) }
+        do { listed = .success(try await audio.microphones(turn: turn)) } catch { listed = .failure(error) }
         guard owner == generation else { return }
-        turn = nil; refreshingMicrophones = false
+        self.turn = nil; refreshingMicrophones = false
         microphones = try listed.get()
         if let selectedMicrophoneID, !microphones.contains(where: { $0.id == selectedMicrophoneID }) {
           selectMicrophone(nil)
           logger("dictation_input_unavailable", [:])
         }
+      } catch is DictationTurn.HostBusy {
+        return
       } catch { fail("Microphones could not be listed", ["where": "inputs"]) }
     }
 
@@ -450,7 +452,9 @@ public struct DictationJoin: Equatable, Sendable {
                 guard let self, self.owner == generation, !Task.isCancelled else { return }
                 self.onText?(DictationText.merge(before: self.typed, spoken: spoken))
               }
-              if let self, self.owner == generation, self.opened { self.closeAndEnd(why: "final") }
+              if let self, self.owner == generation, self.opened {
+                self.closeAndEnd(why: "final", finished: true)
+              }
             } catch {
               guard !Task.isCancelled else { return }
               self?.end(
@@ -479,26 +483,36 @@ public struct DictationJoin: Equatable, Sendable {
       let wait = firstAudioWait
       waitTask = Task { [weak self] in
         try? await Task.sleep(for: wait.notice, clock: .suspending)
-        guard let self, !Task.isCancelled, self.owner == generation, self.starting else { return }
-        self.noSoundYet = true
-        let state = self.audio.state()
-        Task { [weak self] in
-          let state = await state.value
-          if let self, self.owner == generation { self.silentState = state }
-        }
-        self.logger("dictation_no_sound_yet", ["opened": .bool(self.opened)])
+        guard !Task.isCancelled else { return }
+        self?.saySilent(generation)
         try? await Task.sleep(for: wait.limit - wait.notice, clock: .suspending)
-        guard !Task.isCancelled, self.owner == generation, self.starting else { return }
-        let fields: [String: JSONValue] = [
-          "where": "start", "stage": self.opened ? "first_audio" : "capture", "provider": .string(name),
-          "speech_auth": .string(self.permissions.speechStatus()),
-          "waited_ms": .int(Int((wait.limit / .milliseconds(1)).rounded())),
-        ]
-        self.fail(
-          "No sound came from the microphone. Your note is still here.",
-          fields.merging(self.silentState) { first, _ in first })
-        self.closeAndEnd(why: "no_audio")
+        guard !Task.isCancelled else { return }
+        self?.failSilent(generation, provider: name)
       }
+    }
+
+    private func saySilent(_ generation: UUID) {
+      guard owner == generation, starting else { return }
+      noSoundYet = true
+      let state = audio.state()
+      Task { [weak self] in
+        let state = await state.value
+        if let self, self.owner == generation { self.silentState = state }
+      }
+      logger("dictation_no_sound_yet", ["opened": .bool(opened)])
+    }
+
+    private func failSilent(_ generation: UUID, provider name: String) {
+      guard owner == generation, starting else { return }
+      let fields: [String: JSONValue] = [
+        "where": "start", "stage": opened ? "first_audio" : "capture", "provider": .string(name),
+        "speech_auth": .string(permissions.speechStatus()),
+        "waited_ms": .int(Int((firstAudioWait.limit / .milliseconds(1)).rounded())),
+      ]
+      fail(
+        "No sound came from the microphone. Your note is still here.",
+        fields.merging(silentState) { first, _ in first })
+      closeAndEnd(why: "no_audio")
     }
 
     /// Listening stops at once: no later audio or capture event is this dictation's. The microphone itself closes on the
@@ -579,11 +593,9 @@ public struct DictationJoin: Equatable, Sendable {
     public func abandon(why: String) {
       clearNotice()
       let wasBusy = busy
-      var fields: [String: JSONValue] = ["abandoned": .bool(true)]
-      if !heardAudio { fields["ms_first_audio"] = .null }
       dropTasks()
       turn.map(audio.abandon)
-      settle(why: why, fields, wasBusy: wasBusy, finished: false)
+      settle(why: why, ["abandoned": .bool(true)], wasBusy: wasBusy, finished: false)
     }
 
     /// A fresh report starts without the last one's notice.
@@ -630,10 +642,10 @@ public struct DictationJoin: Equatable, Sendable {
     }
 
     /// Over, but busy until the audio queue has closed the microphone and put the session back: every end the app is not
-    /// waiting for on the main thread.
-    private func closeAndEnd(why: String) {
+    /// waiting for on the main thread. `finished` is what a `finish` called meanwhile returns.
+    private func closeAndEnd(why: String, finished: Bool = false) {
       dropTasks()
-      guard let turn else { settle(why: why, [:], wasBusy: true, finished: false); return }
+      guard let turn else { settle(why: why, [:], wasBusy: true, finished: finished); return }
       let generation = owner
       closing = true
       endListening()
@@ -642,7 +654,7 @@ public struct DictationJoin: Equatable, Sendable {
       Task {
         let fields = await closed.value
         guard owner == generation else { return }
-        settle(why: why, fields, wasBusy: true, finished: false)
+        settle(why: why, fields, wasBusy: true, finished: finished)
       }
     }
 
@@ -659,11 +671,24 @@ public struct DictationJoin: Equatable, Sendable {
     }
 
     private func settle(why: String, _ fields: [String: JSONValue], wasBusy: Bool, finished: Bool) {
-      turn = nil; closing = false; micTaken = false; heardAudio = false
+      let heardAudio = turn?.heardAudio == true
+      turn = nil; closing = false; micTaken = false
       listening = false; starting = false; noSoundYet = false; processing = false; refreshingMicrophones = false
-      if wasBusy { logger("dictation_stop", fields.merging(["why": .string(why)]) { _, why in why }) }
+      if wasBusy { logger("dictation_stop", Self.stopFields(fields, why: why, heardAudio: heardAudio)) }
       resolveFinish(finished)
       releaseHostMicrophone()
+    }
+
+    /// `ms_first_audio` is null when no audio came, and left out when it came but its time isn't known.
+    private static func stopFields(
+      _ fields: [String: JSONValue], why: String, heardAudio: Bool
+    ) -> [String: JSONValue] {
+      var fields = fields
+      fields["why"] = .string(why)
+      if fields["ms_first_audio"] ?? .null == .null {
+        fields["ms_first_audio"] = heardAudio ? nil : JSONValue.null
+      }
+      return fields
     }
 
     /// bug-9s9: once per granted take, after the session is put back and `busy` is false, so the app's own audio
@@ -678,7 +703,6 @@ public struct DictationJoin: Equatable, Sendable {
       guard owner == generation, opened else { return }
       if starting {
         waitTask?.cancel(); waitTask = nil
-        heardAudio = true
         starting = false; noSoundYet = false; listening = true; micTaken = false
       }
       guard listening,

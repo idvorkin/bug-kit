@@ -6,10 +6,16 @@ final class DictationTurn: @unchecked Sendable {
   private let lock = NSLock()
   private var ended = false
   private var abandoned = false
+  private var heard = false
   private var audio: AsyncStream<Data>.Continuation?
 
   /// Not ended: opening may go on, and what the microphone reports is this dictation's.
   var live: Bool { lock.withLock { !ended } }
+
+  /// The microphone gave audio before the turn ended, whether or not the main actor has handled it yet.
+  var heardAudio: Bool { lock.withLock { heard } }
+
+  func hearAudio() { lock.withLock { if !ended { heard = true } } }
 
   /// The stream the tap fills, so ending the turn also ends the audio, whatever the engine is still doing.
   func hold(_ audio: AsyncStream<Data>.Continuation) {
@@ -36,10 +42,13 @@ final class DictationTurn: @unchecked Sendable {
   /// The app took the microphone while it was opening.
   struct HostBusy: Error {}
 
-  /// One call of opening the microphone; it does not run once the turn is over, or the app holds the microphone.
+  /// One call of opening the microphone; it does not run once the turn is over, or the app holds the microphone. The
+  /// turn can end while the app is being asked.
   func opening<Value>(hostBusy: (@Sendable () -> Bool)?, _ call: () throws -> Value) throws -> Value {
     guard live else { throw CancellationError() }
-    guard hostBusy?() != true else { throw HostBusy() }
+    let busy = hostBusy?() == true
+    guard live else { throw CancellationError() }
+    guard !busy else { throw HostBusy() }
     return try call()
   }
 
@@ -142,9 +151,9 @@ final class DictationTurn: @unchecked Sendable {
       }
     }
 
-    func microphones() async throws -> [BugMicrophone] {
+    func microphones(turn: DictationTurn) async throws -> [BugMicrophone] {
       let capture = self.capture
-      return try await queue.run { Result { try capture.availableMicrophones() } }.value.get()
+      return try await queue.run { Result { try capture.availableMicrophones(turn: turn) } }.value.get()
     }
 
     func open(preferredInputID: String?, turn: DictationTurn) async throws -> Opened {
@@ -174,12 +183,9 @@ final class DictationTurn: @unchecked Sendable {
       return queue.run { self.closeCapture(turn) }
     }
 
-    /// Also logged when the microphone never opened: no audio came.
-    private static let noAudio: [String: JSONValue] = ["ms_first_audio": .null]
-
     private func closeCapture(_ turn: DictationTurn) -> [String: JSONValue] {
       capture.stop(); capture.restore()
-      return Self.noAudio.merging(startedTurn === turn ? capture.laps.stop : [:]) { _, own in own }
+      return startedTurn === turn ? capture.laps.stop : [:]
     }
 
     /// The same, done when it returns: what comes next on the main thread (the app's call) has the session to itself.
@@ -194,9 +200,7 @@ final class DictationTurn: @unchecked Sendable {
       let waited: [String: JSONValue] = ["ms_stop_wait": .int(Int((wait.waited * 1000).rounded()))]
       guard wait.done else {
         turn.abandon()
-        return waited.merging(Self.noAudio) { first, _ in first }.merging(["stop_wait_gave_up": .bool(true)]) {
-          first, _ in first
-        }
+        return waited.merging(["stop_wait_gave_up": .bool(true)]) { first, _ in first }
       }
       return stopped.fields.merging(waited) { first, _ in first }
     }

@@ -846,11 +846,25 @@
     fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
     try await fixture.until { fixture.dictation.listening }
     fixture.dictation.stop(why: "closed")
-    #expect(fixture.events.last("dictation_stop")?["ms_first_audio"] == .null, "it heard nothing, and says so")
+    #expect(fixture.events.last("dictation_stop")?["ms_first_audio"] == .int(250))
     await fixture.provider.failNextStart()
     fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
     try await fixture.until { fixture.dictation.problem != nil && !fixture.dictation.busy }
-    #expect(fixture.events.last("dictation_stop") == ["why": .string("error")])
+    #expect(fixture.events.last("dictation_stop") == ["why": .string("error"), "ms_first_audio": .null])
+  }
+
+  @MainActor
+  @Test func audioNotYetHandledIsNotLoggedAsNone() async throws {
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    fixture.capture.silent = true
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.events.last("dictation_start") != nil }
+    fixture.capture.send(Data([0, 0]))
+    #expect(fixture.dictation.starting)
+    fixture.dictation.abandon(why: "call_started")
+    let stop = try #require(fixture.events.last("dictation_stop"))
+    #expect(stop["ms_first_audio"] == nil)
   }
 
   // MARK: - bug-11qz: opening and closing the microphone never hold the main thread
@@ -993,6 +1007,7 @@
     #expect(ProcessInfo.processInfo.systemUptime - began < 1.5)
     #expect(!fixture.dictation.busy)
     #expect(fixture.events.last("dictation_stop")?["stop_wait_gave_up"] == .bool(true))
+    #expect(fixture.events.last("dictation_stop")?["ms_first_audio"] == .null)
     fixture.capture.session = "call"
     gate.signal()
     try await fixture.until { fixture.capture.restores > 0 }
@@ -1010,7 +1025,9 @@
     let gate = DispatchSemaphore(value: 0)
     fixture.capture.duringRestore = { gate.wait() }
     fixture.dictation.stop(why: "call_started")
-    #expect(fixture.events.last("dictation_stop")?["stop_wait_gave_up"] == .bool(true))
+    let stop = try #require(fixture.events.last("dictation_stop"))
+    #expect(stop["stop_wait_gave_up"] == .bool(true))
+    #expect(stop["ms_first_audio"] == nil, "audio came, so the log does not say that none did")
     fixture.capture.session = "call"
     gate.signal()
     try await Task.sleep(for: .milliseconds(200))
@@ -1064,6 +1081,177 @@
     try await Task.sleep(for: .milliseconds(100))
     #expect(fixture.capture.session == "call")
     #expect(fixture.note.value.hasPrefix("typed spoken"), "the words so far stay")
+  }
+
+  /// Lets the held call return and waits, on the main thread, until the audio queue asks whether the app holds the
+  /// microphone: the answer can then only come after what the test does next.
+  @MainActor
+  private func holdUntilAsked(_ fixture: DictationFixture, _ gate: DispatchSemaphore) -> Bool {
+    let asked = DispatchSemaphore(value: 0)
+    let ask = fixture.capture.hostMicrophoneBusy
+    fixture.capture.hostMicrophoneBusy = {
+      asked.signal()
+      return ask?() ?? false
+    }
+    gate.signal()
+    return asked.wait(timeout: .now() + 10) == .success
+  }
+
+  @MainActor
+  @Test(arguments: [false, true])
+  func anAnswerThatComesAfterTheEndOpensNothing(abandons: Bool) async throws {
+    let (fixture, gate) = try await heldOpening()
+    defer { fixture.cleanup() }
+    #expect(holdUntilAsked(fixture, gate))
+    if abandons {
+      fixture.dictation.abandon(why: "call_started")
+    } else {
+      fixture.dictation.stop(why: "call_started")
+      #expect(fixture.capture.session == "app")
+    }
+    fixture.capture.session = "call"
+    try await fixture.until { fixture.capture.restores > 0 }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(fixture.capture.session == "call")
+    #expect(fixture.capture.mostOpen == 0)
+  }
+
+  @MainActor
+  @Test func aRefreshPutsTheSessionBack() async throws {
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    await fixture.dictation.refreshMicrophones()
+    #expect(fixture.capture.activations == 1)
+    #expect(fixture.capture.session == "app")
+    #expect(fixture.dictation.microphones.count == 2)
+    let gate = DispatchSemaphore(value: 0)
+    fixture.capture.listGate = gate
+    let refresh = Task { await fixture.dictation.refreshMicrophones() }
+    try await fixture.until { fixture.capture.session == "listing" }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { gate.signal() }
+    fixture.dictation.stop(why: "call_started")
+    #expect(fixture.capture.session == "app", "a stop waits for the listing to put it back")
+    #expect(fixture.capture.activations == 1)
+    await refresh.value
+  }
+
+  @MainActor
+  @Test func aListingThatComesBackAfterAnAbandonTouchesNothing() async throws {
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    let gate = DispatchSemaphore(value: 0)
+    fixture.capture.listGate = gate
+    let refresh = Task { await fixture.dictation.refreshMicrophones() }
+    try await fixture.until { fixture.capture.session == "listing" }
+    fixture.dictation.abandon(why: "call_started")
+    #expect(!fixture.dictation.busy)
+    fixture.capture.session = "call"
+    gate.signal()
+    await refresh.value
+    #expect(fixture.capture.session == "call")
+    #expect(fixture.capture.activations == 0)
+    #expect(fixture.capture.mostOpen == 0)
+    #expect(fixture.dictation.problem == nil)
+  }
+
+  @MainActor
+  @Test func aListingThatGetsItsTurnAfterAnAbandonTouchesNothing() async throws {
+    // The refresh looks at the app twice on the main actor, and after the second look hands its listing over at once.
+    var looks = 0
+    let fixture = try DictationFixture(hostMicrophoneBusy: {
+      looks += 1; return false
+    })
+    defer { fixture.cleanup() }
+    let gate = DispatchSemaphore(value: 0)
+    defer { gate.signal() }
+    _ = fixture.queue.run { gate.wait() }
+    let refresh = Task { await fixture.dictation.refreshMicrophones() }
+    try await fixture.until { looks == 2 }
+    #expect(fixture.capture.lists == 0)
+    fixture.dictation.abandon(why: "call_started")
+    fixture.capture.session = "call"
+    gate.signal()
+    await refresh.value
+    #expect(fixture.capture.lists == 1, "it did get its turn")
+    #expect(fixture.capture.session == "call")
+    #expect(fixture.capture.activations == 0)
+    #expect(fixture.capture.mostOpen == 0)
+  }
+
+  @MainActor
+  @Test func aListingLeavesTheSessionToAnAppThatTookTheMicrophone() async throws {
+    let host = HostRecording()
+    let fixture = try DictationFixture(hostMicrophoneBusy: { host.busy })
+    defer { fixture.cleanup() }
+    let gate = DispatchSemaphore(value: 0)
+    fixture.capture.listGate = gate
+    let refresh = Task { await fixture.dictation.refreshMicrophones() }
+    try await fixture.until { fixture.capture.session == "listing" }
+    host.busy = true
+    fixture.capture.session = "call"
+    gate.signal()
+    await refresh.value
+    #expect(fixture.capture.session == "call")
+    #expect(fixture.capture.activations == 0)
+    #expect(fixture.dictation.problem == nil)
+    #expect(!fixture.dictation.busy)
+  }
+
+  @MainActor
+  @Test(arguments: [false, true])
+  func aFinishDuringTheClosingSaysWhetherTheWordsAreIn(recognizerFails: Bool) async throws {
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    await fixture.provider.emit("spoken")
+    try await fixture.until { fixture.note.value == "typed spoken" }
+    let gate = DispatchSemaphore(value: 0)
+    fixture.capture.stopGate = gate
+    if recognizerFails { await fixture.provider.fail() } else { await fixture.provider.endByItself() }
+    try await fixture.until { fixture.capture.stops > 0 }
+    var asked = false
+    var finished: Bool?
+    Task {
+      asked = true
+      finished = await fixture.dictation.finish(why: "log_it")
+    }
+    try await fixture.until { asked }
+    #expect(finished == nil, "the microphone is still closing")
+    gate.signal()
+    try await fixture.until { finished != nil }
+    #expect(finished == !recognizerFails)
+    #expect(fixture.events.last("dictation_stop")?["why"] == .string(recognizerFails ? "error" : "final"))
+    #expect(fixture.note.value == "typed spoken")
+  }
+
+  @MainActor
+  @Test func aDictationDroppedAfterTheNoSoundNoticeEndsAtOnce() async throws {
+    let capture = TestDictationCapture()
+    capture.silent = true
+    let provider = TestNoteProvider()
+    let events = LoggedEvents()
+    let suite = "BugKit-dictation-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var dictation: NoteDictation? = NoteDictation(
+      logger: { name, fields in MainActor.assumeIsolated { events.all.append((name, fields)) } },
+      providerFactory: { [provider] in provider }, capture: capture,
+      permissions: DictationPermissions(speech: { true }, microphone: { true }),
+      defaults: defaults, firstAudioWait: (.milliseconds(100), .seconds(60)), audioQueue: DictationAudioQueue())
+    weak var dropped = dictation
+    dictation?.toggle(note: "") { _ in }
+    for _ in 0..<2_000 where dictation?.noSoundYet != true || events.last("dictation_start") == nil {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(dictation?.noSoundYet == true)
+    #expect(capture.openMicrophones == 1)
+    dictation = nil
+    #expect(dropped == nil, "waiting for the first audio does not keep it alive")
+    #expect(capture.openMicrophones == 0)
+    let stop = try #require(events.last("dictation_stop"))
+    #expect(stop["why"] == .string("deinit"))
+    #expect(stop["ms_first_audio"] == .null)
   }
 
   @MainActor
@@ -1225,6 +1413,7 @@
     let events = LoggedEvents()
     let defaults: UserDefaults
     let suite: String
+    let queue: DictationAudioQueue
     let dictation: NoteDictation
     init(
       microphone: (@MainActor () async -> Bool)? = nil,
@@ -1241,6 +1430,7 @@
       defaults = try #require(UserDefaults(suiteName: suite))
       let counts = permissions
       let events = events
+      queue = DictationAudioQueue(waitLimit: stopWait)
       dictation = NoteDictation(
         logger: { name, fields in MainActor.assumeIsolated { events.all.append((name, fields)) } },
         providerFactory: providerFactory ?? { [provider] in provider }, capture: capture,
@@ -1254,7 +1444,7 @@
           speechStatus: { "authorized" }),
         defaults: defaults, hostMicrophoneBusy: hostMicrophoneBusy, hostAcquireMicrophone: hostAcquireMicrophone,
         hostReleaseMicrophone: hostReleaseMicrophone, finishCap: finishCap, firstAudioWait: firstAudioWait,
-        audioQueue: DictationAudioQueue(waitLimit: stopWait), drawn: drawn)
+        audioQueue: queue, drawn: drawn)
     }
     func until(_ predicate: @MainActor () -> Bool) async throws {
       for _ in 0..<2_000 {
@@ -1307,7 +1497,7 @@
     /// Opens without a first piece of audio.
     var silent = false
     /// While set, opening or closing does not return until the test signals it, or for 20 s.
-    var startGate: DispatchSemaphore?, stopGate: DispatchSemaphore?
+    var startGate: DispatchSemaphore?, stopGate: DispatchSemaphore?, listGate: DispatchSemaphore?
     private(set) var heldTooLong = false
     private func hold(_ gate: DispatchSemaphore?) {
       if let gate, gate.wait(timeout: .now() + 20) == .timedOut { heldTooLong = true }
@@ -1321,7 +1511,19 @@
     private(set) var startFailureState: [String: JSONValue] = [:]
     private(set) var laps = DictationLaps()
     private var audio: AsyncStream<Data>.Continuation?
-    func availableMicrophones() throws -> [BugMicrophone] { lists += 1; return inputs }
+    /// Times a listing activated the session.
+    private(set) var activations = 0
+    func availableMicrophones(turn: DictationTurn) throws -> [BugMicrophone] {
+      lists += 1
+      var configured = false
+      defer { if configured, hostMicrophoneBusy?() != true { try? turn.puttingBack { session = "app" } } }
+      try turn.opening(hostBusy: hostMicrophoneBusy) {
+        session = "listing"; configured = true
+        hold(listGate)
+      }
+      try turn.opening(hostBusy: hostMicrophoneBusy) { activations += 1 }
+      return inputs
+    }
     var audioState: [String: JSONValue] { ["route_in": "MicrophoneBuiltIn"] }
     private var turn: DictationTurn?
     private var saved = false
@@ -1345,10 +1547,10 @@
       }
       turn.hold(continuation)
       audio = continuation
-      if !silent { continuation.yield(Data([0, 0])) }
       laps = DictationLaps()
       laps.add(.activate, seconds: 1.25); laps.add(.engine, seconds: 0.04)
       laps.opened(at: 10)
+      if !silent { send(Data([0, 0])) }
       return stream
     }
     var stops = 0
@@ -1376,7 +1578,10 @@
       duringRestore?()
       try? turn.puttingBack { session = "app" }
     }
-    func send(_ data: Data) { audio?.yield(data) }
+    func send(_ data: Data) {
+      turn?.hearAudio(); laps.firstAudio(at: 10.25)
+      audio?.yield(data)
+    }
   }
 
   private enum TestNoteError: Error { case failed }
@@ -1401,6 +1606,7 @@
     }
     func appendAudio(_ pcm16: Data) async throws {}
     func emit(_ text: String) { results?.yield(text) }
+    func endByItself() { results?.finish(); results = nil }
     func emitRecognition(_ text: String, firstStart: Double, lastEnd: Double) {
       join.update(text: text, firstStart: firstStart, lastEnd: lastEnd)
       results?.yield(join.note)
