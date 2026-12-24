@@ -60,7 +60,10 @@ logs `dictation_error` and files nothing.
 ## How long dictation's audio calls took
 
 With a Bluetooth output, starting can block the main thread for over a second (#137). These fields, in whole
-milliseconds, say how long each call took. A call that did not run has no field; a dictation that never opened the microphone has none.
+milliseconds, say how long each call took. A call that did not run has no field; a dictation that ended before it
+tried to open the microphone has none. When a saved microphone is gone and the start is tried again on Automatic, the
+fields are the second try's. A start that fails while opening logs no `dictation_start`; its `dictation_stop` has only
+the closing calls that ran, and no `ms_first_audio`.
 
 | Event | Field | What it times |
 |---|---|---|
