@@ -3,7 +3,7 @@
 
     scripts/bump-apps.py 0.4.14                    # what it would change in each app (nothing is written)
     scripts/bump-apps.py 0.4.14 --apply            # a worktree, a branch and a commit per app; nothing is pushed
-    scripts/bump-apps.py 0.4.14 --only context-grabber,audio-debugger --pin minor --apply
+    scripts/bump-apps.py 0.4.14 --only example-app,other-app --pin minor --apply
 
 The apps are the ones in ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG), each with its `repo`. The app's own checkout
 is never touched. With `--apply` each app's origin is fetched; a preview writes nothing and reads origin as last

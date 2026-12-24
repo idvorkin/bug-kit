@@ -1,4 +1,4 @@
-//  Install, judged (story 036, bug-cz4): Igor tapped Install five times and nothing happened, and the app had never
+//  Install, judged (story 036, bug-cz4): taps on Install did nothing, and the app had never
 //  looked at what iOS did with the link. Apple supports opening the over-the-air link from inside the app ("You can
 //  also use openURL from within the app to install the update", Apple's "Distribute proprietary in-house apps to
 //  Apple devices"), so the app still opens it itself; each tap is then judged by whether iOS took the link and whether

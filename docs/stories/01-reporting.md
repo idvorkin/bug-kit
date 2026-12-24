@@ -108,7 +108,7 @@ Part of the [BugKit stories](README.md).
   - once it is off screen, the screen underneath is captured again;
   - a fresh, empty dialog opens with `source` "another".
 
-- **Scenario:** Still dictating (#121, Igor via CG #341: *"If I'm recording with my microphone and I said log another start logging with the microphone again"*)
+- **Scenario:** Still dictating (#121, CG #341)
 - **Given:** I am speaking the note, the microphone recording
 - **When:** I tap *Log it and another* (or press ⇧⌘Return)
 - **Then:**
@@ -200,9 +200,9 @@ Part of the [BugKit stories](README.md).
 - **Issues:** #7, #1 (voice-input clarification), #113 (a transcript doubled with no space), #128 (dictation on an
   AirPods HFP input stopped about 150 ms after it started; CG #1090, CG beads ofed and uwn1), #133 (log why the
   microphone changed), #139 (the input coming back to the picked microphone stopped dictation; CG #1264); beads
-  bug-9j5, bug-ig8, bug-14f, bug-akc; context-grabber #1592 (a dictation stopped "interrupted" seconds after the app
+  bug-9j5, bug-ig8, bug-14f, bug-akc; CG #1592 (a dictation stopped "interrupted" seconds after the app
   came back to the front, with no reason logged); bug-vxw (#142: a device change settles with one rebuild, as
-  context-grabber's call does since its #1698); bug-gpw (a rebuild took the microphone while the app held it); bug-tk1 (a stop put dictation's session back over
+  CG's call does since its #1698); bug-gpw (a rebuild took the microphone while the app held it); bug-tk1 (a stop put dictation's session back over
   the app's call); bug-7pv (a dictation resumed as the last one ended got the old one's finish back from Log it, and
   never stopped or handed the floor back); bug-gabe (words the speech service had already sent were dropped when the
   dictation failed just after them)
@@ -374,7 +374,7 @@ Part of the [BugKit stories](README.md).
   - only a route flapping, three rebuilds inside ten seconds, stops dictation with "The microphone stopped. Your note
     is still here.", the copied error carrying the engine change's fields.
 
-- **Scenario:** A device change settles with one rebuild (#142, bead bug-vxw; context-grabber #1698's rule)
+- **Scenario:** A device change settles with one rebuild (#142, bead bug-vxw; CG #1698's rule)
 - **Given:** I am dictating, and the input moves to another microphone (AirPods connecting, a USB microphone plugged in)
 - **When:** the audio engine is rebuilt for that change
 - **Then:**
@@ -546,7 +546,7 @@ Given `<PREFIX>_BUG` notes and `<PREFIX>_BUG_AFTER=10`, reports capture evidence
 
 ### Choose the microphone and transcription service
 
-**Issues:** #1, #48, #163 (exercise-analyzer#429); beads bug-9j5, bug-ig8, bug-c7k
+**Issues:** #1, #48, #163 (EA #429); beads bug-9j5, bug-ig8, bug-c7k
 
 With dictation enabled, the report offers Automatic and an explicit “Refresh microphones” action to load iOS inputs. Opening a report does not reconfigure audio. The saved input preference applies to a fresh dictation and shows as “Saved microphone” until refreshed. Missing inputs are cleared on refresh, and a fresh dictation whose saved microphone is no longer connected (an unplugged USB receiver, say) listens on Automatic instead of failing, clears the saved choice and logs `dictation_input_unavailable` with the missing input (#163); an interruption during capture stops dictation without erasing text, and a route change is followed (#142). Apple Speech is the default, while a host factory can choose Deepgram or another streaming provider. Cloud providers skip Apple Speech authorization. Typed words and finalized speech survive interim revisions; save waits for final words, and canceled permission/network callbacks cannot alter another report.
 
@@ -554,8 +554,7 @@ Host coverage (Foundation, `swift test`): `DictationProviderTests.swift` verifie
 
 ### See the input level, and choose the microphone, on every voice input
 
-**From:** Igor, 2026-10-26: "When we're doing voice input can we make sure to be able to have a mic selector and
-then see the audio input levels? This should probably be on every voice input."
+**From:** Every voice input should have a mic selector and show the audio input level.
 **Issues:** beads bug-0b9
 **Status:** PR #99 (1d88f6b, 7e737a6, fb02ef1). The level arithmetic (silence, full scale, the dB mapping,
 smoothing, about 20 updates a second, a peak between updates) is verified on the host by `DictationLevelTests`. The
@@ -603,7 +602,7 @@ An app can give its store, log and crash capture the App Group's `Documents` dir
 
 - **Summary:** An iOS app sets BugKit up with one call and one view modifier, the same way in every app (technical)
 - **From:** the bug-kit review of 2026-12-14, finding 10 (every app hand-wired eight steps and they drifted: two never
-  pruned logs, none prepared delivery before the dialog), approved by Igor the same day. Spec:
+  pruned logs, none prepared delivery before the dialog). Spec:
   [2026-12-14-bugkit-start-design.md](../superpowers/specs/2026-12-14-bugkit-start-design.md).
 - **Issues:** bug-buu, bug-fcm
 - **Status:** `BugKit.start` and `BugKitSession`; verified on the host by `BugKitStartTests` (the log, crash capture,

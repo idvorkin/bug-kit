@@ -6,7 +6,7 @@
 # Exercise Analyzer's scripts/bugs-monitor.sh). bugs-monitor.sh is the older mode that polls devices itself.
 #
 #   scripts/inbox-monitor.sh [app]     # one app's lines, or every app's with none
-#   Monitor(command: "<bug-kit>/scripts/inbox-monitor.sh context-grabber", persistent: true)
+#   Monitor(command: "<bug-kit>/scripts/inbox-monitor.sh example-app", persistent: true)
 #
 # Lines:
 #   filed <kind> <device> <issue url> <note>     (with no app: filed <app> <kind> <device> <issue url> <note>)

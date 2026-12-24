@@ -41,13 +41,13 @@ private let started = """
   """
 private let pending = #"{"state": "pending", "code": "MZQP", "expires_at": "2026-11-24T18:05:00.000000+00:00"}"#
 private let approved = """
-  {"state": "approved", "key_id": "app_0123", "key": "ak_s3cret-key", "app": "exercise-analyzer",
+  {"state": "approved", "key_id": "app_0123", "key": "ak_s3cret-key", "app": "example-app",
    "name": "iPhone18,1 7F3A", "scopes": ["ledger:write"], "expires_at": "2026-12-01T18:00:00.000000+00:00",
    "hard_expires_at": "2027-02-22T18:00:00.000000+00:00", "services": {"ledger": "https://box.example:8451"}}
   """
 
 private let request = CockpitPairingRequest(
-  app: "exercise-analyzer", appLabel: "Exercise Analyzer", scopes: ["ledger:write"], appVersion: "2.0.0 (3675)",
+  app: "example-app", appLabel: "Example App", scopes: ["ledger:write"], appVersion: "2.0.0 (3675)",
   platform: .iOS)
 
 /// When the request starts; it lapses five minutes later, at 18:05.
@@ -83,7 +83,7 @@ private final class Clock: @unchecked Sendable {
     // The other app's add lands between this one's read and its add: the add refuses, and this app reads the
     // winner instead of writing over it.
     let shared = MemoryCockpitDeviceStore()
-    let winner = CockpitDevice(deviceID: UUID().uuidString, label: "Igor's iPhone", cockpit: nil)
+    let winner = CockpitDevice(deviceID: UUID().uuidString, label: "Example iPhone", cockpit: nil)
     shared.beforeNextInsert = { shared.stored = winner }
     #expect(try shared.identity(defaultLabel: { "iPhone18,1" }) == winner)
     #expect(shared.stored == winner)
@@ -92,9 +92,9 @@ private final class Clock: @unchecked Sendable {
   @Test func renamingKeepsTheID() throws {
     let shared = MemoryCockpitDeviceStore()
     let made = try shared.identity(defaultLabel: { "iPhone18,1" })
-    let renamed = try shared.rename(to: "  Igor's iPhone 17 Pro ")
+    let renamed = try shared.rename(to: "  Example iPhone 2 ")
     #expect(renamed.deviceID == made.deviceID)
-    #expect(renamed.label == "Igor's iPhone 17 Pro")
+    #expect(renamed.label == "Example iPhone 2")
     #expect(shared.stored == renamed)
   }
 
@@ -113,10 +113,10 @@ private final class Clock: @unchecked Sendable {
   }
 
   @Test func itRoundTripsWithTheAgreedNames() throws {
-    let device = CockpitDevice(deviceID: "D1", label: "Igor's iPad", cockpit: cockpit)
+    let device = CockpitDevice(deviceID: "D1", label: "Example iPad", cockpit: cockpit)
     let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(device)) as? [String: Any])
     #expect(json["device_id"] as? String == "D1")
-    #expect(json["label"] as? String == "Igor's iPad")
+    #expect(json["label"] as? String == "Example iPad")
     #expect(try JSONDecoder().decode(CockpitDevice.self, from: JSONEncoder().encode(device)) == device)
   }
 }
@@ -125,7 +125,7 @@ private final class Clock: @unchecked Sendable {
   @Test func startSendsEveryAgreedField() async throws {
     let stub = StubCockpit()
     stub.replies = [(201, started)]
-    let device = CockpitDevice(deviceID: "D1", label: "Igor's iPhone 17 Pro", cockpit: nil)
+    let device = CockpitDevice(deviceID: "D1", label: "Example iPhone 2", cockpit: nil)
     let start = try await CockpitPairingClient(transport: stub.transport).start(request, device: device, at: cockpit)
 
     let sent = stub.requests[0]
@@ -133,10 +133,10 @@ private final class Clock: @unchecked Sendable {
     #expect(sent.url == URL(string: "https://box.example:8456/pair/start"))
     #expect(sent.value(forHTTPHeaderField: "Content-Type") == "application/json")
     let body = try stub.sent(0)
-    #expect(body["app"] as? String == "exercise-analyzer")
-    #expect(body["app_label"] as? String == "Exercise Analyzer")
+    #expect(body["app"] as? String == "example-app")
+    #expect(body["app_label"] as? String == "Example App")
     #expect(body["device_id"] as? String == "D1")
-    #expect(body["device"] as? String == "Igor's iPhone 17 Pro")
+    #expect(body["device"] as? String == "Example iPhone 2")
     #expect(body["platform"] as? String == "iOS")
     #expect(body["scopes"] as? [String] == ["ledger:write"])
     #expect(body["app_version"] as? String == "2.0.0 (3675)")
@@ -245,7 +245,7 @@ private func dumped(_ value: some Any) -> String {
     let key = try await flow.pair(cockpit: cockpit) { codes.append($0) }
 
     #expect(codes == ["MZQP"])
-    #expect(keys.load(app: "exercise-analyzer") == key)
+    #expect(keys.load(app: "example-app") == key)
     #expect(devices.load()?.cockpit == cockpit, "the next app needs nothing typed")
     #expect(stub.requests.count == 4)
     #expect(flow.status(now: morning) == .paired(until: key.hardExpiresAt))
@@ -255,11 +255,11 @@ private func dumped(_ value: some Any) -> String {
     let stub = StubCockpit()
     stub.replies = [(201, started), (200, approved)]
     let devices = MemoryCockpitDeviceStore(
-      CockpitDevice(deviceID: "D1", label: "Igor's iPhone", cockpit: cockpit))
+      CockpitDevice(deviceID: "D1", label: "Example iPhone", cockpit: cockpit))
     _ = try await pairing(stub, devices: devices).pair(cockpit: nil) { _ in }
     #expect(stub.requests[0].url == URL(string: "https://box.example:8456/pair/start"))
     #expect(try stub.sent(0)["device_id"] as? String == "D1")
-    #expect(try stub.sent(0)["device"] as? String == "Igor's iPhone")
+    #expect(try stub.sent(0)["device"] as? String == "Example iPhone")
   }
 
   @Test func noAddressAnywhereSaysSo() async {
@@ -281,7 +281,7 @@ private func dumped(_ value: some Any) -> String {
     #expect(devices.load()?.cockpit == nil)
 
     let shared = StubCockpit()
-    let sharedHTTP = MemoryCockpitDeviceStore(CockpitDevice(deviceID: "D1", label: "Igor's iPhone", cockpit: http))
+    let sharedHTTP = MemoryCockpitDeviceStore(CockpitDevice(deviceID: "D1", label: "Example iPhone", cockpit: http))
     await #expect(throws: CockpitPairingError.notHTTPS) {
       _ = try await pairing(shared, devices: sharedHTTP).pair(cockpit: nil) { _ in }
     }
@@ -304,7 +304,7 @@ private func dumped(_ value: some Any) -> String {
     await #expect(throws: CockpitPairingError.denied) {
       _ = try await pairing(stub, keys: keys).pair(cockpit: cockpit) { _ in }
     }
-    #expect(keys.load(app: "exercise-analyzer") == nil)
+    #expect(keys.load(app: "example-app") == nil)
   }
 
   @Test func itStopsPollingWhenTheRequestLapses() async {
@@ -353,7 +353,7 @@ private func dumped(_ value: some Any) -> String {
     let flow = pairing(stub, devices: devices, keys: keys)
     _ = try await flow.pair(cockpit: cockpit) { _ in }
     flow.forget()
-    #expect(keys.load(app: "exercise-analyzer") == nil)
+    #expect(keys.load(app: "example-app") == nil)
     #expect(devices.load() != nil, "the shared identity stays for the other apps")
     #expect(flow.status() == .unpaired)
   }

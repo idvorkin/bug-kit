@@ -56,7 +56,7 @@
 
   @MainActor
   @Test func dictationStartFailureKeepsTheErrorThatCausedIt() async throws {
-    // #117: "Voice input could not start" alone can't say what refused the mic (context-grabber#876).
+    // #117: "Voice input could not start" alone can't say what refused the mic (CG #876).
     let fixture = try DictationFixture()
     defer { fixture.cleanup() }
     fixture.capture.startError = NSError(
@@ -74,7 +74,7 @@
 
   @MainActor
   @Test func dictationUnpluggedSavedMicrophoneFallsBackToAutomaticAtStart() async throws {
-    // #163 (EA #429): the USB receiver saved on Sunday was unplugged today; tapping the mic without opening the
+    // #163 (EA #429): the saved USB receiver was unplugged; tapping the mic without opening the
     // menu failed with a bare "CaptureError error 0" instead of listening on whatever iOS routes to.
     let fixture = try DictationFixture()
     defer { fixture.cleanup() }

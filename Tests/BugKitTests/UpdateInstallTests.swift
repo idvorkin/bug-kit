@@ -7,12 +7,12 @@ import Testing
 @testable import BugKit
 
 private let offer = CockpitBuild(
-  name: "grabber-33f057ead", bundleID: "com.idvorkin.grabbernative", version: "2.0.0", build: "5359",
-  sha: "33f057ead",
-  install: "itms-services://?action=download-manifest&url=https://c.example.ts.net/builds/grabber-33f057ead.plist",
-  manifest: "https://c.example.ts.net/builds/grabber-33f057ead.plist")
+  name: "app-aaaa11112", bundleID: "com.example.app", version: "2.0.0", build: "120",
+  sha: "aaaa11112",
+  install: "itms-services://?action=download-manifest&url=https://c.example.ts.net/builds/app-aaaa11112.plist",
+  manifest: "https://c.example.ts.net/builds/app-aaaa11112.plist")
 private let running = BugKitRunningBuild(
-  bundleID: "com.idvorkin.grabbernative", version: "2.0.0", build: "5349", commit: "54d9d24e4")
+  bundleID: "com.example.app", version: "2.0.0", build: "110", commit: "bbbb22224")
 
 @Test func installOutcomeFollowsWhatIOSDid() {
   #expect(BugKitInstallOutcome(accepted: false, leftApp: false) == .refused)
@@ -37,7 +37,7 @@ private let running = BugKitRunningBuild(
 @Test func installOpenIsLoggedAsSoonAsIOSAnswers() {
   let fields = BugKitUpdates.installOpenFields(build: offer, accepted: true)
   #expect(fields["action"] == .string("install_open"))
-  #expect(fields["build"] == .string("grabber-33f057ead"))
+  #expect(fields["build"] == .string("app-aaaa11112"))
   #expect(fields["url"] == .string(offer.install!))
   #expect(fields["accepted"] == .bool(true))
   #expect(fields["outcome"] == nil)
@@ -55,7 +55,7 @@ private let running = BugKitRunningBuild(
 @Test func installPromptIsLoggedAfterTheWaitEvenWhenATapSupersedesIt() {
   let fields = BugKitInstallOutcome.noPrompt.promptFields(build: offer, leftApp: false)
   #expect(fields["action"] == .string("install_prompt"))
-  #expect(fields["build"] == .string("grabber-33f057ead"))
+  #expect(fields["build"] == .string("app-aaaa11112"))
   #expect(fields["left_app"] == .bool(false))
   #expect(fields["outcome"] == .string("no_prompt"))
   #expect(fields["superseded"] == nil)
@@ -72,9 +72,9 @@ private let running = BugKitRunningBuild(
   #expect(problem.message == "iOS wouldn't open the install link")
   #expect(problem.context == "BugKitUpdates.install")
   #expect(problem.autoFile == false)
-  #expect(problem.build == "2.0.0 (5349) 54d9d24e")
+  #expect(problem.build == "2.0.0 (110) bbbb2222")
   #expect(problem.extra["url"] == .string(offer.install!))
-  #expect(problem.extra["offer"] == .string("grabber-33f057ead"))
+  #expect(problem.extra["offer"] == .string("app-aaaa11112"))
   #expect(problem.extra["outcome"] == .string("refused"))
   #expect(problem.extra["builds_page"] == .string("https://c.example.ts.net/builds/"))
   #expect(problem.copyText.contains("itms-services://"))

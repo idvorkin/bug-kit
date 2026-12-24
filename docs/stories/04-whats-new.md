@@ -201,10 +201,10 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 ### User Story 035:
 
 - **Summary:** Updates: this build against the Cockpit's builds, Install the newest, and what each newer build changed
-- **From:** Igor, Cockpit chat 2026-11-30 07:59 ([#151](https://github.com/idvorkin/bug-kit/issues/151))
+- **From:** [#151](https://github.com/idvorkin/bug-kit/issues/151)
 - **Status:**
   - `BugKitUpdates` (Foundation: the Cockpit's build list, this build's commit, the comparison and each newer build's own changes) and `BugKitUpdatesView` / `BugKitUpdatesLink` (SwiftUI). Verified on the host by `UpdatesTests`; the view by typecheck.
-  - Checked against the live Cockpit's `/builds/index.json` (cockpit 8e0eaf1, 2026-11-30): its 3 Grabber builds decode; 26c1de6c reads up to date; 874e192b reads one newer build adding 16 stories; a commit not on the Cockpit reads not listed; no commit reads can't compare.
+  - Checked against the live Cockpit's `/builds/index.json` (2026-11-30): its builds decode; the newest build reads up to date; an older one reads one newer build and its stories; a commit not on the Cockpit reads not listed; no commit reads can't compare.
   - Lists main's builds only, ordered by build number (bug-e2b): see story 036's "Only main's builds".
   - Still to do: a device check (one app behind, one up to date) once an app adopts it.
 
@@ -259,11 +259,11 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 ### User Story 036:
 
 - **Summary:** The app checks the Cockpit by itself and a small banner offers a newer build: "Build N is ready: What's new · Install"
-- **From:** Igor, 2026-12-14 ("every app should check the Cockpit for a newer build and offer to install it … that one, I can install over the web"); spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
-- **Issues:** bug-cz4 (Install did nothing on the phone, grabber 5349 to 5359, 2026-12-14)
+- **From:** every app should check the Cockpit for a newer build and offer to install it over the web; spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
+- **Issues:** bug-cz4 (Install did nothing on the phone)
 - **Status:**
   - `BugKitUpdateMonitor` (Foundation: the throttle, the offer rule, dismissal, the log) and `.bugKitUpdates(…)` (the banner, iOS; nothing elsewhere). Verified on the host by `UpdateMonitorTests` (macOS, so the modifier's no-op off iOS compiles); the banner by typecheck (generic iOS, watchOS and Mac Catalyst builds). Merged in [3fa41bd](https://github.com/idvorkin/bug-kit/commit/3fa41bd) (#190), released as v0.4.13; CI's Swift 6 iOS and watchOS compile passed. A remembered offer must be main's, and Updates names branch-only and branch builds (bug-0fb): host `UpdateMonitorTests`. Only main's builds, one order (bug-e2b): `CockpitBuild.isMain` (the Cockpit's `channel`, else the name), `builds(for:in:)` by build number; the uploaders' `-branch` mark; host `UpdateMonitorTests`, `UpdatesTests`, `test_ota_upload.py`, `test_release_scripts.py`. Still to do: a device check once an app with two published builds adopts it.
-  - Install, judged (bug-cz4): `BugKitInstallOutcome` and `BugKitUpdates.buildsPage` (Foundation), `BugKitInstallTracker` (iOS: SwiftUI `openURL` with its result, the app resigning active as the prompt). Verified on the host by `UpdateInstallTests`; the banner and Updates by typecheck (Swift 6, iOS app and app extension). Still to do: the device check, the first `install_open`/`install_prompt` from Igor's phone, which also shows whether the install alert makes the app resign active.
+  - Install, judged (bug-cz4): `BugKitInstallOutcome` and `BugKitUpdates.buildsPage` (Foundation), `BugKitInstallTracker` (iOS: SwiftUI `openURL` with its result, the app resigning active as the prompt). Verified on the host by `UpdateInstallTests`; the banner and Updates by typecheck (Swift 6, iOS app and app extension). Still to do: the device check, the first `install_open`/`install_prompt` from a phone, which also shows whether the install alert makes the app resign active.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -326,7 +326,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 ### User Story 037:
 
 - **Summary:** Optionally, a notification when a newer build lands while the app is in the background
-- **From:** Igor, 2026-12-14 (same request); spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
+- **From:** the same request; spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
 - **Status:**
   - `BugKitUpdateMonitor.backgroundCheck` (which build to announce, once) verified on the host by `UpdateMonitorTests`; the refresh scheduling and the notification by typecheck. Merged in [3fa41bd](https://github.com/idvorkin/bug-kit/commit/3fa41bd) (#190), v0.4.13; no app turns it on yet. Still to do: a device check (background refresh time is iOS's to give).
 
@@ -348,7 +348,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 ### User Story 038:
 
 - **Summary:** Every app's main is published to the Cockpit after its merges, so an installed build can offer it
-- **From:** Igor, 2026-12-14 ("every app should check the Cockpit for a newer build and offer to install it"); the lead: every app publishes each merge, never slowing a merge; bead bug-kkt
+- **From:** every app publishes each merge, never slowing a merge; bead bug-kkt
 - **Status:**
   - `scripts/ota-watch.sh`: polls each app's origin/main, waits for main to be quiet, builds it with the app's `just ota` in a worktree of its own, one app at a time and only under a load limit. Verified on the host by `scripts/tests/test_ota_watch.py` (quiet wait, the worktree, no rebuild, a failure kept until main moves, a busy lane retried, one watcher). Still to do: running it on the Mac for every app.
 

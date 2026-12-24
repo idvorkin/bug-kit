@@ -7,7 +7,7 @@ Stories 070–079: see where the time went, without slowing the app or sending w
 
 **Summary**: an app that gives no collector address does no tracing work.
 
-**From**: Igor, 2026-12-03, Cockpit thread igor2-88g.2026.
+**From**: the tracing request (spec: 2026-12-03-tracing-design.md).
 
 **Status**:
 - `BugKitTracing`. Host: `TracingTests` and `FrameSamplerTests`. A device check is still to do, with the first app that adopts it.
@@ -26,7 +26,7 @@ Scenario: No collector
 
 **Summary**: steps go out in the background, in OTLP JSON. When the collector doesn't answer they are dropped.
 
-**From**: Igor, 2026-12-03, igor2-88g.2026.
+**From**: the tracing request.
 
 **Status**:
 - `BugKitTracing`. Host: `TracingTests` and `LoopbackTests`, and Jaeger 2.23.0 on the Mac (nested steps, a failed step and a frames window read back, 2026-12-03). A device check is still to do.
@@ -64,7 +64,7 @@ Scenario: Too many steps
 
 **Summary**: only a request to the app's own Cockpit carries the trace's id.
 
-**From**: Igor, 2026-12-03, igor2-88g.2026.
+**From**: the tracing request.
 
 **Status**:
 - `BugKitTracing`. Host: `TracingTests` and `LoopbackTests`. Cockpit joining the trace is not checked yet.
@@ -91,7 +91,7 @@ Scenario: The Cockpit redirects elsewhere
 
 **Summary**: only listed names, with numbers, yes/no or words from the app's source, can go out.
 
-**From**: Igor, 2026-12-03, igor2-88g.2026.
+**From**: the tracing request.
 
 **Status**:
 - `BugKitTracing`. Host: `TracingTests` (what goes out, read back) and `Tests/Adoption/TracingTextRefused.swift.fixture`
@@ -115,7 +115,7 @@ Scenario: A failed step
 
 **Summary**: every window of frames goes out as one span, with the slow frames and a few usual ones.
 
-**From**: Igor, 2026-12-03, igor2-88g.2026. The cap on slow frames: Larry, reporting Igor, 2026-12-03.
+**From**: the tracing request; the cap on slow frames came with it.
 
 **Status**:
 - `FrameSampler`. Host: `FrameSamplerTests`. Not used by an app yet.
@@ -149,7 +149,7 @@ Scenario: Too many frames
 **Summary**: a camera app times every camera frame, and each window sends only the frames above P90 and a few usual
 ones.
 
-**From**: Igor, 2026-12-04, via Larry (context-grabber bead context-grabber-9q7x, bead bug-8wc).
+**From**: bead bug-8wc.
 
 **Status**:
 - `FrameSampler(window:budgetMs:)`. Host: `FrameSamplerTests` (a camera window with real-looking frame times keeps
@@ -172,8 +172,7 @@ Scenario: A window of camera frames
 
 **Summary**: apps use the shared Cockpit-derived collector default and let the person change or clear it.
 
-**From**: Igor, 2026-12-04, via Larry (context-grabber beads context-grabber-9q7x and context-grabber-jh9z, bead
-bug-7ah). Grabber, Exercise Analyzer and Magic Monitor each kept a copy of the rule; it lives here now.
+**From**: bead bug-7ah. Grabber, Exercise Analyzer and Magic Monitor each kept a copy of the rule; it lives here now.
 
 **Status**:
 - `TraceCollector`. Host: `TraceCollectorTests` (every case the three apps' copies tested).

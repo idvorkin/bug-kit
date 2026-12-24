@@ -154,9 +154,9 @@ import Testing
 
   @Test func subjectsThatStartWithTheirStory() {
     #expect(
-      WhatsNew.parse(subject: "Story 203: the Cockpit's usage left, as a strip on the native home screen")
+      WhatsNew.parse(subject: "Story 203: the space left, as a strip on the home screen")
         == .init(
-          story: 203, text: "The Cockpit's usage left, as a strip on the native home screen", issue: nil, leading: true)
+          story: 203, text: "The space left, as a strip on the home screen", issue: nil, leading: true)
     )
     #expect(
       WhatsNew.parse(subject: "Story 146 (#164): a gentle shake opens the report, read from the motion itself")
@@ -165,22 +165,22 @@ import Testing
     #expect(
       WhatsNew.parse(subject: "Story 147: the home screen holds only the launchers (#166)")
         == .init(story: 147, text: "The home screen holds only the launchers", issue: 166, leading: true))
-    #expect(WhatsNew.parse(subject: "Story 037 (#139): every finished workout rides to Larry")?.story == 37)
+    #expect(WhatsNew.parse(subject: "Story 037 (#139): every finished list is sent")?.story == 37)
   }
 
   @Test func subjectsThatNameTheirStoriesInBrackets() {
     #expect(
-      WhatsNew.parse(subject: "Think of a card opens the trainer instead of a native card port (story 133)")
+      WhatsNew.parse(subject: "The example row opens the other app (story 133)")
         == .init(
-          story: 133, text: "Think of a card opens the trainer instead of a native card port", issue: nil,
+          story: 133, text: "The example row opens the other app", issue: nil,
           leading: false))
     #expect(
-      WhatsNew.parse(subject: "Gym Timer: RESET on the turned face when paused or finished (story 181, #132)")
+      WhatsNew.parse(subject: "Timer: RESET when paused or finished (story 181, #132)")
         == .init(
-          story: 181, text: "Gym Timer: RESET on the turned face when paused or finished", issue: 132, leading: false))
-    #expect(WhatsNew.parse(subject: "Native app: Box breathing (stories 160-165)")?.story == 160)
-    #expect(WhatsNew.parse(subject: "Native app: Box breathing (stories 160-165)")?.text == "Native app: Box breathing")
-    #expect(WhatsNew.parse(subject: "Home: an Exercise Analyzer row (#142, story 134)")?.story == 134)
+          story: 181, text: "Timer: RESET when paused or finished", issue: 132, leading: false))
+    #expect(WhatsNew.parse(subject: "Example app: Notes (stories 160-165)")?.story == 160)
+    #expect(WhatsNew.parse(subject: "Example app: Notes (stories 160-165)")?.text == "Example app: Notes")
+    #expect(WhatsNew.parse(subject: "Home: an example row (#142, story 134)")?.story == 134)
   }
 
   @Test func issueFirstBracketSubjectsReachTheFeed() {
@@ -212,10 +212,10 @@ import Testing
 
   @Test func bookkeepingAndStorylessSubjectsAreDropped() {
     for subject in [
-      "Story 147 Status names 80b7186", "Story 133: Status names 0152b68", "Story 203 Status names its commit 3da9e54",
-      "Story 080 Status: d9c1fd1 verified on the phone (#146)", "Merge native/mirror into native/ports",
+      "Story 147 Status names 1a2b3c4", "Story 133: Status names 2b3c4d5", "Story 203 Status names its commit 3c4d5e6",
+      "Story 080 Status: 4d5e6f7 verified on the phone (#146)", "Merge native/mirror into native/ports",
       "Merge pull request #134 from owner/native/05-live-activity (story 106)", "WIP story 12",
-      "no-mistakes(review): Story 120 Status names its commit 7ba6357", "Native Call: send the Cockpit's origin (#136)",
+      "no-mistakes(review): Story 120 Status names its commit 5e6f7a8", "Native Call: send the Cockpit's origin (#136)",
       "",
     ] {
       #expect(WhatsNew.parse(subject: subject) == nil, Comment(rawValue: subject))

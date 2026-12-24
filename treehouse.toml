@@ -1,4 +1,4 @@
-# The worktree pool (https://github.com/kunchenguid/treehouse; mac-driver docs/build-turn.md, "Worktrees come from
+# The worktree pool (https://github.com/kunchenguid/treehouse; the Mac's build-turn notes, "Worktrees come from
 # treehouse"). A slot is a worktree that is leased, worked in, returned and leased again. Its git-ignored .build and
 # DerivedData stay in it across returns, so disk stays bounded at one set of build folders per slot and the next
 # branch's `swift test` and simulator build reuse them.

@@ -8,7 +8,7 @@ Stories 060–069: one client every app uses to send to the Cockpit, with its ad
 **Summary**: a send the Cockpit could not take now waits on disk and goes out when it answers, in order. A repeat to a
 Cockpit POST within 24 hours is not done twice.
 
-**From**: S6 of the shared-code list (Igor, 2026-12-02, Cockpit thread igor2-88g.1989); Think a Card's ledger outbox;
+**From**: S6 of the shared-code list; Think a Card's ledger outbox;
 Exercise Analyzer's workout sends.
 
 **Status**:

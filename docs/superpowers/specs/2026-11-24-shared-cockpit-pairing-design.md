@@ -1,17 +1,14 @@
 # Shared Cockpit pairing across Igor's apps (design proposal, #144)
 
-Status: decided. Igor picked C on 2026-11-24: per-app keys plus a shared device identity, one approval tap per device.
+Status: decided. C was picked: per-app keys plus a shared device identity, one approval tap per device.
 BugKit builds the app side; Larry builds the keyring side ('approve every pending request from this device',
 'revoke device').
 
 ## Summary
 
-Igor, 2026-11-24: "do we have some kind of shared component so we can share our login key across all of the apps we
-have installed? We also need a login key to talk to the Cockpit, the same way we do it with Stack Trainer."
-
 Each of Igor's apps that talks to the Cockpit (Context Grabber, Think a Card / Stack Trainer, Exercise Analyzer, and
 the board) pairs on its own today, two different ways, and one of them needs a code Igor can't get himself
-(context-grabber #1356). This proposal gives every app the same pairing: tap "Pair with the Cockpit", approve a card
+(CG #1356). This proposal gives every app the same pairing: tap "Pair with the Cockpit", approve a card
 in the Inbox, done. Pairing once per device should be enough for every app where that's safe.
 
 ## Goals
@@ -38,7 +35,7 @@ in the Inbox, done. Pairing once per device should be enough for every app where
 
 ## The open question: one key per app, or one shared key
 
-| | A. One key per app (Igor's 11/22 decision) | B. One shared key per device | C. Per-app keys, shared device identity |
+| | A. One key per app (the first decision) | B. One shared key per device | C. Per-app keys, shared device identity |
 |---|---|---|---|
 | Approvals per new device | One per app (4 cards) | One | One per app, but each card is pre-filled and approving can cover "all my apps on this device" |
 | Cut off one app | Yes, alone | No: revoking cuts every app | Yes, alone |
@@ -49,7 +46,7 @@ in the Inbox, done. Pairing once per device should be enough for every app where
 
 ## Decision
 
-**C (Igor, 2026-11-24).** Keep one key per app, so each app holds only its own scopes and can be revoked alone, which was Igor's 11/22
+**C.** Keep one key per app, so each app holds only its own scopes and can be revoked alone, which was the first decision's
 reason. Share what's harmless to share: the device's identity (its label and the Cockpit's address) in a keychain
 group all of Igor's apps can read, so the second app on a device needs nothing typed. Ask keyring for one small
 addition, "approve every pending request from this device" on the card, so a new phone is one tap even with four
@@ -62,10 +59,10 @@ device and scopes) is:
 
 | Field | What it is | Example |
 |---|---|---|
-| `app` | Which app is asking, a stable short name | `exercise-analyzer` |
-| `app_label` | The app's name as Igor sees it on the card | `Exercise Analyzer` |
+| `app` | Which app is asking, a stable short name | `example-app` |
+| `app_label` | The app's name as Igor sees it on the card | `Example App` |
 | `device_id` | The shared device identity: one random id per device, made by the first of Igor's apps to pair and read by the rest; it never changes for that device | a UUID |
-| `device` | The device's label, also shared, editable by Igor | `Igor's iPhone 17 Pro` |
+| `device` | The device's label, also shared, editable by Igor | `Example iPhone` |
 | `platform` | `iOS`, `iPadOS`, `macOS` or `watchOS` | `iOS` |
 | `scopes` | Only the scopes this app needs | `["workout"]` |
 | `app_version` | The app's build, for the card and for debugging | `2.0.0 (3675)` |
@@ -103,7 +100,7 @@ device" approves, and "revoke device" revokes every key issued to that `device_i
 
 - Up to 3 requests can be open at once, so four apps on a new device asking together would get a *too many* on the
   fourth. Raise the limit per device, or count by `device_id`.
-- The card shows `app`, now a short name (`exercise-analyzer`); show `app_label` instead.
+- The card shows `app`, now a short name (`example-app`); show `app_label` instead.
 - Pairing again replaces the old key by app, origin and device *name*. Key that on `device_id`, so a rename doesn't
   leave an old key live, and two devices given one name don't revoke each other.
 - The scopes known today are `ledger:write` and `cockpit:chat`. A new one, such as Exercise Analyzer's workout
@@ -117,8 +114,8 @@ device" approves, and "revoke device" revokes every key issued to that `device_i
 
 ## Adoption order
 
-1. Think a Card / Stack Trainer (its one-time link is what blocked Igor in context-grabber #1356).
-2. Exercise Analyzer (needs a key for live workout stats, exercise-analyzer #376).
+1. Think a Card / Stack Trainer (its one-time link is what blocked Igor in CG #1356).
+2. Exercise Analyzer (needs a key for live workout stats, EA #376).
 3. Context Grabber (move its existing pairing onto the shared flow).
 
 ## Open questions for Igor
