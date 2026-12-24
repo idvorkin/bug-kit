@@ -358,27 +358,30 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
       shapeAtStart = Self.shape(AVAudioSession.sharedInstance())
       let owner = UUID(); generation = owner
       let first = DictationFirstBuffer()
-      input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, queue] buffer, _ in
-        if first.take() {
-          turn.hearAudio()
-          let arrived = ProcessInfo.processInfo.systemUptime
-          _ = queue.run { [weak self] in
-            guard let self, self.generation == owner else { return }
-            self.laps.firstAudio(at: arrived)
+      try turn.startingEngine(
+        installTap: {
+          input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self, queue] buffer, _ in
+            if first.take() {
+              turn.hearAudio()
+              let arrived = ProcessInfo.processInfo.systemUptime
+              _ = queue.run { [weak self] in
+                guard let self, self.generation == owner else { return }
+                self.laps.firstAudio(at: arrived)
+              }
+            }
+            guard let data = encoder.encode(buffer) else { return }
+            if case .dropped = continuation.yield(data) {
+              continuation.finish()
+              _ = queue.run { [weak self] in
+                guard let self, self.generation == owner else { return }
+                self.failed(DictationProviderError.audioOverflow.localizedDescription, ["where": "audio_overflow"])
+              }
+            }
           }
-        }
-        guard let data = encoder.encode(buffer) else { return }
-        if case .dropped = continuation.yield(data) {
-          continuation.finish()
-          _ = queue.run { [weak self] in
-            guard let self, self.generation == owner else { return }
-            self.failed(DictationProviderError.audioOverflow.localizedDescription, ["where": "audio_overflow"])
-          }
-        }
-      }
-      tapInstalled = true
-      engine.prepare()
-      try engine.start()
+          tapInstalled = true
+        },
+        prepare: { engine.prepare() },
+        start: { try engine.start() })
       inputAtStart = inputID
     }
 
@@ -467,8 +470,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
           return
         }
         do {
-          // The app was asked above; the turn may have ended while it answered.
-          try turn.opening(hostBusy: nil) { try startEngine(audio, format: format, inputID: input, turn: turn) }
+          try startEngine(audio, format: format, inputID: input, turn: turn)
           settling.rebuildEnded(startedAt: ProcessInfo.processInfo.systemUptime)
           logger(
             "dictation_engine_rebuilt",

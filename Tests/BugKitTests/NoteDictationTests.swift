@@ -1117,6 +1117,32 @@
   }
 
   @MainActor
+  @Test(arguments: [false, true])
+  func anEngineStillPreparingAtTheEndIsNeverStarted(abandons: Bool) async throws {
+    let fixture = try DictationFixture(stopWait: 0.3)
+    defer { fixture.cleanup() }
+    let gate = DispatchSemaphore(value: 0)
+    fixture.capture.prepareGate = gate
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.capture.preparing }
+    #expect(fixture.capture.tapInstalled)
+    if abandons {
+      fixture.dictation.abandon(why: "call_started")
+    } else {
+      fixture.dictation.stop(why: "call_started")
+      #expect(fixture.events.last("dictation_stop")?["stop_wait_gave_up"] == .bool(true))
+    }
+    fixture.capture.session = "call"
+    gate.signal()
+    try await fixture.until { fixture.capture.restores > 0 }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(fixture.capture.mostOpen == 0, "the engine is not started")
+    #expect(!fixture.capture.tapInstalled, "the closing cleans up what was set up")
+    #expect(fixture.capture.session == "call")
+    #expect(!fixture.capture.heldTooLong)
+  }
+
+  @MainActor
   @Test func aRefreshPutsTheSessionBack() async throws {
     let fixture = try DictationFixture()
     defer { fixture.cleanup() }
@@ -1498,6 +1524,8 @@
     var silent = false
     /// While set, opening or closing does not return until the test signals it, or for 20 s.
     var startGate: DispatchSemaphore?, stopGate: DispatchSemaphore?, listGate: DispatchSemaphore?
+    var prepareGate: DispatchSemaphore?
+    private(set) var preparing = false, tapInstalled = false
     private(set) var heldTooLong = false
     private func hold(_ gate: DispatchSemaphore?) {
       if let gate, gate.wait(timeout: .now() + 20) == .timedOut { heldTooLong = true }
@@ -1543,7 +1571,15 @@
         hold(startGate)
       }
       try turn.opening(hostBusy: hostMicrophoneBusy) {
-        openMicrophones += 1; mostOpen = max(mostOpen, openMicrophones)
+        try turn.startingEngine(
+          installTap: { tapInstalled = true },
+          prepare: {
+            preparing = true
+            hold(prepareGate)
+          },
+          start: {
+            openMicrophones += 1; mostOpen = max(mostOpen, openMicrophones)
+          })
       }
       turn.hold(continuation)
       audio = continuation
@@ -1555,7 +1591,7 @@
     }
     var stops = 0
     func stop() {
-      stops += 1
+      stops += 1; tapInstalled = false
       if audio != nil {
         laps.add(.engineStop, seconds: 0.2)
         hold(stopGate)

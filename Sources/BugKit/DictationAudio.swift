@@ -52,6 +52,14 @@ final class DictationTurn: @unchecked Sendable {
     return try call()
   }
 
+  /// The engine's calls that open the microphone, in order. Each can block, so none begins once the turn is over; what
+  /// was set up by then is for the turn's closing to clean up.
+  func startingEngine(installTap: () throws -> Void, prepare: () throws -> Void, start: () throws -> Void) throws {
+    try opening(hostBusy: nil, installTap)
+    try opening(hostBusy: nil, prepare)
+    try opening(hostBusy: nil, start)
+  }
+
   /// One call of putting the app's session back; it does not run once the session is the app's.
   func puttingBack<Value>(_ call: () throws -> Value) throws -> Value {
     guard !lock.withLock({ abandoned }) else { throw CancellationError() }

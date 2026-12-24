@@ -264,7 +264,8 @@ Part of the [BugKit stories](README.md).
     `aRestoreThatFinishesAfterTheStopGaveUpTouchesNothing`, `anAppsObserverOnTheMainQueueCannotHangAStop`); an
     app that drops it without waiting (`abandoningAnOpeningThatHangsWaitsForNothing`,
     `abandoningAClosingThatHangsKeepsTheWordsAndTheCallsSession`); no opening step once the turn ended while the app
-    was being asked (`anAnswerThatComesAfterTheEndOpensNothing`); the microphone listing under the same rules
+    was being asked (`anAnswerThatComesAfterTheEndOpensNothing`), nor the engine started
+    when it ended during the engine's preparing (`anEngineStillPreparingAtTheEndIsNeverStarted`); the microphone listing under the same rules
     (`aRefreshPutsTheSessionBack`, `aListingThatComesBackAfterAnAbandonTouchesNothing`,
     `aListingThatGetsItsTurnAfterAnAbandonTouchesNothing`, `aListingLeavesTheSessionToAnAppThatTookTheMicrophone`);
     a `finish` while the microphone closes (`aFinishDuringTheClosingSaysWhetherTheWordsAreIn`); a silent dictation

@@ -686,7 +686,7 @@ public struct DictationJoin: Equatable, Sendable {
       var fields = fields
       fields["why"] = .string(why)
       if fields["ms_first_audio"] ?? .null == .null {
-        fields["ms_first_audio"] = heardAudio ? nil : JSONValue.null
+        if heardAudio { fields.removeValue(forKey: "ms_first_audio") } else { fields["ms_first_audio"] = .null }
       }
       return fields
     }
