@@ -802,8 +802,10 @@ public enum WhatsNew {
       besides
       + touching.filter { commit in
         if speaks(commit) { return true }
-        // A merge answers only for a story its own title names: what it brought is judged by itself (bug-h77c).
-        if commit.isMerge && changes(commit, from, mergeTitles: true).isEmpty { return false }
+        // A merge answers only for a story number in its own title: what it brought is judged by itself (bug-h77c).
+        if commit.isMerge {
+          guard let named = parse(subject: commit.subject), !from.tooling.contains(named.story) else { return false }
+        }
         let subject = commit.subject.trimmingCharacters(in: .whitespacesAndNewlines)
         return !isMerge(commit, subject) && matches(followUp, subject) == nil && matches(unseenType, subject) == nil
           && !namesOnlyTooling(commit, from)

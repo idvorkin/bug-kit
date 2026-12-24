@@ -267,6 +267,13 @@ import Testing
     #expect(verdict([merge, lost]) == .missing([lost]))
   }
 
+  @Test(arguments: ["Steadier tests for story 012", "Part of my-app-k3f9"])
+  func aMergeIsNotAskedForAStoryOnlyItsMessageReaches(body: String) {
+    var merge = commit("eeeeeee5", "Quieter checks (#9)", body: body)
+    merge.isMerge = true
+    #expect(verdict([merge, commit("e1", "test: the index")]) == .nothingToShow)
+  }
+
   @Test func whatsNewNoneAnswersForTheChangeEvenOnAnEmptyCommit() {
     let lost = commit("eeeeeee5", "Recipes: the store on its own thread")
     let says = commit("e2", "Nothing to see", body: "Whats-New: none")
