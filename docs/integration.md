@@ -623,6 +623,16 @@ let reporter = BugReporter(hooks: hooks, options: options, store: store)
 
 `captureScreenshots` defaults to `true`. Turning it off skips the renderer for the sheet, “Log it and another” recapture, and launch-hook reports. No screenshot is displayed or written by those paths. Automatic reports already have no screenshot. Rich diagnostics default to `true`, so a private-text app must turn them off as shown: breadcrumbs and the accessibility snapshot can name what is on screen. Dictation defaults to `false`; it is set here so the configuration is easy to audit. These options do not redact the user's note, app-provided context, session logs or `extraFiles`: the app must keep dictated text out of those hooks and logs. Apps calling `BugReportWriter.save` directly own their `screenshotPNG` argument.
 
+### Keep one screen out
+
+To keep a single screen out, and only while it shows, mark it:
+
+```swift
+PrivateScreen().keptOutOfBugReports()  // or .keptOutOfBugReports(isPrivate)
+```
+
+While it is in its window, and for a second after it closed, reports from that window have no picture and an empty accessibility tree, automatic reports included. The report's context says `screenshot: no screenshot: this screen keeps itself out`, and `accessibility.json` has `kept_out`. The whole window is left out, so a sheet over the marked screen is too. The interaction breadcrumbs stay (touch positions, view classes and accessibility identifiers), as do the session log and whatever the app's own hooks attach: keep private words out of those.
+
 ## Private CloudKit delivery
 
 This path is opt-in and intended for your devices on the same iCloud account. A phone on cellular can upload a
