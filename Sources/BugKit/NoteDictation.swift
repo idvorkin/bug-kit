@@ -191,6 +191,8 @@ public struct DictationJoin: Equatable, Sendable {
     /// This dictation lost the microphone to another app, or is restarting after that and is not listening yet: its
     /// failures are logged and keep the notice, and never become a `problem`.
     private var micTaken = false
+    /// This dictation got as far as opening the microphone, so the capture's `laps` are its own (#137).
+    private var openedCapture = false
     private var typed = ""
     private var onText: (@MainActor @Sendable (String) -> Void)?
 
@@ -237,10 +239,10 @@ public struct DictationJoin: Equatable, Sendable {
       // without reading the published flags, which a nonisolated deinit cannot.
       let release = holdsHostMicrophone ? hostReleaseMicrophone : nil
       guard provider != nil || release != nil else { return }
-      let capture = self.capture, backend = ending ? nil : provider, logger = self.logger
+      let capture = self.capture, backend = ending ? nil : provider, logger = self.logger, opened = openedCapture
       let end: @MainActor () -> Void = {
         capture.stop(); capture.restore()
-        logger("dictation_stop", ["why": "deinit"])
+        logger("dictation_stop", (opened ? capture.laps.stop : [:]).merging(["why": "deinit"]) { _, why in why })
         release?()
         Task { await backend?.cancel() }
       }
@@ -323,6 +325,7 @@ public struct DictationJoin: Equatable, Sendable {
     private func start(note: String, onText: @escaping @MainActor @Sendable (String) -> Void) {
       problem = nil; problemState = [:]
       micTaken = notice != nil; notice = nil
+      openedCapture = false
       owner = UUID()
       let generation = owner
       typed = note; self.onText = onText
@@ -356,7 +359,7 @@ public struct DictationJoin: Equatable, Sendable {
             // bug-9s9: from here every end of this dictation (halt or complete) hands the floor back once.
             self.holdsHostMicrophone = true
           }
-          stage = "capture"
+          stage = "capture"; self.openedCapture = true
           let audio: AsyncStream<Data>
           do {
             audio = try self.capture.start(preferredInputID: self.selectedMicrophoneID)
@@ -376,7 +379,7 @@ public struct DictationJoin: Equatable, Sendable {
               "provider": .string(backend.name),
               "input": self.capture.currentInputID.map(JSONValue.string) ?? .null,
               "on_device": onDevice.map(JSONValue.bool) ?? .null,
-            ])
+            ].merging(self.capture.laps.start) { first, _ in first })
           self.audioTask = Task { [weak self] in
             do {
               for await chunk in audio {
@@ -519,7 +522,7 @@ public struct DictationJoin: Equatable, Sendable {
       Task { await backend?.cancel() }
       listening = false; starting = false; processing = false; refreshingMicrophones = false; onText = nil
       micTaken = false
-      if wasBusy { logger("dictation_stop", ["why": .string(why)]) }
+      if wasBusy { logStop(why) }
       resolveFinish(false)
       releaseHostMicrophone()
     }
@@ -544,9 +547,16 @@ public struct DictationJoin: Equatable, Sendable {
       // dictation started in between must not get this one's result back from its own Stop or Log it.
       provider = nil; audioTask = nil; resultTask = nil; finishTask = nil; onText = nil; micTaken = false
       listening = false; starting = false; processing = false
-      logger("dictation_stop", ["why": .string(why)])
+      logStop(why)
       resolveFinish(true)
       releaseHostMicrophone()
+    }
+
+    /// Why it stopped, and how long closing the microphone took (#137).
+    private func logStop(_ why: String) {
+      logger(
+        "dictation_stop", (openedCapture ? capture.laps.stop : [:]).merging(["why": .string(why)]) { _, why in why })
+      openedCapture = false
     }
 
     private func resolveFinish(_ success: Bool) {

@@ -15,6 +15,8 @@ protocol DictationCapture: AnyObject {
   /// The audio as it was when `start` last threw (#163): the session's category and route, the inputs on offer, the
   /// input's format. Empty until a start fails, and cleared by the next start.
   var startFailureState: [String: JSONValue] { get }
+  /// How long this dictation's audio calls took so far (#137): `dictation_start` and `dictation_stop` log them.
+  var laps: DictationLaps { get }
   func stop()
   func restore()
 }
@@ -58,6 +60,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
     var hostMicrophoneBusy: (@MainActor () -> Bool)?
     var currentInputID: String? { AVAudioSession.sharedInstance().currentRoute.inputs.first?.uid }
     private(set) var startFailureState: [String: JSONValue] = [:]
+    private(set) var laps = DictationLaps()
     private let logger: BugLogger
     private var engine = AVAudioEngine()
     private var tapInstalled = false
@@ -231,33 +234,53 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
 
     func start(preferredInputID: String?) throws -> AsyncStream<Data> {
       stop(); restore()
+      laps = DictationLaps()
       engine = AVAudioEngine()
       startFailureState = [:]
       let session = AVAudioSession.sharedInstance()
-      saved = SessionState(session)
       do {
-        try configure(session)
-        try session.setActive(true)
-        let preferred = session.availableInputs?.first { $0.uid == preferredInputID }
-        if preferredInputID != nil, preferred == nil { throw DictationCaptureError.microphoneUnavailable }
-        try session.setPreferredInput(preferred)
+        try timed(.category) {
+          saved = SessionState(session)
+          try configure(session)
+        }
+        try timed(.activate) { try session.setActive(true) }
+        try timed(.input) {
+          let preferred = session.availableInputs?.first { $0.uid == preferredInputID }
+          if preferredInputID != nil, preferred == nil { throw DictationCaptureError.microphoneUnavailable }
+          try session.setPreferredInput(preferred)
+        }
         let (stream, continuation) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingOldest(32))
         audio = continuation
         settling = DictationSettling()
         recording = UUID()
         pickedInputID = preferredInputID
         startedAt = ProcessInfo.processInfo.systemUptime
-        engine = AVAudioEngine()
-        let format = engine.inputNode.outputFormat(forBus: 0)
+        let format = timed(.format) {
+          engine = AVAudioEngine()
+          return engine.inputNode.outputFormat(forBus: 0)
+        }
         guard
           DictationRules.micReady(sampleRate: format.sampleRate, channels: Int(format.channelCount), waited: 0) == .arm
         else { throw DictationCaptureError.noAudioFormat }
-        try startEngine(continuation, format: format, inputID: currentInputID)
+        try timed(.engine) { try startEngine(continuation, format: format, inputID: currentInputID) }
+        laps.opened(at: ProcessInfo.processInfo.systemUptime)
         return stream
       } catch {
         startFailureState = failureState(session, error: error)
         stop(); restore(); throw error
       }
+    }
+
+    private func timed<Value>(_ call: DictationLaps.Start, _ work: () throws -> Value) rethrows -> Value {
+      let began = ProcessInfo.processInfo.systemUptime
+      defer { laps.add(call, seconds: ProcessInfo.processInfo.systemUptime - began) }
+      return try work()
+    }
+
+    private func timed<Value>(_ call: DictationLaps.Stop, _ work: () throws -> Value) rethrows -> Value {
+      let began = ProcessInfo.processInfo.systemUptime
+      defer { laps.add(call, seconds: ProcessInfo.processInfo.systemUptime - began) }
+      return try work()
     }
 
     /// #163: what a failed start copies with its error, read before the session is restored.
@@ -285,7 +308,15 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
       let encoder = try DictationPCMEncoder(input: format)
       shapeAtStart = Self.shape(AVAudioSession.sharedInstance())
       let owner = UUID(); generation = owner
+      let first = DictationFirstBuffer()
       input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        if first.take() {
+          let arrived = ProcessInfo.processInfo.systemUptime
+          Task { @MainActor in
+            guard let self, self.generation == owner else { return }
+            self.laps.firstAudio(at: arrived)
+          }
+        }
         guard let data = encoder.encode(buffer) else { return }
         if case .dropped = continuation.yield(data) {
           continuation.finish()
@@ -439,9 +470,12 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
       generation = UUID()
       recording = UUID()
       audio?.finish(); audio = nil
-      if engine.isRunning { engine.stop() }
-      if tapInstalled { engine.inputNode.removeTap(onBus: 0) }
-      tapInstalled = false
+      guard engine.isRunning || tapInstalled else { return }
+      timed(.engineStop) {
+        if engine.isRunning { engine.stop() }
+        if tapInstalled { engine.inputNode.removeTap(onBus: 0) }
+        tapInstalled = false
+      }
     }
 
     /// bug-tk1: every stop comes through here, so this is where the app holding the microphone keeps its session.
@@ -452,9 +486,20 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
         logger("dictation_restore_skipped", DictationRules.restoreSkipped)
         return
       }
-      do { try saved.restore(AVAudioSession.sharedInstance(), deactivate: true) } catch {
+      do {
+        try timed(.restore) { try saved.restore(AVAudioSession.sharedInstance(), deactivate: true) }
+      } catch {
         logger("error", ["where": "dictation_restore", "message": "Audio session settings could not be restored"])
       }
+    }
+  }
+
+  /// Accessed only by the serial audio tap: true for its first buffer alone.
+  private final class DictationFirstBuffer: @unchecked Sendable {
+    private var taken = false
+    func take() -> Bool {
+      defer { taken = true }
+      return !taken
     }
   }
 
