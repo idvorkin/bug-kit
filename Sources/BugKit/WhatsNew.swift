@@ -782,12 +782,12 @@ public enum WhatsNew {
     case nothingToShow
     /// A "Whats-New: none" in one of its commits.
     case saysNone(sha: String)
-    /// The commits that should have given a line.
+    /// The commits that should have given a line, or have "Whats-New:" words the list would not show.
     case missing([Commit])
   }
 
-  /// `touching`: the change's commits that touch the app; `all`: every commit of it, where a "Whats-New: none" counts
-  /// even on an empty commit added afterwards.
+  /// `touching`: the change's commits that touch the app; `all`: every commit of it, where a "Whats-New:" line, words
+  /// or "none", counts even on an empty commit added afterwards.
   public static func verdict(touching: [Commit], all: [Commit], from: Sources) -> Verdict {
     let lines = unique(touching.flatMap { changes($0, from, mergeTitles: false).map(\.text) })
     if !lines.isEmpty { return .shows(lines) }
