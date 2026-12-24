@@ -635,9 +635,13 @@ public enum WhatsNew {
       let text = said ?? words(for: change, parts: parts, from)
       let small = said == nil && buildsNoStory(parts, of: [change] + brought, from)
       // The same words about the same story twice in a day are one row, the newer. A row that stays keeps the part
-      // whose words it says.
+      // whose words it says. A newer row that says other words and does not open hides its part's: no repeat (bug-v9g3).
       let newer = { (part: WhatsNewItem) in
-        byDay[day]?.firstIndex { $0.story == part.story && $0.text == part.text }
+        let items = byDay[day] ?? []
+        return items.firstIndex { item in
+          item.story == part.story && item.text == part.text
+            && (item.fix == true || item.changeText == item.text || items.filter { $0.change == item.change }.count > 1)
+        }
       }
       if said == nil {
         let stays = !parts.allSatisfy { newer($0) != nil }

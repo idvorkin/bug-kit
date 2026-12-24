@@ -81,7 +81,9 @@ Parts are the lines What's new had before: one per story, in the words chosen by
 [the earlier design](2026-12-23-whats-new-finds-the-story-design.md). Within a change they stand in the order they were
 made, so what the change set out to do comes before the fixes that followed. One story gives one part per change.
 
-Two changes on one day that say the same words for the same story are one row, the newer. A change with its own
+Two changes on one day that say the same words for the same story are one row, the newer, as long as that row, or a tap
+on it, shows those words. A newer row that says its `Whats-New:` words and does not open hides its part's, so the older
+change keeps its row (bug-v9g3). A change with its own
 `Whats-New:` words keeps its row and all its parts. When only some of an older change's parts are said again, it keeps
 its row with the others, and the part whose words the row says.
 
