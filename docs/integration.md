@@ -700,9 +700,12 @@ For a watch or Foundation-only caller:
 ```swift
 try await delivery.prepare(documents: store.documents) // before exposing a writer
 let writer = BugReportWriter(store: store, info: info, logger: log.logger, delivery: delivery)
-let report = await writer.save(note: note, screen: "watch", context: [:], screenshotPNG: nil,
-                               log: log.position, extraFiles: nil)
+let saved = await writer.saveChecked(
+  note: note, screen: "watch", context: [:], screenshotPNG: nil, log: log.position, extraFiles: nil)
+guard saved.isSaved else { return saved.failures.last?.message }  // keep the note and say why
 ```
+
+[A sheet of your own](#a-sheet-of-your-own) says when to clear the note and what a saved report can lack.
 
 CI compiles both snippets against the iOS and watchOS SDKs from `Tests/Adoption/CloudKitAdoption.swift`; keep
 them identical when editing either.
