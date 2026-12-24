@@ -99,6 +99,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** there is one line, the Summary
 - **And given:** that fix has a "Whats-New: Search as you type" line (bug-qnld)
 - **Then:** the change's row says "Search as you type" and the story's part is still the Summary
+- **And given:** two changes that share a story's one line
+- **Then:** a Summary has it before "Whats-New:" words, and those before a commit's own title; of two alike, the newer. The other goes under another story that names it and has no line, when there is one
 - **And given:** a fix to that story in a later change the same day
 - **Then:** the story's row keeps the Summary, the fix is under *Fixes* in its own words ([story 102](#user-story-102)), and a dismissed home row comes back for it
 
