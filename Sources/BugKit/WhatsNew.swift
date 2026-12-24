@@ -472,15 +472,18 @@ public enum WhatsNew {
 
   // MARK: One commit's changes
 
+  /// A commit's own title; a "Whats-New:" line, written for the reader; a story's Summary, which says what was built
+  /// that day whatever followed.
+  enum Rank: Comparable { case plain, said, summary }
+
   /// One line a commit gives. `others`: its other stories, for a day whose line for `story` is already taken.
   struct Change: Equatable {
     var story: Int
     var others: [Int] = []
     var text: String
     var issue: Int?
-    /// The words describe the whole story (its Summary, or the commit's own trailer), so they outlast a later fix's
-    /// words on the same day.
-    var whole = false
+    /// Whose words stay when two changes share a story's one line (bug-qnld).
+    var rank = Rank.plain
     /// Its commit built a story: it is the first a story's Status names, or its title starts with "Story NNN".
     var built = false
   }
@@ -510,18 +513,18 @@ public enum WhatsNew {
       return ids.first.map {
         [
           Change(
-            story: $0, others: Array(ids.dropFirst()), text: words, issue: parsed?.issue ?? issue, whole: true,
+            story: $0, others: Array(ids.dropFirst()), text: words, issue: parsed?.issue ?? issue, rank: .said,
             built: builds)
         ]
       } ?? []
     }
     if matches(unseenType, subject) != nil || matches(revertType, subject) != nil { return [] }
     if commit.isMerge && !mergeTitles {
-      return built.map { Change(story: $0, text: from.stories[$0]?.summary ?? "", whole: true, built: true) }
+      return built.map { Change(story: $0, text: from.stories[$0]?.summary ?? "", rank: .summary, built: true) }
     }
     if title == nil || named.isEmpty {
       if !built.isEmpty {
-        var lines = built.map { Change(story: $0, text: from.stories[$0]?.summary ?? "", whole: true, built: true) }
+        var lines = built.map { Change(story: $0, text: from.stories[$0]?.summary ?? "", rank: .summary, built: true) }
         // It also says it changes an older story: that part is only in its own words.
         if let story = named.first, !built.contains(story), !own.isEmpty {
           lines.append(Change(story: story, text: own, issue: parsed?.issue ?? issue))
@@ -539,7 +542,7 @@ public enum WhatsNew {
     return [
       Change(
         story: story, others: summary == nil ? Array(ids.dropFirst()) : [], text: text, issue: parsed?.issue ?? issue,
-        whole: summary != nil, built: builds)
+        rank: summary == nil ? .plain : .summary, built: builds)
     ]
   }
 
@@ -714,35 +717,47 @@ public enum WhatsNew {
   private static func lines(
     _ commits: [Commit], _ from: Sources, _ reportsByIssue: [Int: [String]], asMade: Bool = false
   ) -> [WhatsNewItem] {
-    var items: [WhatsNewItem] = []
-    var whole = Set<Int>()
-    for commit in commits {
-      var made: [WhatsNewItem] = []
-      // Each commit's fixed reports, even one folded into its story's line.
-      let fixed = closedIssues(subject: commit.subject, body: commit.body).flatMap { reportsByIssue[$0] ?? [] }
-      for change in changes(commit, from, mergeTitles: !asMade) {
-        let taken = { (id: Int) in change.whole ? whole.contains(id) : (items + made).contains { $0.story == id } }
-        // Two fixes on one story: the older goes under another story that names it, else into the newer's line.
-        let story = ([change.story] + change.others).first { !taken($0) } ?? change.story
-        if let i = items.firstIndex(where: { $0.story == story }) {
-          if !fixed.isEmpty { items[i].fixedReports = unique((items[i].fixedReports ?? []) + fixed) }
-          if change.built { items[i].fix = false }
-          // Where a story was built, its line says what it is, not what the last fix was.
-          if change.whole, whole.insert(story).inserted {
-            items[i].text = change.text
-            if asMade { made.append(items.remove(at: i)) }
-          }
-          continue
-        }
-        if change.whole { whole.insert(story) }
-        made.append(
-          WhatsNewItem(
-            story: story, text: change.text, issue: change.issue ?? from.stories[story]?.issue, sha: commit.sha,
-            link: from.stories[story]?.link, fixedReports: fixed.isEmpty ? nil : unique(fixed), fix: !change.built))
-      }
-      items = asMade ? made + items : items + made
+    let all = commits.enumerated().flatMap { at, commit in
+      changes(commit, from, mergeTitles: !asMade).map { (at: at, change: $0) }
     }
-    return items
+    // Two changes on one story: the one of higher rank has the line, else the newer. The other goes under another
+    // story that names it and has no line, else in place of a line it outranks, else into the line that is there.
+    var storyOf = all.map(\.change.story)
+    var holder: [Int: Int] = [:]
+    let outranks = { (a: Int, b: Int) in
+      let (rank, other) = (all[a].change.rank, all[b].change.rank)
+      return rank == other ? a < b : rank > other
+    }
+    for i in all.indices {
+      var placing: Int? = i
+      while let next = placing {
+        let ids = [all[next].change.story] + all[next].change.others
+        guard let story = ids.first(where: { holder[$0] == nil }) ?? ids.first(where: { outranks(next, holder[$0]!) })
+        else { break }
+        storyOf[next] = story
+        placing = holder.updateValue(next, forKey: story)
+      }
+    }
+
+    // Each commit's fixed reports, even one folded into its story's line.
+    let fixed = commits.map { commit in
+      closedIssues(subject: commit.subject, body: commit.body).flatMap { reportsByIssue[$0] ?? [] }
+    }
+    let sharing = Dictionary(grouping: all.indices) { storyOf[$0] }
+    let lines = holder.map { story, words in (words: words, story: story, newest: sharing[story]![0]) }
+    let ordered = lines.sorted { a, b in
+      asMade ? (-all[a.words].at, a.words) < (-all[b.words].at, b.words) : a.newest < b.newest
+    }
+    return ordered.map { line in
+      let newest = all[line.newest]
+      let shared = sharing[line.story]!.map { all[$0] }
+      let reports = unique(shared.flatMap { fixed[$0.at] })
+      return WhatsNewItem(
+        story: line.story, text: all[line.words].change.text,
+        issue: newest.change.issue ?? from.stories[line.story]?.issue, sha: commits[newest.at].sha,
+        link: from.stories[line.story]?.link, fixedReports: reports.isEmpty ? nil : reports,
+        fix: !shared.contains { $0.change.built })
+    }
   }
 
   /// Whether a change only changed stories that were there. A merge under git's own title gives no part, so what its

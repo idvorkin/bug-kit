@@ -136,6 +136,20 @@ import Testing
       ])
   }
 
+  @Test func aRowWithAFixsWordsStillOpensToTheStoryItBuilt() {
+    let history = [
+      commit("eeeeeee5", "Merge pull request #41 from me/index", parents: ["0000000", "ddddddd5"], hours: 6),
+      commit(
+        "ddddddd5", "A tweak (story 012)", body: "Whats-New: Search as you type", parents: ["aaaaaaa1"], hours: 5),
+      commit("aaaaaaa1", "An index", parents: ["0000000"], hours: 4),
+      commit("0000000", "Start", hours: -900),
+    ]
+    #expect(
+      say(days(history)) == [
+        "2026-10-05 Search as you type [Find a recipe by its ingredients | A recipe keeps its place]"
+      ])
+  }
+
   @Test func aFixedReportStaysWithTheRowThatSaysTheSame() {
     let history = [
       commit("ccccccc5", "Story 012: again", parents: ["ccccccc6"], hours: 2),
