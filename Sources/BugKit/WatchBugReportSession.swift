@@ -26,7 +26,7 @@ public struct WatchBugReportSession: Sendable {
     let saved = await writer.write(
       note: trimmed, screen: screen, context: context, screenshotPNG: nil,
       log: log?.position, extraFiles: nil, callerKeepsNote: true)
-    guard saved.indexWritten else { throw SaveError.indexNotWritten }
+    guard saved.isSaved else { throw SaveError.indexNotWritten }
     return saved.report
   }
 }
