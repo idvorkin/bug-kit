@@ -16,6 +16,7 @@ stays short and the detail lives in one place. Link this page from each app's AG
 | About and version | A Settings row opens `BugKitAboutLink`: version, build and the commit linked to GitHub | [About / version in Settings](integration.md#about--version-in-settings) |
 | CloudKit delivery | Opt-in, the shared container entitled, `prepare(documents:)` before showing the reporter, `start()` at launch and foreground | [Private CloudKit delivery](integration.md#private-cloudkit-delivery) |
 | Watch | A watch app saves reports with `WatchBugReportView` and has its own `apps.json` entry | [watchOS reporting](integration.md#watchos-reporting) |
+| Data survives a reinstall | On by default: deleting the app, installing it again and opening it brings back everything that existed only on the device, without a tap | [Keeping people's data](principles.md#keeping-peoples-data) |
 | BugKit pin | An exact BugKit tag, never `main`, bumped once per train | [Each app's agent](integration.md#each-apps-agent); trains are in mac-driver's `docs/rollout-trains.md` |
 
 ## Around the app

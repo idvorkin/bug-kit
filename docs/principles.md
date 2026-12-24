@@ -1,4 +1,4 @@
-# Reporting and debugging principles
+# Reporting, debugging and data principles
 
 [Back to BugKit](../README.md).
 
@@ -184,6 +184,30 @@ their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. 
     - The listener polls every device and every app, files each report once, and tells the driver.
     - The listener follows its own rules: every poll, device, copy, report and filing outcome is a JSON line in
       `listener.log`.
+
+### Keeping people's data
+
+19. **Deleting the app must not delete the person's data.** This is on by default from the first build someone uses
+    for real. Early builds need it most, because that is when an install gets stuck and people delete the app to
+    get past it.
+    - **What iOS does.** Installing a new version over the old one keeps the app's files. Deleting the app deletes
+      its container: Documents, the database, the settings. An iCloud device backup doesn't help here, since it
+      comes back only when a new or erased device is set up, not for one app.
+    - **Keep a copy outside the container.** The app's private iCloud is the usual place: it belongs to the person,
+      outlives the app, and needs no server or pairing. Copy once a day, after important changes, and before a
+      change to the database's schema.
+    - **Copy only what exists nowhere else.** Leave out caches, and anything a server or HealthKit gives back.
+    - **Bring it back by itself.** On a first launch with no data, look for a copy, restore it and say in one line
+      what came back and from when. Never restore over data that is already there.
+    - **Protect the good copy.** Keep several, never let an empty database replace a full one, and fall back to the
+      one before when the newest is damaged.
+    - **No iCloud account:** say once that nothing is being kept outside the device, and work on.
+    - **Log it** without the contents: `backup_saved`, `backup_restored` and `backup_skipped`, with the size, the
+      age and the reason.
+    - **Prove it:** fill the app with made-up data, delete it, install, launch, and compare. Do it in the simulator
+      first. On a real device, only after its data has been copied off.
+    - Source: CG, December 2026. An Install button did nothing, the app was deleted and installed again, and what
+      it had kept only on the phone was gone.
 
 [#23]: https://github.com/idvorkin/exercise-analyzer/issues/23
 [#24]: https://github.com/idvorkin/exercise-analyzer/issues/24
