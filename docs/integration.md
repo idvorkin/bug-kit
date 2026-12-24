@@ -622,7 +622,7 @@ options.richDiagnostics = false
 let reporter = BugReporter(hooks: hooks, options: options, store: store)
 ```
 
-`captureScreenshots` defaults to `true`. Turning it off skips the renderer for the sheet, “Log it and another” recapture, and launch-hook reports. No screenshot is displayed or written by those paths. Automatic reports already have no screenshot. Rich diagnostics default to `true`, so a private-text app must turn them off as shown: breadcrumbs and the accessibility snapshot can name what is on screen. Dictation defaults to `false`; it is set here so the configuration is easy to audit. These options do not redact the user's note, app-provided context, session logs or `extraFiles`: the app must keep dictated text out of those hooks and logs. Apps calling `BugReportWriter.save` directly own their `screenshotPNG` argument.
+`captureScreenshots` defaults to `true`. Turning it off skips the renderer for the sheet, “Log it and another” recapture, and launch-hook reports. No screenshot is displayed or written by those paths. Automatic reports already have no screenshot. Rich diagnostics default to `true`, so a private-text app must turn them off as shown: breadcrumbs and the accessibility snapshot can name what is on screen. Dictation defaults to `false`; it is set here so the configuration is easy to audit. These options do not redact the user's note, app-provided context, session logs or `extraFiles`: the app must keep dictated text out of those hooks and logs. Apps calling `BugReportWriter` directly (`save` or `saveChecked`) own their `screenshotPNG` argument.
 
 ## A sheet of your own
 
