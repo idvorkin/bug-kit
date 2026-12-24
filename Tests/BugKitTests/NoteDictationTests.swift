@@ -854,6 +854,56 @@
     #expect(fixture.events.last("dictation_stop") == ["why": .string("error")])
   }
 
+  // MARK: - bug-11qz: opening and closing the microphone never hold the main thread
+
+  /// The longest the main thread was away while `body` ran: a held main thread cannot tick.
+  @MainActor
+  private func longestMainStall(_ body: () async throws -> Void) async rethrows -> Double {
+    var last = ProcessInfo.processInfo.systemUptime, longest = 0.0
+    func tick() {
+      let now = ProcessInfo.processInfo.systemUptime
+      longest = max(longest, now - last); last = now
+    }
+    let ticks = Task { @MainActor in
+      while !Task.isCancelled { tick(); try? await Task.sleep(for: .milliseconds(5)) }
+    }
+    try await body()
+    ticks.cancel(); tick()
+    return longest
+  }
+
+  @MainActor
+  @Test func openingAndClosingTheMicrophoneLeaveTheMainThreadFree() async throws {
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    fixture.capture.startTakes = 1.5
+    fixture.capture.stopTakes = 1.5
+    let opening = try await longestMainStall {
+      fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+      try await fixture.until { fixture.dictation.listening }
+    }
+    #expect(opening < 0.75, "the main thread was held for \(opening) s while the microphone opened")
+    var finished = false
+    let closing = await longestMainStall { finished = await fixture.dictation.finish(why: "tap") }
+    #expect(closing < 0.75, "the main thread was held for \(closing) s while the microphone closed")
+    #expect(finished)
+    #expect(fixture.note.value == "spoken final")
+  }
+
+  @MainActor
+  @Test func listeningIsSaidOnlyOnceAudioArrives() async throws {
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    fixture.capture.silent = true
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.events.last("dictation_start") != nil }
+    #expect(fixture.dictation.starting)
+    #expect(!fixture.dictation.listening)
+    fixture.capture.send(Data([0, 0]))
+    try await fixture.until { fixture.dictation.listening }
+    #expect(!fixture.dictation.starting)
+  }
+
   @MainActor
   private final class DictationFixture {
     let capture = TestDictationCapture()
@@ -934,6 +984,10 @@
     ]
     var preferred: String?
     var starts = 0, restores = 0, lists = 0
+    /// How long opening and closing block their thread, as a Bluetooth route does.
+    var startTakes = 0.0, stopTakes = 0.0
+    /// Opens without a first piece of audio.
+    var silent = false
     var startError: Error?
     var failureStateOnStartError: [String: JSONValue] = [:]
     private(set) var startFailureState: [String: JSONValue] = [:]
@@ -949,7 +1003,9 @@
       }
       if let startError { startFailureState = failureStateOnStartError; throw startError }
       let (stream, continuation) = AsyncStream<Data>.makeStream()
-      audio = continuation; continuation.yield(Data([0, 0]))
+      if startTakes > 0 { Thread.sleep(forTimeInterval: startTakes) }
+      audio = continuation
+      if !silent { continuation.yield(Data([0, 0])) }
       laps = DictationLaps()
       laps.add(.activate, seconds: 1.25); laps.add(.engine, seconds: 0.04)
       laps.opened(at: 10)
@@ -958,7 +1014,10 @@
     var stops = 0
     func stop() {
       stops += 1
-      if audio != nil { laps.add(.engineStop, seconds: 0.2) }
+      if audio != nil {
+        laps.add(.engineStop, seconds: 0.2)
+        if stopTakes > 0 { Thread.sleep(forTimeInterval: stopTakes) }
+      }
       audio?.finish(); audio = nil
     }
     func interrupt(type: UInt?, reason: UInt?, wasSuspended: Bool?) {
