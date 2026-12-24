@@ -35,8 +35,9 @@ The first of these that applies:
 
 How these lines are grouped, and which are folded together, is in
 [the later design](2026-12-23-whats-new-rows-design.md#the-parts); a merge's own title gives no line there. Within a
-change, the Summary of a story it builds is kept whatever fixes follow. A second separate fix that would be folded away
-goes under another story that names it, when there is one.
+change, the Summary of a story it builds is kept whatever fixes follow, also over a fix's `Whats-New:` words, which the
+change's row says (bug-qnld). A second separate fix that would be folded away goes under another story that names it,
+when there is one. So do `Whats-New:` words; with no such story free they replace a fix's line, never a Summary.
 
 Markdown marks around words (`*Other*`) are left out, since the feed is shown as plain text.
 

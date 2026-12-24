@@ -117,6 +117,25 @@ import Testing
         ], from) == ["1 The bell rings once", "2 The bell is louder"])
   }
 
+  @Test func aFixWithWordsOfItsOwnLeavesTheSummaryOfTheStoryBuiltThatDay() {
+    let fix = commit("e1", "A fix (story 012)", body: "Whats-New: Two words match", minutes: 9)
+    let built = commit("aaaaaaa1", "Recipes: an index")
+    #expect(lines([fix, built]) == ["12 Find a recipe by its ingredients"])
+    #expect(
+      lines([commit("bbbbbbb2", "Tweak", minutes: 12), fix, built]) == ["12 Find a recipe by its ingredients"])
+  }
+
+  @Test func wordsOfItsOwnGoUnderAFreeStoryBeforeTheyReplaceANewerFix() {
+    let from = WhatsNew.Sources(evidence: [
+      1: .init(commits: ["9999999", "ccccccc3"]), 2: .init(commits: ["9999999", "ccccccc3"]),
+    ])
+    let older = commit("ccccccc3", "A bell", body: "Whats-New: The bell is louder")
+    let newer = commit("e1", "The bell rings once (story 001)", minutes: 9)
+    #expect(lines([newer, older], from) == ["1 The bell rings once", "2 The bell is louder"])
+    let both = [commit("e2", "The bell stops (story 002)", minutes: 10), newer, older]
+    #expect(lines(both, from) == ["2 The bell stops", "1 The bell is louder"], "with no story free it replaces a fix")
+  }
+
   @Test func aRepositoryNameInALinkIsNotABead() {
     let linked = """
       ### User Story 014:
