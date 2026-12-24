@@ -782,21 +782,34 @@ public enum WhatsNew {
     case nothingToShow
     /// A "Whats-New: none" in one of its commits.
     case saysNone(sha: String)
-    /// The commits that should have given a line.
+    /// The commits that should have given a line, or have "Whats-New:" words the list would not show.
     case missing([Commit])
   }
 
-  /// `touching`: the change's commits that touch the app; `all`: every commit of it, where a "Whats-New: none" counts
-  /// even on an empty commit added afterwards.
+  /// `touching`: the change's commits that touch the app; `all`: every commit of it, where a "Whats-New:" line, words
+  /// or "none", counts even on an empty commit added afterwards.
   public static func verdict(touching: [Commit], all: [Commit], from: Sources) -> Verdict {
     let lines = unique(touching.flatMap { changes($0, from, mergeTitles: false).map(\.text) })
     if !lines.isEmpty { return .shows(lines) }
     if let none = all.first(where: { trailer(in: $0.body) == Trailer.none }) { return .saysNone(sha: none.sha) }
-    let silent = touching.filter { commit in
-      let subject = commit.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-      return !isMerge(commit, subject) && matches(followUp, subject) == nil && matches(unseenType, subject) == nil
-        && !namesOnlyTooling(commit, from)
+    // Words somebody wrote for the reader are never dropped in silence, whatever else their commit is (bug-f3uz).
+    let speaks = { (commit: Commit) in
+      guard case .words = trailer(in: commit.body) else { return false }
+      return !commit.subject.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("no-mistakes(")
     }
+    let besides = touching.isEmpty ? [] : all.filter { speaks($0) && !touching.contains($0) }
+    let silent =
+      besides
+      + touching.filter { commit in
+        if speaks(commit) { return true }
+        // A merge answers only for a story number in its own title: what it brought is judged by itself (bug-h77c).
+        if commit.isMerge {
+          guard let named = parse(subject: commit.subject), !from.tooling.contains(named.story) else { return false }
+        }
+        let subject = commit.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !isMerge(commit, subject) && matches(followUp, subject) == nil && matches(unseenType, subject) == nil
+          && !namesOnlyTooling(commit, from)
+      }
     return silent.isEmpty ? .nothingToShow : .missing(silent)
   }
 
