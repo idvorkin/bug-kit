@@ -205,6 +205,8 @@ public struct DictationJoin: Equatable, Sendable {
     private var turn: DictationTurn?
     /// The microphone is open, with or without its first audio.
     private var opened = false
+    /// This dictation's microphone gave audio, for the log.
+    private var heardAudio = false
     private var owner = UUID()
     /// This dictation lost the microphone to another app, or is restarting after that and is not listening yet: its
     /// failures are logged and keep the notice, and never become a `problem`.
@@ -571,6 +573,19 @@ public struct DictationJoin: Equatable, Sendable {
       halt(why: why)
     }
 
+    /// Ends it like `stop`, with the words so far, but waits for nothing: for an app that has already waited for its
+    /// dictation to finish and now starts its own audio. From here the audio session is the app's. An audio call still
+    /// under way is this dictation's last on the session, and whatever it opened is closed when it returns.
+    public func abandon(why: String) {
+      clearNotice()
+      let wasBusy = busy
+      var fields: [String: JSONValue] = ["abandoned": .bool(true)]
+      if !heardAudio { fields["ms_first_audio"] = .null }
+      dropTasks()
+      turn.map(audio.abandon)
+      settle(why: why, fields, wasBusy: wasBusy, finished: false)
+    }
+
     /// A fresh report starts without the last one's notice.
     func clearNotice() { notice = nil }
 
@@ -644,7 +659,7 @@ public struct DictationJoin: Equatable, Sendable {
     }
 
     private func settle(why: String, _ fields: [String: JSONValue], wasBusy: Bool, finished: Bool) {
-      turn = nil; closing = false; micTaken = false
+      turn = nil; closing = false; micTaken = false; heardAudio = false
       listening = false; starting = false; noSoundYet = false; processing = false; refreshingMicrophones = false
       if wasBusy { logger("dictation_stop", fields.merging(["why": .string(why)]) { _, why in why }) }
       resolveFinish(finished)
@@ -663,6 +678,7 @@ public struct DictationJoin: Equatable, Sendable {
       guard owner == generation, opened else { return }
       if starting {
         waitTask?.cancel(); waitTask = nil
+        heardAudio = true
         starting = false; noSoundYet = false; listening = true; micTaken = false
       }
       guard listening,

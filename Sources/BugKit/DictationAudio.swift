@@ -29,7 +29,8 @@ final class DictationTurn: @unchecked Sendable {
     audio?.finish()
   }
 
-  /// `stop` waited as long as it may: the session is the app's from here, so nothing is put back any more.
+  /// `stop` waited as long as it may, or the app doesn't wait at all: the session is the app's from here, so nothing is
+  /// put back any more.
   func abandon() { end(); lock.withLock { abandoned = true } }
 
   /// The app took the microphone while it was opening.
@@ -199,6 +200,10 @@ final class DictationTurn: @unchecked Sendable {
       }
       return stopped.fields.merging(waited) { first, _ in first }
     }
+
+    /// The turn's rest leaves the session alone, starting now; only its own engine is still stopped, once the queue gets
+    /// to it.
+    func abandon(_ turn: DictationTurn) { turn.abandon(); _ = close(turn) }
 
     private final class Laps: @unchecked Sendable { var fields: [String: JSONValue] = [:] }
   }

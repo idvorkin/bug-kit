@@ -79,7 +79,8 @@ closing calls that ran, and a null `ms_first_audio`.
 
 These calls run off the main thread (bead bug-11qz). A `stop(why:)` that waited its 3 seconds in vain logs
 `stop_wait_gave_up: true`, and has no other times but a null `ms_first_audio`; if the session would have been put back after that,
-`dictation_restore_skipped` says `why: "stop_gave_up"`.
+`dictation_restore_skipped` says `why: "abandoned"`. An `abandon(why:)`, which never waits, logs `abandoned: true`, and
+of the times only a null `ms_first_audio` when no audio had come.
 
 `dictation_start` is logged when the microphone is open, before its first audio. `dictation_no_sound_yet` says that none
 came in the first 5 seconds, `opened` telling whether the microphone had opened. After 15 seconds the start has failed:

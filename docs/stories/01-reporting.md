@@ -260,7 +260,9 @@ Part of the [BugKit stories](README.md).
     `aFinishWhileTheMicrophoneOpensNeverHoldsTheMainThread`); a stop or an app's call during the opening or a late restore
     (`aStopWhileTheMicrophoneOpensLeavesNoneOpen`, `anAppThatTakesTheMicrophoneWhileItOpensKeepsItsSession`,
     `aStopWaitsForARestoreStillUnderWay`); the 3-second limit (`aStopGivesUpOnAnAudioCallThatNeverReturns`,
-    `aRestoreThatFinishesAfterTheStopGaveUpTouchesNothing`, `anAppsObserverOnTheMainQueueCannotHangAStop`); quick
+    `aRestoreThatFinishesAfterTheStopGaveUpTouchesNothing`, `anAppsObserverOnTheMainQueueCannotHangAStop`); an
+    app that drops it without waiting (`abandoningAnOpeningThatHangsWaitsForNothing`,
+    `abandoningAClosingThatHangsKeepsTheWordsAndTheCallsSession`); quick
     stops and starts (`stoppingAndStartingQuicklyEndsInOneOpenMicrophone`); listening only from the first audio, the
     notice and the failed start (`listeningIsSaidOnlyOnceAudioArrives`,
     `everythingHeardWhileTheScreenStillSaidStartingIsSent`, `aSilentMicrophoneIsSaidThenEndsAsAFailedStart`,
@@ -370,6 +372,8 @@ Part of the [BugKit stories](README.md).
   - the stop waits for the audio work under way, for at most 3 seconds, and the log says how long it waited;
   - if the audio work has not come back by then, the stop goes on without it: when it does come back, dictation opens
     nothing more and leaves the audio settings alone;
+  - an app that waits in its own way first asks dictation to finish, and drops it if it is still not done: that takes no
+    time at all, keeps the words so far, and dictation then leaves the audio settings alone;
   - an app that only says it is busy, without stopping dictation, keeps its audio settings too.
 
 - **Scenario:** The microphone is busy or refused

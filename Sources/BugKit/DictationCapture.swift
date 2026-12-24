@@ -526,7 +526,7 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
       do {
         try timed(.restore) { try saved.restore(AVAudioSession.sharedInstance(), deactivate: true, turn: turn) }
       } catch is CancellationError {
-        logger("dictation_restore_skipped", ["why": "stop_gave_up"])
+        logger("dictation_restore_skipped", ["why": "abandoned"])
       } catch {
         logger("error", ["where": "dictation_restore", "message": "Audio session settings could not be restored"])
       }
