@@ -346,9 +346,16 @@ import Testing
 
   // MARK: The same words twice in a day
 
-  private func twice(newer: String = "", older: String = "", then: String? = nil) -> [WhatsNewDay] {
+  private func twice(
+    newer: String = "", newerPart: String? = nil, older: String = "", then: String? = nil
+  ) -> [WhatsNewDay] {
     var history = [
-      commit("eeeeeee5", "Merge pull request #41 from me/b", body: newer, parents: ["bbbbbbb2", "ddddddd5"], hours: 6),
+      commit(
+        "eeeeeee5", "Merge pull request #41 from me/b", body: newer,
+        parents: ["bbbbbbb2", newerPart == nil ? "ddddddd5" : "ddddddd6"], hours: 6)
+    ]
+    if let newerPart { history.append(commit("ddddddd6", newerPart, parents: ["ddddddd5"], hours: 5.5)) }
+    history += [
       commit("ddddddd5", "Story 012: again", parents: ["bbbbbbb2"], hours: 5),
       commit("bbbbbbb2", "Merge pull request #40 from me/a", body: older, parents: ["0000000", "abababa2"], hours: 4),
     ]
@@ -365,6 +372,18 @@ import Testing
       twice(newer: "Whats-New: Search as you type", older: "Whats-New: Cook faster")[0].rows.map(\.text)
         == ["Search as you type", "Cook faster"])
     #expect(twice()[0].rows.map(\.text) == ["Find a recipe by its ingredients"])
+  }
+
+  @Test func anOlderChangeKeepsItsRowWhenTheNewerOnesWordsHideThePart() {
+    #expect(
+      twice(newer: "Whats-New: Search as you type")[0].rows.map(\.text)
+        == ["Search as you type", "Find a recipe by its ingredients"])
+  }
+
+  @Test func anOlderChangeFoldsIntoANewerRowThatOpensToTheSameWords() {
+    let rows = twice(newer: "Whats-New: Search as you type", newerPart: "Sorting (story 014)")[0].rows
+    #expect(rows.map(\.text) == ["Search as you type"])
+    #expect(rows[0].parts.map(\.text).contains("Find a recipe by its ingredients"))
   }
 
   @Test func aChangeThatBuiltAStoryIsNoFixWhenThatPartIsSaidAgain() {

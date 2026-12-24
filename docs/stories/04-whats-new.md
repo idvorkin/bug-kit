@@ -155,7 +155,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Summary:** A long day in What's new is one row per change, and a row opens to its parts
 - **Status:** `WhatsNew.build(commits:from:history:)`, `WhatsNewChange` and `WhatsNewView`. Verified on the host by `WhatsNewRowsTests` and `scripts/tests/test_whats_new.py`; on a simulator (iPhone 17, iOS 27.3, 2026-12-23) with made-up feeds: closed, opened and closed again, the largest text size, a feed from an older build, and the row's accessibility element saying its number of parts and whether it is open. `BugKitUpdatesView` lists the same rows there. On watchOS, which has no `DisclosureGroup`, the row is a button that opens in place; that is only compiled, not run. Nobody has listened to VoiceOver read them (bug-r0kw)
-- **Issues:** bug-hya4
+- **Issues:** bug-hya4, bug-v9g3
 - **Spec:** [What you can do now, then one row per change](../superpowers/specs/2026-12-23-whats-new-rows-design.md)
 
 #### Use Case:
@@ -187,6 +187,12 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** A pull request that took two days
 - **Given:** its commits are from Monday and it was merged on Tuesday
 - **Then:** it is one row, on Tuesday
+
+- **Scenario:** Two pull requests built on one story in a day (bug-v9g3)
+- **Given:** both commits say "Story 012: …", so both parts say the story's Summary
+- **When:** the newer one has a "Whats-New: Search as you type" line and no other part, so its row shows only that
+- **Then:** the day has two rows, "Search as you type" and the Summary; no change's words are missing from the day
+- **And:** when the newer row says the Summary itself, or opens to it, the two are one row
 
 - **Scenario:** With VoiceOver, or at the largest text size
 - **Then:** VoiceOver says the row's words, its number of parts, and whether it is open; no words are cut
