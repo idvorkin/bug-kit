@@ -792,11 +792,22 @@ public enum WhatsNew {
     let lines = unique(touching.flatMap { changes($0, from, mergeTitles: false).map(\.text) })
     if !lines.isEmpty { return .shows(lines) }
     if let none = all.first(where: { trailer(in: $0.body) == Trailer.none }) { return .saysNone(sha: none.sha) }
-    let silent = touching.filter { commit in
-      let subject = commit.subject.trimmingCharacters(in: .whitespacesAndNewlines)
-      return !isMerge(commit, subject) && matches(followUp, subject) == nil && matches(unseenType, subject) == nil
-        && !namesOnlyTooling(commit, from)
+    // Words somebody wrote for the reader are never dropped in silence, whatever else their commit is (bug-f3uz).
+    let speaks = { (commit: Commit) in
+      guard case .words = trailer(in: commit.body) else { return false }
+      return !commit.subject.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("no-mistakes(")
     }
+    let besides = touching.isEmpty ? [] : all.filter { speaks($0) && !touching.contains($0) }
+    let silent =
+      besides
+      + touching.filter { commit in
+        if speaks(commit) { return true }
+        // A merge answers only for a story its own title names: what it brought is judged by itself (bug-h77c).
+        if commit.isMerge && changes(commit, from, mergeTitles: true).isEmpty { return false }
+        let subject = commit.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !isMerge(commit, subject) && matches(followUp, subject) == nil && matches(unseenType, subject) == nil
+          && !namesOnlyTooling(commit, from)
+      }
     return silent.isEmpty ? .nothingToShow : .missing(silent)
   }
 

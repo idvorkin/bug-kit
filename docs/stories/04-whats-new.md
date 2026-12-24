@@ -118,7 +118,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Summary:** A change to the app that What's new would not mention is named before it ships
 - **From:** [#221](https://github.com/idvorkin/bug-kit/issues/221)
-- **Issues:** bug-pmpn
+- **Issues:** bug-pmpn, bug-f3uz, bug-h77c
 - **Status:** `whats-new.sh --check` and `WhatsNew.verdict`; verified on the host by `WhatsNewStoryTests` (the check) and `scripts/tests/test_whats_new.py` (a throwaway repository, both directions). Each app adds it to its own test and deploy recipes.
 
 #### Use Case:
@@ -139,6 +139,16 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** Nothing to see
 - **Given:** a branch of tests, docs or tooling only, or one with "Whats-New: none" in any commit's message, an empty commit added later included
 - **Then:** it passes, and says which of the two it was
+
+- **Scenario:** Words nobody would see (bug-f3uz)
+- **Given:** a branch that gives no line, while one of its commits, a `refactor:` or an empty one say, has a "Whats-New: Recipes open faster" line
+- **Then:** it fails and names that commit, since somebody wrote that there is something to see
+
+- **Scenario:** A merge with a title of its own (bug-h77c)
+- **Given:** a branch of tests only, merged as "Quieter checks (#9)"
+- **Then:** it passes, as it does under git's own title; a commit in the branch that needs a line is still named
+- **And given:** a merge title that names a story, over commits that give no line
+- **Then:** it fails and names the merge, since the list never shows a merge's title
 
 - **Scenario:** Before an install
 - **Given:** several merges since the last installed build

@@ -245,6 +245,28 @@ import Testing
     #expect(verdict([commit("aaaaaaa1", "Build cache")], tooling: [12, 13]) == .nothingToShow)
   }
 
+  @Test(arguments: ["refactor: a cache", "A cache (story 012)", "Merge pull request #9 from me/cache"])
+  func wordsThatWouldNeverBeShownAreMissing(subject: String) {
+    let lost = commit("eeeeeee5", subject, body: "Whats-New: Recipes open faster")
+    #expect(verdict([lost], tooling: [12]) == .missing([lost]))
+    let quiet = commit("e1", "test: the cache")
+    #expect(verdict([quiet], all: [lost, quiet], tooling: [12]) == .missing([lost]), "on a commit beside the app's")
+    #expect(verdict([], all: [lost]) == .nothingToShow, "a change that leaves the app alone")
+  }
+
+  @Test func theGatesFixesNeedNoLineEvenWithWords() {
+    let fix = commit("e1", "no-mistakes(review): a cache", body: "Whats-New: Recipes open faster")
+    #expect(verdict([fix]) == .nothingToShow)
+  }
+
+  @Test func aMergeThatNamesNoStoryLeavesTheAnswerToItsCommits() {
+    var merge = commit("eeeeeee5", "Quieter checks (#9)")
+    merge.isMerge = true
+    let quiet = commit("e1", "test: the index"), lost = commit("e2", "Recipes: a bigger picture")
+    #expect(verdict([merge, quiet]) == .nothingToShow)
+    #expect(verdict([merge, lost]) == .missing([lost]))
+  }
+
   @Test func whatsNewNoneAnswersForTheChangeEvenOnAnEmptyCommit() {
     let lost = commit("eeeeeee5", "Recipes: the store on its own thread")
     let says = commit("e2", "Nothing to see", body: "Whats-New: none")
