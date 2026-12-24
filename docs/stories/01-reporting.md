@@ -408,7 +408,7 @@ Part of the [BugKit stories](README.md).
   after a headset change, or stops and decides whether to hand the audio back
 - **Then:**
   - each of those only asks; none of them takes the microphone, even while dictation is starting;
-  - dictation takes the microphone once, just before it opens it, after its last check; if the app says no there,
+  - dictation takes the microphone once, just before it opens it, after a check that found it free; if the app says no there,
     dictation does not start and says the microphone is in use by this app, as a busy check would, with no audio
     state from an earlier failed start;
   - an app that also gives a way to take it back hears, once, when that dictation ends by any stop, failure, closing

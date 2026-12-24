@@ -154,8 +154,8 @@ public struct DictationJoin: Equatable, Sendable {
     @Published public private(set) var problemState: [String: JSONValue] = [:]
     /// A dictation stopped for something that is not a bug (bk-983: another app, such as a dictation keyboard, took
     /// the microphone): one line to show, which the person taps to dictate again. It is never a `problem`, so it
-    /// files no automatic report. Cleared when dictation starts again, when `stop` is called (cancel or close) and
-    /// when a fresh report begins; a restart from it that fails shows it again.
+    /// files no automatic report. Cleared when dictation starts again, when `stop` (cancel or close) or `abandon` is
+    /// called and when a fresh report begins; a restart from it that fails shows it again.
     @Published public private(set) var notice: String?
     /// The notice when another app takes the microphone.
     public static let micTakenNotice = "Mic taken by another app, tap to resume"
@@ -390,7 +390,7 @@ public struct DictationJoin: Equatable, Sendable {
           guard self.owner == generation else { await backend.cancel(); return }
           guard !self.hostMicrophoneBusy() else { throw DictationPermissionError.microphoneBusy }
           stage = "acquire"
-          // bug-0pg: the only place the app's microphone is taken: after the last look, before it opens.
+          // bug-0pg: the only place the app's microphone is taken: after a look, before it opens.
           if let acquire = self.hostAcquireMicrophone {
             guard acquire() else { throw DictationPermissionError.microphoneBusy }
             // bug-9s9: from here every end of this dictation (halt or complete) hands the floor back once.

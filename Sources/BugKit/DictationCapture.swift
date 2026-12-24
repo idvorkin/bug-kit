@@ -7,8 +7,8 @@ protocol DictationCapture: AnyObject, Sendable {
   var onFailure: (@MainActor (String, [String: JSONValue]) -> Void)? { get set }
   /// Every audio-session interruption while capturing, as the system sent it; `NoteDictation` decides what it does.
   var onInterruption: (@MainActor (DictationInterruptionEvent) -> Void)? { get set }
-  /// The app's live "I hold the microphone" check (`microphoneBusy`), asked before a rebuild reopens it (bug-gpw) and
-  /// before the session is put back. It answers on the audio queue.
+  /// The app's live "I hold the microphone" check (`microphoneBusy`), asked before each step of opening it, before a
+  /// rebuild reopens it (bug-gpw) and before the session is put back. It answers on the audio queue.
   var hostMicrophoneBusy: (@Sendable () -> Bool)? { get set }
   var currentInputID: String? { get }
   /// Lists the inputs, which opens the session for a moment and puts it back: under the same rules as `start`.
@@ -442,8 +442,9 @@ enum DictationCaptureError: Error, LocalizedError, CustomNSError, Equatable {
     }
 
     /// bug-vxw: start the engine again on the input as it is now. A microphone that reads no format yet (0 Hz) is
-    /// waited for, up to two seconds, or before the first audio as long as a start may take (bug-11qz); any other error, or no format by then, stops dictation. The session's category
-    /// and input are never set again here, so the rebuild stays on the microphone the route is on.
+    /// waited for, up to two seconds, or before the first audio as long as a start may take (bug-11qz); any other error,
+    /// or no format by then, stops dictation. The session's category and input are never set again here, so the rebuild
+    /// stays on the microphone the route is on.
     private func rebuild(_ fields: [String: JSONValue], began: Double, token: UUID, fromRecheck: Bool) {
       guard recording == token, capturing, let audio, let turn else { return }
       engine = AVAudioEngine()
