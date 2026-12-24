@@ -612,6 +612,22 @@ typecheck. A real voice moving the meter, and the controls on screen, are device
 
 With `captureScreenshots = false`, opening a report and launch-hook saving skip the renderer. The issue note and app-provided state still save; automatic screen images are neither displayed nor written. The default remains capture enabled. `ScreenshotPrivacyTests` verifies the lazy capture gate and persisted metadata on the host; its iOS-only case drives the real sheet and launch hook. Dictation, accessibility and interaction recording remain separately configurable.
 
+### Keep one screen out of a report
+
+- **Issues:** bug-d7ej
+- **Status:** the `keptOutOfBugReports()` modifier. The rule is host-tested (`aScreenKeepsOutWhileItShowsAndForAMomentAfter`); `ReportKeepOutUITests` runs the shake, the button, the launch hook, an automatic report and a closing screen on the simulator. A device check in an app is still to do.
+
+- **Given:** a screen that keeps itself out is showing
+- **When:** a report is opened by a shake or the button, or saved by a launch hook
+- **Then:** it has no picture, its accessibility tree is empty, and its context says "no screenshot: this screen keeps itself out", in the dialog and in the filed issue, so nobody takes it for a fault
+- **And:** the note, the app's context and files, the session log and the interaction breadcrumbs are attached as always
+
+- **Given:** the app files an automatic report meanwhile
+- **Then:** its accessibility tree is empty too and says that the screen keeps itself out (an automatic report never has a picture)
+
+- **Given:** a report opened just as that screen closes
+- **Then:** it still has no picture or tree, because a picture is the last frame drawn; one second later reports have both again
+
 ### Pull evidence from an App Group
 
 An app can give its store, log and crash capture the App Group's `Documents` directory. A listener entry with `app_group` reads that group's report index, report folders, logs and crashes using `appGroupDataContainer`. An entry without it retains `appDataContainer`. `scripts/pull-reports.sh` and its `--check` use the same domain for every copy, including `pull_extra`. Fake-tool listener and pull-reports tests verify the actual command arguments, identifier validation and that `--check` lists the group's unfiled reports. Paired-device entitlement/access checks remain a separate device verification.

@@ -32,9 +32,9 @@ no lock: an append is one `O_APPEND` write and a rewrite is an atomic rename.
 | `screen`, `note` | where it happened, and what the user typed |
 | `log`, `session_t_ms` | the session log's path and the moment in it |
 | `screenshot`, `folder`, `files` | the screenshot, the report's folder `bugs/<yyyyMMdd-HHmmss>[-n]`, and the app's extra files |
-| `context` | whatever the app attaches, as JSON values |
+| `context` | whatever the app attaches, as JSON values. When a screen [keeps itself out](integration.md#keep-one-screen-out), BugKit sets `screenshot` in it to `"no screenshot: this screen keeps itself out"`, except in automatic reports |
 
-UI diagnostics, on by default (`richDiagnostics = false` turns them off), add `interactions.jsonl` and `accessibility.json` to the report folder and `files` array. Automatic listener crash records use a stable `crash:<sha256>` ID, `kind: crash`, and a local diagnostic-file path; they do not modify the device’s `bugs.jsonl`. See [listener operations](ops/listener.md#automatic-crash-discovery).
+UI diagnostics, on by default (`richDiagnostics = false` turns them off), add `interactions.jsonl` and `accessibility.json` to the report folder and `files` array. When a screen keeps itself out, `accessibility.json` has an empty `nodes` array and `kept_out: "this screen keeps itself out"`, in automatic reports too. Automatic listener crash records use a stable `crash:<sha256>` ID, `kind: crash`, and a local diagnostic-file path; they do not modify the device’s `bugs.jsonl`. See [listener operations](ops/listener.md#automatic-crash-discovery).
 
 ## Dictation interruption records
 

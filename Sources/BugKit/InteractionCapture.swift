@@ -2,7 +2,8 @@
   import UIKit
   import UIKit.UIGestureRecognizerSubclass
 
-  /// Public UIKit metadata, not the system's private VoiceOver/XCTest tree. Text-entry subtrees are redacted.
+  /// Public UIKit metadata, not the system's private VoiceOver/XCTest tree. Text-entry subtrees are redacted, and a
+  /// window with a screen that keeps itself out (`keptOutOfBugReports`) gives no nodes.
   @MainActor
   public enum AccessibilitySnapshot {
     public static func capture(_ root: UIView, maxNodes: Int = 500, maxDepth: Int = 30) -> Data {
@@ -73,12 +74,14 @@
           if count > limit { truncated = true }
         }
       }
-      walk(root, parent: nil, depth: 0, relation: "root")
-      let record: [String: JSONValue] = [
+      let keptOut = ReportKeepOut.keepsOut(root as? UIWindow ?? root.window)
+      if !keptOut { walk(root, parent: nil, depth: 0, relation: "root") }
+      var record: [String: JSONValue] = [
         "schema_version": 1, "captured_at": .string(BugReport.formatDate(Date())),
         "scope": "app UIKit views and public accessibility containers; SwiftUI virtual elements may be absent",
         "values_redacted": true, "truncated": .bool(truncated), "nodes": .array(nodes.map(JSONValue.object)),
       ]
+      if keptOut { record["kept_out"] = "this screen keeps itself out" }
       let encoder = JSONEncoder()
       encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
       return (try? encoder.encode(record.mapValues(SessionLog.sanitize))) ?? Data("{}".utf8)

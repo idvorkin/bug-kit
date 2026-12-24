@@ -35,6 +35,7 @@ targets:
     platform: iOS
     sources:
       - ../BugKitTests/InteractionDiagnosticsTests.swift
+      - ../BugKitTests/ReportKeepOutTests.swift
       - ../BugKitTests/ReportSaveDialogTests.swift
       - ../BugKitTests/ScreenshotPrivacyTests.swift
       - ../BugKitTests/ShakeTests.swift

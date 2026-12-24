@@ -184,8 +184,8 @@
       saveProblem = nil
       diagnostics = diagnosticsSnapshot(in: window)
       capturedLogPosition = hooks.sessionLog()
-      screenshot = options.screenshot { window.map(Self.snapshot) }
-      context = hooks.context()
+      screenshot = picture(of: window)
+      context = reportContext(in: window)
       screen = hooks.screen()
       guard let top = window?.rootViewController.map(Self.topmost) else {
         hooks.logger("error", ["where": "bug_report_open", "message": "no window to present from"])
@@ -347,12 +347,14 @@
       guard !hooks.notes.isEmpty else { return }
       Task { @MainActor in
         try? await Task.sleep(for: .seconds(hooks.bugAfter))  // allow the app to finish loading its target screen
-        let png = self.options.screenshot { Self.keyWindow().map(Self.snapshot)?.pngData() }
-        let diagnostics = self.diagnosticsSnapshot(in: Self.keyWindow())
+        let window = Self.keyWindow()
+        let png = self.picture(of: window)?.pngData()
+        let context = self.reportContext(in: window)
+        let diagnostics = self.diagnosticsSnapshot(in: window)
         if self.options.copySessionLog { self.hooks.flushLog() }
         for note in hooks.notes {
           _ = await self.writer.save(
-            note: note, screen: self.hooks.screen(), context: self.hooks.context(), screenshotPNG: png,
+            note: note, screen: self.hooks.screen(), context: context, screenshotPNG: png,
             log: self.hooks.sessionLog(), extraFiles: self.hooks.extraFiles, diagnostics: diagnostics)
         }
       }
@@ -378,6 +380,19 @@
       let t = hooks.sessionLog()?.tMs ?? Int((ProcessInfo.processInfo.systemUptime - diagnosticsStarted) * 1_000)
       breadcrumbs.record(action, tMs: t, fields: fields)
       hooks.logger(action, fields)
+    }
+
+    /// The window as it looks, unless pictures are off or a screen in it keeps itself out (bug-d7ej).
+    private func picture(of window: UIWindow?) -> UIImage? {
+      guard !ReportKeepOut.keepsOut(window) else { return nil }
+      return options.screenshot { window.map(Self.snapshot) }
+    }
+
+    /// The app's context, and why there is no picture when a screen keeps itself out.
+    private func reportContext(in window: UIWindow?) -> [String: JSONValue] {
+      var context = hooks.context()
+      if ReportKeepOut.keepsOut(window) { context["screenshot"] = .string(ReportKeepOutRule.note) }
+      return context
     }
 
     private func diagnosticsSnapshot(in window: UIWindow?) -> BugDiagnosticsSnapshot {
