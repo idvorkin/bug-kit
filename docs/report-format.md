@@ -59,8 +59,8 @@ logs `dictation_error` and files nothing.
 
 ## How long dictation's audio calls took
 
-With a Bluetooth output, starting or stopping can block the main thread for over a second (#137). These fields, in whole
-milliseconds, say which call took it. A call that did not run has no field; a dictation that never opened the microphone has none.
+With a Bluetooth output, starting can block the main thread for over a second (#137). These fields, in whole
+milliseconds, say how long each call took. A call that did not run has no field; a dictation that never opened the microphone has none.
 
 | Event | Field | What it times |
 |---|---|---|

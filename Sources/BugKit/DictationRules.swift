@@ -274,8 +274,8 @@ struct DictationAudioShape: Equatable, Sendable {
   }
 }
 
-/// How long each audio call took, for `dictation_start` and `dictation_stop` (#137): with a Bluetooth output, opening or
-/// closing the microphone can take over a second, and the log has to say which call did.
+/// How long each audio call took, for `dictation_start` and `dictation_stop` (#137): with a Bluetooth output, starting
+/// can block the main thread for over a second, and the log has to say which call does.
 struct DictationLaps: Equatable, Sendable {
   enum Start: String, Sendable {
     /// The saved session read and the category set; the session activated; the microphone picked; its format read; the
