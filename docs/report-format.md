@@ -57,6 +57,25 @@ A `mic_taken` stop also logs `dictation_mic_taken` with the same fields and `whe
 and `dictation_stop` has `why: "error"` or `"timeout"`; still no report is filed. A resume that cannot start also
 logs `dictation_error` and files nothing.
 
+## How long dictation's audio calls took
+
+With a Bluetooth output, starting can block the main thread for over a second (#137). These fields, in whole
+milliseconds, say how long each call took. A call that did not run has no field; a dictation that ended before it
+tried to open the microphone has none. When a saved microphone is gone and the start is tried again on Automatic, the
+fields are the second try's. A start that fails while opening logs no `dictation_start`; its `dictation_stop` has only
+the closing calls that ran, and no `ms_first_audio`.
+
+| Event | Field | What it times |
+|---|---|---|
+| `dictation_start` | `ms_category` | Reading the app's audio session and setting dictation's category |
+| `dictation_start` | `ms_activate` | Activating the audio session |
+| `dictation_start` | `ms_input` | Finding and setting the picked microphone |
+| `dictation_start` | `ms_format` | Making the engine and reading its input format |
+| `dictation_start` | `ms_engine` | Installing the tap and starting the engine |
+| `dictation_stop` | `ms_first_audio` | From the running engine to the first audio; null when none came |
+| `dictation_stop` | `ms_engine_stop` | Stopping the engine and removing the tap |
+| `dictation_stop` | `ms_restore` | Putting the app's audio session back |
+
 ## Optional CloudKit envelope
 
 The private `BugKitReport` record ID is the report UUID. Fields: `bundle` (String), `reportedAt` (Date), and

@@ -381,3 +381,22 @@ import Testing
   #expect(!DictationRules.restoresSession(hostBusy: true))
   #expect(DictationRules.restoreSkipped == ["why": "host_busy"])
 }
+
+@Test func eachAudioCallIsLoggedInMillisecondsUnderItsOwnName() {
+  var laps = DictationLaps()
+  laps.add(.category, seconds: 0.0104)
+  laps.add(.restore, seconds: 1.5)
+  #expect(laps.start == ["ms_category": .int(10)])
+  #expect(laps.stop == ["ms_restore": .int(1500)])
+}
+
+@Test func theFirstAudioIsCountedOnceFromTheRunningEngine() {
+  var laps = DictationLaps()
+  laps.firstAudio(at: 9)
+  #expect(laps.stop.isEmpty, "no engine has run yet")
+  laps.opened(at: 10)
+  #expect(laps.stop == ["ms_first_audio": .null], "a dictation that never heard any says so")
+  laps.firstAudio(at: 10.25)
+  laps.firstAudio(at: 12)
+  #expect(laps.stop == ["ms_first_audio": .int(250)])
+}
