@@ -60,8 +60,9 @@ struct CloudReportPayload: Codable, Sendable {
       if part.limit < part.size { try handle.seek(toOffset: UInt64(part.size - part.limit)) }
       // Bound the read even if an app log grows while it is being copied.
       var data = try handle.read(upToCount: part.limit) ?? Data()
-      if part.limit < part.size, let newline = data.firstIndex(of: 0x0A) {
-        data = Data(data[data.index(after: newline)...])  // from a line's start
+      if part.limit < part.size {  // from a line's start, or with no line break from a character's
+        let newline = data.firstIndex(of: 0x0A).map { data.index(after: $0) }
+        data = Data(newline.map { data[$0...] } ?? data.drop { $0 & 0xC0 == 0x80 })
       }
       files[path] = data
     }
@@ -377,7 +378,21 @@ actor CloudReportOutbox: BugReportDelivery {
   /// CloudKit for the account again just to fail staging it.
   private var skipped: URL { root.appendingPathComponent("skipped") }
   private func isSkipped(_ id: UUID) -> Bool {
-    FileManager.default.fileExists(atPath: skipped.appendingPathComponent(id.uuidString + ".json").path)
+    FileManager.default.fileExists(atPath: skipMarker(id).path) && !isOwedTrimmedTry(id)
+  }
+  private func skipMarker(_ id: UUID) -> URL { skipped.appendingPathComponent(id.uuidString + ".json") }
+  private func markSkipped(_ id: UUID, _ fields: [String: String]) throws {
+    try FileManager.default.createDirectory(at: skipped, withIntermediateDirectories: true)
+    try JSONEncoder().encode(fields.merging(["at": BugReport.formatDate(Date())]) { a, _ in a })
+      .write(to: skipMarker(id), options: .atomic)
+  }
+  /// Given up on as too large before uploads left out their biggest files (bug-3b23): worth one more try. A marker
+  /// written since then says `trimmed`.
+  private func isOwedTrimmedTry(_ id: UUID) -> Bool {
+    guard let data = try? Data(contentsOf: skipMarker(id)),
+      let marker = try? JSONDecoder().decode([String: String].self, from: data)
+    else { return false }
+    return marker["reason"] == "too_large" && marker["trimmed"] == nil
   }
 
   /// Staging errors no retry can fix. A missing file is not one: it may still be written (a report can name
@@ -396,6 +411,10 @@ actor CloudReportOutbox: BugReportDelivery {
       !FileManager.default.fileExists(atPath: pending.appendingPathComponent(name).path),
       !isSkipped(report.id)
     else { return }
+    // Marked before the try, so it is the last one however it ends: a file gone by now is no reason to give up, and
+    // would be tried again at every launch.
+    let owed = isOwedTrimmedTry(report.id)
+    if owed { try markSkipped(report.id, ["reason": "too_large", "trimmed": "true"]) }
     let data: Data
     let payload: CloudReportPayload
     do {
@@ -403,9 +422,7 @@ actor CloudReportOutbox: BugReportDelivery {
       data = try payload.encoded()
     } catch {
       if let reason = Self.skipReason(error) {
-        try? FileManager.default.createDirectory(at: skipped, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(["reason": reason, "at": BugReport.formatDate(Date())])
-          .write(to: skipped.appendingPathComponent(name), options: .atomic)
+        try? markSkipped(report.id, ["reason": reason, "trimmed": "true"])
         logger(
           "bug_delivery_skipped",
           [
@@ -417,6 +434,7 @@ actor CloudReportOutbox: BugReportDelivery {
     }
     try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
     try data.write(to: pending.appendingPathComponent(name), options: .atomic)
+    if owed { try? FileManager.default.removeItem(at: skipMarker(report.id)) }
     if let leftOut = payload.report.context[CloudReportPayload.leftOutKey] {
       logger(
         "bug_delivery_trimmed",
@@ -504,9 +522,7 @@ actor CloudReportOutbox: BugReportDelivery {
         // bug-5mr: refused for good, by record: mark it skipped and go on, so one report never holds the rest back.
         let ns = error as NSError
         let code = "\(ns.domain) \(ns.code)"
-        try? FileManager.default.createDirectory(at: skipped, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(["reason": "rejected", "code": code, "at": BugReport.formatDate(Date())])
-          .write(to: skipped.appendingPathComponent(url.lastPathComponent), options: .atomic)
+        try? markSkipped(payload.report.id, ["reason": "rejected", "code": code])
         try? FileManager.default.removeItem(at: url)
         logger(
           "bug_delivery_skipped",
