@@ -720,7 +720,9 @@ saved before opt-in, or uploaded without some files) is kept at any age; the log
 Missing evidence stays local and logs `bug_delivery_pending`, without keeping retries alive; the next `start()`
 or save tries again. Evidence that can never be staged (still over the limits below without its biggest files, or a path outside the store) is
 given up on once: the outbox writes `skipped/<id>.json` with the reason, logs `bug_delivery_skipped`, and no
-later launch contacts CloudKit for it. The report stays local for the device pull. A report CloudKit refuses for
+later launch contacts CloudKit for it. The report stays local for the device pull. One exception: a `too_large`
+marker with no `trimmed` field is from a build that did not yet leave files out, so that report gets exactly one more
+try. The marker is renewed with `trimmed` before the try and removed once the report is queued (bug-3b23). A report CloudKit refuses for
 good at upload with an error CloudKit names as about that record (`assetFileNotFound`, `assetFileModified`,
 `limitExceeded`, `constraintViolation`, `serverRecordChanged`, or a `partialFailure` whose item errors are all in
 that list) is skipped the same way with `reason: rejected` and the error's `code`, and the outbox goes on with the
