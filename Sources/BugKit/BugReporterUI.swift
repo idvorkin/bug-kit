@@ -486,7 +486,10 @@
             if dictation.starting || dictation.processing {
               HStack {
                 ProgressView()
-                Text(dictation.starting ? "Starting voice input…" : "Finishing voice input…")
+                Text(
+                  dictation.noSoundYet
+                    ? NoteDictation.noSoundNotice
+                    : dictation.starting ? "Starting voice input…" : "Finishing voice input…")
               }.font(.footnote).foregroundStyle(.secondary)
             }
             if reporter.options.dictation { BugVoiceInputControls(dictation: dictation, identifierPrefix: "report") }
@@ -594,21 +597,21 @@
     }
 
     private var micButton: some View {
-      let busy = reporter.hooks.microphoneBusy()
+      let busy = reporter.hooks.microphoneBusy(), stops = dictation.listening || dictation.starting
       return Button {
         dictation.toggle(note: reporter.flow.note) { reporter.flow.note = $0 }
       } label: {
-        Image(systemName: dictation.listening ? "stop.circle.fill" : "mic.circle.fill")
+        Image(systemName: stops ? "stop.circle.fill" : "mic.circle.fill")
           .font(.title)
           .symbolEffect(.pulse, isActive: dictation.listening)
           .foregroundStyle(dictation.listening ? Color.red : Color.accentColor)
       }
       .buttonStyle(.borderless)
       .disabled(
-        (busy && !dictation.listening) || dictation.starting || dictation.processing || reporter.flow.isSaving
+        (busy && !stops) || dictation.processing || reporter.flow.isSaving
       )
       .accessibilityLabel(
-        dictation.listening
+        stops
           ? "Stop dictating" : busy ? "Dictation is off while the microphone is in use" : "Speak the note"
       )
       .accessibilityIdentifier("report-dictate")

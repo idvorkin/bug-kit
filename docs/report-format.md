@@ -59,11 +59,11 @@ logs `dictation_error` and files nothing.
 
 ## How long dictation's audio calls took
 
-With a Bluetooth output, starting can block the main thread for over a second (#137). These fields, in whole
-milliseconds, say how long each call took. A call that did not run has no field; a dictation that ended before it
-tried to open the microphone has none. When a saved microphone is gone and the start is tried again on Automatic, the
-fields are the second try's. A start that fails while opening logs no `dictation_start`; its `dictation_stop` has only
-the closing calls that ran, and no `ms_first_audio`.
+With a Bluetooth output, starting can block for over a second (#137). These fields, in whole milliseconds, say how long
+each call took. A call that did not run has no field; a dictation that ended before it tried to open the microphone has
+none but a null `ms_first_audio`. When a saved microphone is gone and the start is tried again on Automatic, the fields
+are the second try's. A start that fails while opening logs no `dictation_start`; its `dictation_stop` has only the
+closing calls that ran, and a null `ms_first_audio`.
 
 | Event | Field | What it times |
 |---|---|---|
@@ -72,9 +72,19 @@ the closing calls that ran, and no `ms_first_audio`.
 | `dictation_start` | `ms_input` | Finding and setting the picked microphone |
 | `dictation_start` | `ms_format` | Making the engine and reading its input format |
 | `dictation_start` | `ms_engine` | Installing the tap and starting the engine |
-| `dictation_stop` | `ms_first_audio` | From the running engine to the first audio; null when none came |
+| `dictation_stop` | `ms_first_audio` | From the running engine to the first audio; null when none came, also when the microphone never opened |
 | `dictation_stop` | `ms_engine_stop` | Stopping the engine and removing the tap |
 | `dictation_stop` | `ms_restore` | Putting the app's audio session back |
+| `dictation_stop` | `ms_stop_wait` | How long `stop(why:)` held the main thread for the audio work; missing for an end that waits for nothing (`finish(why:)`, a failure) |
+
+These calls run off the main thread (bead bug-11qz). A `stop(why:)` that waited its 3 seconds in vain logs
+`stop_wait_gave_up: true`, and has no other times but a null `ms_first_audio`; if the session would have been put back after that,
+`dictation_restore_skipped` says `why: "stop_gave_up"`.
+
+`dictation_start` is logged when the microphone is open, before its first audio. `dictation_no_sound_yet` says that none
+came in the first 5 seconds, `opened` telling whether the microphone had opened. After 15 seconds the start has failed:
+`dictation_error` with `where: "start"`, `stage` `"capture"` (still opening) or `"first_audio"` (open, but silent) and
+`waited_ms`, then `dictation_stop` with `why: "no_audio"`.
 
 ## Optional CloudKit envelope
 

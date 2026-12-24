@@ -142,7 +142,12 @@ public struct DictationJoin: Equatable, Sendable {
     /// How loud the microphone is while listening, in its own object so only the meter redraws 20 times a second,
     /// not every view that observes the dictation. `BugInputLevelMeter(level:)` draws it.
     public let level = DictationInputLevel()
+    /// From the tap until the microphone's first audio: only then is it `listening`, so words are never said to nothing.
     @Published public private(set) var starting = false
+    /// The microphone has been opening for 5 s and no audio has come (bug-11qz): show `noSoundNotice`. It goes on trying
+    /// and ends as a failed start at 15 s; `finish` and `stop` end it at any time.
+    @Published public private(set) var noSoundYet = false
+    public static let noSoundNotice = "No sound from the microphone yet"
     @Published public private(set) var refreshingMicrophones = false
     @Published public private(set) var processing = false
     @Published public private(set) var problem: String?
@@ -165,9 +170,9 @@ public struct DictationJoin: Equatable, Sendable {
     private static let microphoneKey = "bugkit.dictation_microphone"
     private let logger: BugLogger
     private let factory: @MainActor @Sendable () -> any BugDictationProvider
-    /// `nonisolated(unsafe)` only so the nonisolated `deinit` can hand it to the main actor; it is used on the main
-    /// actor alone.
-    nonisolated(unsafe) private let capture: any DictationCapture
+    private let capture: any DictationCapture
+    /// The capture's audio calls, on their own queue (bug-11qz).
+    private let audio: DictationAudio
     private let permissions: DictationPermissions
     private let defaults: UserDefaults
     let hostMicrophoneBusy: @MainActor () -> Bool
@@ -179,20 +184,33 @@ public struct DictationJoin: Equatable, Sendable {
     private var holdsHostMicrophone = false
     /// The longest a stop waits for the provider before it fails.
     private let finishCap: Duration
+    /// How long the microphone may give no audio before the screen says so, and before the start has failed.
+    private let firstAudioWait: (notice: Duration, limit: Duration)
+    /// Returns once the screen shows what was last published.
+    private let drawn: @MainActor () async -> Void
     private var meter = DictationLevel()
     private var provider: (any BugDictationProvider)?
     private var startTask: Task<Void, Never>?
     private var audioTask: Task<Void, Never>?
     private var resultTask: Task<Void, Never>?
     private var finishTask: Task<Void, Never>?
+    private var waitTask: Task<Void, Never>?
     private var finishWaiters: [CheckedContinuation<Bool, Never>] = []
     private var ending = false
+    /// The final words are in and only the microphone's closing is left, so the finish can't time out any more.
+    private var drained = false
+    /// The dictation is over but for its microphone, which the audio queue is closing.
+    private var closing = false
+    /// This dictation's turn at the microphone, from just before it opens until it is closed; nil when it never got there.
+    private var turn: DictationTurn?
+    /// The microphone is open, with or without its first audio.
+    private var opened = false
     private var owner = UUID()
     /// This dictation lost the microphone to another app, or is restarting after that and is not listening yet: its
     /// failures are logged and keep the notice, and never become a `problem`.
     private var micTaken = false
-    /// This dictation got as far as opening the microphone, so the capture's `laps` are its own (#137).
-    private var openedCapture = false
+    /// The audio session and route while no sound came, for the copied error; empty while the audio queue is held up.
+    private var silentState: [String: JSONValue] = [:]
     private var typed = ""
     private var onText: (@MainActor @Sendable (String) -> Void)?
 
@@ -201,20 +219,24 @@ public struct DictationJoin: Equatable, Sendable {
       capture: any DictationCapture, permissions: DictationPermissions, defaults: UserDefaults,
       hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false },
       hostAcquireMicrophone: (@MainActor () -> Bool)? = nil,
-      hostReleaseMicrophone: (@MainActor () -> Void)? = nil, finishCap: Duration = .seconds(10)
+      hostReleaseMicrophone: (@MainActor () -> Void)? = nil, finishCap: Duration = .seconds(10),
+      firstAudioWait: (notice: Duration, limit: Duration) = (
+        .seconds(DictationSettling.firstAudioNotice), .seconds(DictationSettling.firstAudioLimit)
+      ),
+      audioQueue: DictationAudioQueue = .shared, drawn: @escaping @MainActor () async -> Void = {}
     ) {
-      self.finishCap = finishCap
+      self.finishCap = finishCap; self.firstAudioWait = firstAudioWait; self.drawn = drawn
       self.hostAcquireMicrophone = hostAcquireMicrophone; self.hostReleaseMicrophone = hostReleaseMicrophone
       self.logger = logger; self.factory = providerFactory; self.capture = capture
       self.permissions = permissions; self.defaults = defaults
       self.hostMicrophoneBusy = hostMicrophoneBusy
-      capture.hostMicrophoneBusy = hostMicrophoneBusy
+      audio = DictationAudio(capture: capture, queue: audioQueue, hostBusy: hostMicrophoneBusy)
       selectedMicrophoneID = defaults.string(forKey: Self.microphoneKey)
       capture.onFailure = { [weak self] message, state in
         self?.inputLost(message, state)
       }
       capture.onInterruption = { [weak self] event in
-        guard let self, self.listening else { return }
+        guard let self, self.turn?.live == true else { return }
         switch event.action {
         case .ignore: return
         case .fail:
@@ -234,15 +256,15 @@ public struct DictationJoin: Equatable, Sendable {
     /// Its tasks hold it weakly, so nothing else would. On the main thread (where the last reference to a main-actor
     /// object almost always goes) it happens before `deinit` returns; elsewhere, on the main actor right after.
     deinit {
-      startTask?.cancel(); audioTask?.cancel(); resultTask?.cancel(); finishTask?.cancel()
+      startTask?.cancel(); audioTask?.cancel(); resultTask?.cancel(); finishTask?.cancel(); waitTask?.cancel()
       // A provider is held from start until the dictation ends (`halt` or `complete` clear it), so it says "busy"
       // without reading the published flags, which a nonisolated deinit cannot.
       let release = holdsHostMicrophone ? hostReleaseMicrophone : nil
       guard provider != nil || release != nil else { return }
-      let capture = self.capture, backend = ending ? nil : provider, logger = self.logger, opened = openedCapture
+      let audio = self.audio, turn = self.turn, backend = ending ? nil : provider, logger = self.logger
       let end: @MainActor () -> Void = {
-        capture.stop(); capture.restore()
-        logger("dictation_stop", (opened ? capture.laps.stop : [:]).merging(["why": "deinit"]) { _, why in why })
+        let closed = turn.map(audio.closeNow) ?? [:]
+        logger("dictation_stop", closed.merging(["why": "deinit"]) { _, why in why })
         release?()
         Task { await backend?.cancel() }
       }
@@ -254,7 +276,7 @@ public struct DictationJoin: Equatable, Sendable {
     }
 
     private func inputLost(_ message: String, _ state: [String: JSONValue]) {
-      guard listening else { return }
+      guard turn?.live == true else { return }
       // #128: the capture says where it failed (an engine reconfiguration, an interruption, an audio overflow;
       // a route change no longer fails, #142).
       fail(message, state.merging(["where": "audio_route"]) { first, _ in first })
@@ -263,9 +285,8 @@ public struct DictationJoin: Equatable, Sendable {
 
     /// Ends capture before returning, so no later capture event is heard, then drains the final words.
     private func endCapture(why: String) {
-      listening = false; processing = true
-      capture.stop()
       let generation = owner
+      endListening()
       Task {
         guard owner == generation else { return }
         _ = await finish(why: why)
@@ -286,7 +307,13 @@ public struct DictationJoin: Equatable, Sendable {
       guard granted else { fail("The microphone is off for this app (Settings)", ["mic": "denied"]); return }
       guard !hostMicrophoneBusy() else { return }
       do {
-        microphones = try capture.availableMicrophones()
+        // A `stop` meanwhile waits for the listing, which puts the app's session back itself.
+        refreshingMicrophones = true; turn = DictationTurn()
+        let listed: Result<[BugMicrophone], any Error>
+        do { listed = .success(try await audio.microphones()) } catch { listed = .failure(error) }
+        guard owner == generation else { return }
+        turn = nil; refreshingMicrophones = false
+        microphones = try listed.get()
         if let selectedMicrophoneID, !microphones.contains(where: { $0.id == selectedMicrophoneID }) {
           selectMicrophone(nil)
           logger("dictation_input_unavailable", [:])
@@ -308,7 +335,7 @@ public struct DictationJoin: Equatable, Sendable {
     }
 
     public func toggle(note: String, onText: @escaping @MainActor @Sendable (String) -> Void) {
-      if listening {
+      if listening || starting {
         Task { _ = await finish(why: "tap") }
       } else if !busy, !hostMicrophoneBusy() {
         start(note: note, onText: onText)
@@ -325,16 +352,18 @@ public struct DictationJoin: Equatable, Sendable {
     private func start(note: String, onText: @escaping @MainActor @Sendable (String) -> Void) {
       problem = nil; problemState = [:]
       micTaken = notice != nil; notice = nil
-      openedCapture = false
+      turn = nil; opened = false; drained = false; noSoundYet = false; silentState = [:]
       owner = UUID()
       let generation = owner
       typed = note; self.onText = onText
       let backend = factory()
       provider = backend
       starting = true
+      let shown = Task { [drawn] in await drawn() }
       startTask = Task { [weak self] in
         guard let self else { return }
         var stage = "permissions"
+        var audioState: [String: JSONValue] = [:]
         do {
           if backend.requiresSpeechAuthorization, !(await self.permissions.speech()) {
             throw DictationPermissionError.speech
@@ -351,6 +380,10 @@ public struct DictationJoin: Equatable, Sendable {
           let onDevice = await backend.onDeviceRecognition
           try Task.checkCancellation()
           guard self.owner == generation else { await backend.cancel(); return }
+          // The tap is answered on screen before the audio session can hold anything up; mostly it long has been.
+          await shown.value
+          try Task.checkCancellation()
+          guard self.owner == generation else { await backend.cancel(); return }
           guard !self.hostMicrophoneBusy() else { throw DictationPermissionError.microphoneBusy }
           stage = "acquire"
           // bug-0pg: the only place the app's microphone is taken: after the last look, before it opens.
@@ -359,30 +392,45 @@ public struct DictationJoin: Equatable, Sendable {
             // bug-9s9: from here every end of this dictation (halt or complete) hands the floor back once.
             self.holdsHostMicrophone = true
           }
-          stage = "capture"; self.openedCapture = true
-          let audio: AsyncStream<Data>
+          stage = "capture"
+          let turn = DictationTurn()
+          self.turn = turn
+          self.waitForAudio(generation, provider: backend.name)
+          let microphone: DictationAudio.Opened
           do {
-            audio = try self.capture.start(preferredInputID: self.selectedMicrophoneID)
-          } catch DictationCaptureError.microphoneUnavailable where self.selectedMicrophoneID != nil {
-            // #163: a saved microphone that is no longer connected falls back to Automatic, as a refresh would,
-            // instead of failing every dictation until the menu is opened.
-            let missing = self.selectedMicrophoneID
-            self.forgetMicrophone()
-            self.logger(
-              "dictation_input_unavailable", ["input": missing.map(JSONValue.string) ?? .null, "when": "start"])
-            audio = try self.capture.start(preferredInputID: nil)
+            do {
+              microphone = try await self.audio.open(preferredInputID: self.selectedMicrophoneID, turn: turn)
+            } catch let failure as DictationAudio.OpenFailure
+              where failure.error as? DictationCaptureError == .microphoneUnavailable
+              && self.selectedMicrophoneID != nil && self.owner == generation
+            {
+              // #163: a saved microphone that is no longer connected falls back to Automatic, as a refresh would,
+              // instead of failing every dictation until the menu is opened.
+              let missing = self.selectedMicrophoneID
+              self.forgetMicrophone()
+              self.logger(
+                "dictation_input_unavailable", ["input": missing.map(JSONValue.string) ?? .null, "when": "start"])
+              microphone = try await self.audio.open(preferredInputID: nil, turn: turn)
+            }
+          } catch let failure as DictationAudio.OpenFailure {
+            audioState = failure.state
+            throw failure.error is DictationTurn.HostBusy ? DictationPermissionError.microphoneBusy : failure.error
           }
-          self.starting = false; self.listening = true; self.micTaken = false
+          // Whoever ended this dictation while the microphone opened has closed it too.
+          guard self.owner == generation, turn.live else { return }
+          // The app may have taken the microphone meanwhile (its call), and then keeps it.
+          guard !self.hostMicrophoneBusy() else { throw DictationPermissionError.microphoneBusy }
+          self.opened = true
           self.logger(
             "dictation_start",
             [
               "provider": .string(backend.name),
-              "input": self.capture.currentInputID.map(JSONValue.string) ?? .null,
+              "input": microphone.input.map(JSONValue.string) ?? .null,
               "on_device": onDevice.map(JSONValue.bool) ?? .null,
-            ].merging(self.capture.laps.start) { first, _ in first })
+            ].merging(microphone.laps) { first, _ in first })
           self.audioTask = Task { [weak self] in
             do {
-              for await chunk in audio {
+              for await chunk in microphone.audio {
                 try Task.checkCancellation()
                 self?.hear(chunk, generation)
                 try await backend.appendAudio(chunk)
@@ -400,7 +448,7 @@ public struct DictationJoin: Equatable, Sendable {
                 guard let self, self.owner == generation, !Task.isCancelled else { return }
                 self.onText?(DictationText.merge(before: self.typed, spoken: spoken))
               }
-              if let self, self.owner == generation, self.listening { self.halt(why: "final") }
+              if let self, self.owner == generation, self.opened { self.closeAndEnd(why: "final") }
             } catch {
               guard !Task.isCancelled else { return }
               self?.end(
@@ -416,11 +464,52 @@ public struct DictationJoin: Equatable, Sendable {
             "where": "start", "provider": .string(backend.name), "stage": .string(stage),
             "speech_auth": .string(self.permissions.speechStatus()),
           ]
-          if stage == "capture" { fields.merge(self.capture.startFailureState) { first, _ in first } }
+          fields.merge(audioState) { first, _ in first }
           self.fail(message, Self.fields(of: error, fields))
-          self.halt(why: "error")
+          self.closeAndEnd(why: "error")
         }
       }
+    }
+
+    /// bug-11qz: from the microphone's opening to its first audio, which is when it is listening. A microphone that
+    /// gives none is said on screen, then ends as a failed start, also when a call to the system never returns.
+    private func waitForAudio(_ generation: UUID, provider name: String) {
+      let wait = firstAudioWait
+      waitTask = Task { [weak self] in
+        try? await Task.sleep(for: wait.notice, clock: .suspending)
+        guard let self, !Task.isCancelled, self.owner == generation, self.starting else { return }
+        self.noSoundYet = true
+        let state = self.audio.state()
+        Task { [weak self] in
+          let state = await state.value
+          if let self, self.owner == generation { self.silentState = state }
+        }
+        self.logger("dictation_no_sound_yet", ["opened": .bool(self.opened)])
+        try? await Task.sleep(for: wait.limit - wait.notice, clock: .suspending)
+        guard !Task.isCancelled, self.owner == generation, self.starting else { return }
+        let fields: [String: JSONValue] = [
+          "where": "start", "stage": self.opened ? "first_audio" : "capture", "provider": .string(name),
+          "speech_auth": .string(self.permissions.speechStatus()),
+          "waited_ms": .int(Int((wait.limit / .milliseconds(1)).rounded())),
+        ]
+        self.fail(
+          "No sound came from the microphone. Your note is still here.",
+          fields.merging(self.silentState) { first, _ in first })
+        self.closeAndEnd(why: "no_audio")
+      }
+    }
+
+    /// Listening stops at once: no later audio or capture event is this dictation's. The microphone itself closes on the
+    /// audio queue, and the app's session is put back there.
+    private func endListening() {
+      let generation = owner
+      opened = false; waitTask?.cancel(); waitTask = nil
+      turn?.end()
+      processing = true
+      // The app hears of each change as it happens and may call `stop` from there, and a published value is stored only
+      // after its observers return.
+      guard owner == generation else { processing = false; return }
+      starting = false; listening = false; noSoundYet = false
     }
 
     /// Stop capturing and wait for the provider's final words. Concurrent callers share one finish operation.
@@ -428,14 +517,20 @@ public struct DictationJoin: Equatable, Sendable {
     /// A lost microphone whose words then drained returns true, with `problem` still set.
     @discardableResult
     public func finish(why: String) async -> Bool {
-      if finishTask != nil || ending {
+      if finishTask != nil || ending || closing {
         return await withCheckedContinuation { finishWaiters.append($0) }
       }
-      guard !starting else { stop(why: why); return false }
+      if starting {
+        // Nothing was heard yet, so there is nothing to drain; the microphone may still be opening.
+        clearNotice()
+        closeAndEnd(why: why)
+        return closing ? await withCheckedContinuation { finishWaiters.append($0) } : false
+      }
       guard let backend = provider else { return !processing }
       let generation = owner
-      listening = false; processing = true
-      capture.stop(); capture.restore()
+      endListening()
+      guard owner == generation else { return false }
+      let closed = turn.map(audio.close)
       let sender = audioTask, results = resultTask
       finishTask = Task { [weak self] in
         do {
@@ -445,7 +540,10 @@ public struct DictationJoin: Equatable, Sendable {
           try await backend.finish()
           await results?.value
           guard let self, self.owner == generation, !Task.isCancelled, !self.ending else { return }
-          self.complete(why: why)
+          self.drained = true
+          let fields = await closed?.value ?? [:]
+          guard self.owner == generation else { return }
+          self.complete(why: why, fields)
         } catch {
           guard !Task.isCancelled else { return }
           self?.end(
@@ -455,7 +553,7 @@ public struct DictationJoin: Equatable, Sendable {
       }
       let timeout = Task { [weak self, cap = finishCap] in
         try? await Task.sleep(for: cap)
-        guard let self, !Task.isCancelled, self.owner == generation, self.processing else { return }
+        guard let self, !Task.isCancelled, self.owner == generation, self.processing, !self.drained else { return }
         self.end(
           failing: "Speech recognition took too long. Your note is still here.", ["where": "finish_timeout"],
           why: "timeout", generation)
@@ -465,6 +563,9 @@ public struct DictationJoin: Equatable, Sendable {
     }
 
     /// Cancel/close stops immediately, invalidates permission/network callbacks, and preserves the current note.
+    /// When it returns the microphone is closed and the app's audio session is its own again, so a call can start on the
+    /// next line: it waits for an audio call still under way, for 3 s at most (`dictation_stop` logs the wait).
+    /// `finish` never holds the main thread.
     public func stop(why: String) {
       clearNotice()
       halt(why: why)
@@ -485,12 +586,9 @@ public struct DictationJoin: Equatable, Sendable {
       guard owner == generation, !ending else { return }
       ending = true
       audioTask?.cancel()
-      processing = true
-      // `stop` cleared it, but a published value is stored only after its observers return.
-      guard owner == generation else { processing = false; return }
-      listening = false
+      endListening()
       guard owner == generation else { return }
-      capture.stop()
+      _ = turn.map(audio.close)
       let backend = provider, results = resultTask
       Task { [weak self] in
         // Cancelling closes the stream behind what is waiting in it. Either step can hang in a provider that does.
@@ -504,26 +602,52 @@ public struct DictationJoin: Equatable, Sendable {
         for await _ in over {}
         cap.cancel()
         guard let self, self.owner == generation else { return }
-        self.halt(why: why)
+        self.closeAndEnd(why: why)
       }
     }
 
+    /// Over at once, with the microphone closed and the session put back when it returns.
     private func halt(why: String) {
       let wasBusy = busy
+      dropTasks()
+      let fields = turn.map(audio.closeNow) ?? [:]
+      settle(why: why, fields, wasBusy: wasBusy, finished: false)
+    }
+
+    /// Over, but busy until the audio queue has closed the microphone and put the session back: every end the app is not
+    /// waiting for on the main thread.
+    private func closeAndEnd(why: String) {
+      dropTasks()
+      guard let turn else { settle(why: why, [:], wasBusy: true, finished: false); return }
+      let generation = owner
+      closing = true
+      endListening()
+      guard owner == generation else { return }
+      let closed = audio.close(turn)
+      Task {
+        let fields = await closed.value
+        guard owner == generation else { return }
+        settle(why: why, fields, wasBusy: true, finished: false)
+      }
+    }
+
+    private func dropTasks() {
       owner = UUID()
       startTask?.cancel(); startTask = nil
       audioTask?.cancel(); audioTask = nil
       resultTask?.cancel(); resultTask = nil
-      capture.stop()
-      if finishTask == nil { capture.restore() }
       finishTask?.cancel(); finishTask = nil
+      waitTask?.cancel(); waitTask = nil
       let backend = ending ? nil : provider; provider = nil
-      ending = false
+      ending = false; opened = false; onText = nil
       Task { await backend?.cancel() }
-      listening = false; starting = false; processing = false; refreshingMicrophones = false; onText = nil
-      micTaken = false
-      if wasBusy { logStop(why) }
-      resolveFinish(false)
+    }
+
+    private func settle(why: String, _ fields: [String: JSONValue], wasBusy: Bool, finished: Bool) {
+      turn = nil; closing = false; micTaken = false
+      listening = false; starting = false; noSoundYet = false; processing = false; refreshingMicrophones = false
+      if wasBusy { logger("dictation_stop", fields.merging(["why": .string(why)]) { _, why in why }) }
+      resolveFinish(finished)
       releaseHostMicrophone()
     }
 
@@ -536,27 +660,22 @@ public struct DictationJoin: Equatable, Sendable {
     }
 
     private func hear(_ chunk: Data, _ generation: UUID) {
-      guard owner == generation, listening,
+      guard owner == generation, opened else { return }
+      if starting {
+        waitTask?.cancel(); waitTask = nil
+        starting = false; noSoundYet = false; listening = true; micTaken = false
+      }
+      guard listening,
         let value = meter.hear(pcm16: chunk, at: ProcessInfo.processInfo.systemUptime)
       else { return }
       level.set(value)
     }
 
-    private func complete(why: String) {
+    private func complete(why: String, _ fields: [String: JSONValue]) {
       // bug-7pv: a finished dictation leaves no finish behind. It ends here, before its `finish` returns, and a
       // dictation started in between must not get this one's result back from its own Stop or Log it.
-      provider = nil; audioTask = nil; resultTask = nil; finishTask = nil; onText = nil; micTaken = false
-      listening = false; starting = false; processing = false
-      logStop(why)
-      resolveFinish(true)
-      releaseHostMicrophone()
-    }
-
-    /// Why it stopped, and how long closing the microphone took (#137).
-    private func logStop(_ why: String) {
-      logger(
-        "dictation_stop", (openedCapture ? capture.laps.stop : [:]).merging(["why": .string(why)]) { _, why in why })
-      openedCapture = false
+      provider = nil; audioTask = nil; resultTask = nil; finishTask = nil; onText = nil
+      settle(why: why, fields, wasBusy: true, finished: true)
     }
 
     private func resolveFinish(_ success: Bool) {
@@ -619,7 +738,18 @@ public struct DictationJoin: Equatable, Sendable {
         logger: logger, providerFactory: providerFactory ?? { AppleDictationProvider(logger: logger) },
         capture: AVDictationCapture(logger: logger), permissions: .system, defaults: defaults,
         hostMicrophoneBusy: hostMicrophoneBusy, hostAcquireMicrophone: hostAcquireMicrophone,
-        hostReleaseMicrophone: hostReleaseMicrophone)
+        hostReleaseMicrophone: hostReleaseMicrophone, drawn: Self.nextFrame)
+    }
+
+    /// Core Animation sends the screen its changes as the main run loop goes to sleep (order 2,000,000); this returns
+    /// right after that.
+    private static func nextFrame() async {
+      await withCheckedContinuation { continuation in
+        let observer = CFRunLoopObserverCreateWithHandler(
+          nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_000_001
+        ) { _, _ in continuation.resume() }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+      }
     }
   }
 

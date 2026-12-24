@@ -400,3 +400,12 @@ import Testing
   laps.firstAudio(at: 12)
   #expect(laps.stop == ["ms_first_audio": .int(250)])
 }
+
+@Test func aMicrophoneWithNoFormatIsWaitedForAsLongAsTheStartMayTakeUntilItIsHeard() {
+  // bug-11qz: the start's own limit ends it; the two seconds are for a dictation that was already listening.
+  #expect(DictationRules.micWait(heardAudio: true) == 2)
+  #expect(DictationRules.micWait(heardAudio: false) == 15)
+  #expect(DictationRules.micReady(sampleRate: 0, channels: 0, waited: 2, limit: 15) == .wait(0.25))
+  #expect(DictationRules.micReady(sampleRate: 0, channels: 0, waited: 15, limit: 15) == .giveUp)
+  #expect(DictationSettling.firstAudioNotice == 5)
+}
