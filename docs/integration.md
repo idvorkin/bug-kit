@@ -1252,8 +1252,14 @@ service refused the key or its 90 days have passed. `forget()` drops this app's 
 app with `KeychainCockpitDeviceStore(accessGroup:).rename(to:)`. The first app to pair names the device after its
 hardware model and the first four characters of its id (`iPhone18,1 7F3A`). The request sends `app`, `app_label`,
 `device_id`, `device`, `platform`, `scopes` and `app_version` to `POST /pair/start`, then polls `POST /pair/poll`
-every 2 seconds (or the interval the start returns) until Igor answers or the request lapses after 5 minutes. A
-short loss of the network while it polls doesn't end the wait. The Cockpit's address must be https: any other
+every 2 seconds (or the interval the start returns) until Igor answers or the Cockpit says the request has run out. He
+has 5 minutes to approve; after that the key waits another 10 for the app to fetch it. So `pair` goes by the
+Cockpit's answer, not by the device's clock: an app that was in the background past the 5 minutes asks before it gives
+up, and an iOS app asks at once when it comes back to the front. `pairing.checkNow()` does the same whenever the app
+has a reason to ask early. Losing the network while it polls doesn't end the wait. After 20 minutes `pair` ends in any
+case, with `.expired`, or with `.unreachable` when the last poll didn't get through. `.unknown` (a 404) ends it at once:
+the request is gone, because it ran out or its key was already handed over. Show the words next to your *Pair* button,
+since the only way on is to start again. The Cockpit's address must be https: any other
 scheme fails with `CockpitPairingError.notHTTPS` before anything is sent, and is never shared with the other apps.
 The key comes back once, and it is saved before `pair` returns. Neither the handle nor the key is printed or logged.
 

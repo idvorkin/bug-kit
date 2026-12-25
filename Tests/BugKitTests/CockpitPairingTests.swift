@@ -56,16 +56,37 @@ private let morning = Date(timeIntervalSince1970: 1_795_543_200)  // 2026-11-24T
 @MainActor
 private func pairing(
   _ stub: StubCockpit, devices: MemoryCockpitDeviceStore = MemoryCockpitDeviceStore(),
-  keys: MemoryCockpitKeyStore = MemoryCockpitKeyStore(), clock: Clock = Clock()
+  keys: MemoryCockpitKeyStore = MemoryCockpitKeyStore(), clock: Clock = Clock(),
+  sleep: ((TimeInterval) async throws -> Void)? = nil
 ) -> CockpitPairing {
   CockpitPairing(
     request: request, devices: devices, keys: keys, client: CockpitPairingClient(transport: stub.transport),
-    defaultLabel: { "iPhone18,1" }, now: { clock.now }, sleep: { clock.now += $0 })
+    defaultLabel: { "iPhone18,1" }, now: { clock.now }, sleep: sleep ?? { clock.now += $0 })
 }
 
 /// A clock the flow's sleeps move forward, so a test never waits.
 private final class Clock: @unchecked Sendable {
   var now = morning
+}
+
+/// A real sleep of ten seconds, to see whether it is cut short.
+@MainActor private final class Nap {
+  private(set) var cutShort = false
+  private var asleep = false
+
+  func sleep(_: TimeInterval) async throws {
+    asleep = true
+    do {
+      try await Task.sleep(nanoseconds: 10_000_000_000)
+    } catch {
+      cutShort = true
+      throw error
+    }
+  }
+
+  func begun() async {
+    while !asleep { await Task.yield() }
+  }
 }
 
 @Suite struct CockpitDeviceTests {
@@ -307,14 +328,143 @@ private func dumped(_ value: some Any) -> String {
     #expect(keys.load(app: "example-app") == nil)
   }
 
-  @Test func itStopsPollingWhenTheRequestLapses() async {
+  /// Approved at 18:04 while iOS had the app suspended; it wakes at 18:09. The Cockpit keeps an approved key ready for
+  /// ten minutes, so the first poll after the wake gets it.
+  @Test func aKeyApprovedWhileTheAppSleptIsFetchedOnTheWayBack() async throws {
     let stub = StubCockpit()
-    stub.replies = [(201, started), (202, pending)]
+    stub.replies = [(201, started), (200, approved)]
+    let keys = MemoryCockpitKeyStore()
+    let clock = Clock()
+    let key = try await pairing(stub, keys: keys, clock: clock, sleep: { _ in clock.now += 9 * 60 })
+      .pair(cockpit: cockpit) { _ in }
+    #expect(keys.load(app: request.app) == key)
+    #expect(stub.requests.count == 2)
+  }
+
+  @Test func theFirstPollAfterTheWakeMayFail() async throws {
+    // The network comes back a moment after the app does.
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (200, approved)]
+    let clock = Clock()
+    var naps = 0
+    let flow = pairing(
+      stub, clock: clock,
+      sleep: { _ in
+        naps += 1
+        clock.now += naps == 1 ? 9 * 60 : 2
+        stub.failure = naps == 1 ? URLError(.networkConnectionLost) : nil
+      })
+    #expect(try await flow.pair(cockpit: cockpit) { _ in }.keyID == "app_0123")
+  }
+
+  @Test func aRequestTheCockpitStillHoldsOpenIsWaitedFor() async throws {
+    // 18:06, past the start's time: the answer carries a new one, so the request is open.
+    let stub = StubCockpit()
+    let later = pending.replacingOccurrences(of: "18:05", with: "18:14")
+    stub.replies = [(201, started), (202, later), (202, later), (200, approved)]
+    let clock = Clock()
+    let flow = pairing(stub, clock: clock, sleep: { _ in clock.now += 6 * 60 })
+    #expect(try await flow.pair(cockpit: cockpit) { _ in }.keyID == "app_0123")
+  }
+
+  @Test func theCockpitsExpiredEndsIt() async {
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (202, pending), (410, #"{"error": "expired"}"#)]
     await #expect(throws: CockpitPairingError.expired) {
       _ = try await pairing(stub).pair(cockpit: cockpit) { _ in }
     }
-    // 5 minutes at one poll every 2 seconds: about 150 polls, never more.
-    #expect(stub.requests.count <= 152)
+    #expect(stub.requests.count == 3)
+  }
+
+  @Test func aRequestTheCockpitNoLongerHasEndsTheWait() async {
+    // The poll that carried the key was cut off by the suspension. The Cockpit hands a key over once, so the next poll
+    // gets a 404, and the app has to start again.
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (404, #"{"error": "unknown"}"#)]
+    let clock = Clock()
+    var naps = 0
+    let flow = pairing(
+      stub, clock: clock,
+      sleep: {
+        naps += 1
+        clock.now += $0
+        stub.failure = naps == 1 ? URLError(.networkConnectionLost) : nil
+      })
+    await #expect(throws: CockpitPairingError.unknown) { _ = try await flow.pair(cockpit: cockpit) { _ in } }
+    #expect(stub.requests.count == 3, "start, the lost poll, the 404, and no more")
+    let words = CockpitPairingError.unknown.message
+    #expect(words.contains("already handed over"))
+    #expect(words.contains("start again"))
+  }
+
+  @Test func aCockpitThatNeverSaysExpiredIsNotAskedForever() async {
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (202, pending)]
+    let clock = Clock()
+    await #expect(throws: CockpitPairingError.expired) {
+      _ = try await pairing(stub, clock: clock).pair(cockpit: cockpit) { _ in }
+    }
+    #expect(clock.now.timeIntervalSince(morning) == 20 * 60)
+  }
+
+  @Test func offlineForGoodSaysTheCockpitWasOutOfReach() async {
+    // Nobody can know here whether it was approved, so it doesn't say the request ran out.
+    let stub = StubCockpit()
+    stub.replies = [(201, started)]
+    let clock = Clock()
+    let flow = pairing(
+      stub, clock: clock,
+      sleep: {
+        clock.now += $0
+        stub.failure = URLError(.notConnectedToInternet)
+      })
+    await #expect(throws: CockpitPairingError.unreachable) { _ = try await flow.pair(cockpit: cockpit) { _ in } }
+    #expect(clock.now.timeIntervalSince(morning) == 20 * 60)
+  }
+
+  @Test func theWordsForExpiredAreTrueAfterAnApprovalToo() {
+    let words = CockpitPairingError.expired.message
+    #expect(!words.contains("Nobody approved"))
+    #expect(words.contains("If you approved it"))
+  }
+
+  @Test func checkNowAsksAtOnce() async throws {
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (200, approved)]
+    let nap = Nap()
+    let flow = pairing(stub, sleep: nap.sleep)
+    async let key = flow.pair(cockpit: cockpit) { _ in }
+    await nap.begun()
+    flow.checkNow()
+    #expect(try await key.keyID == "app_0123")
+    #expect(nap.cutShort)
+  }
+
+  @Test func comingBackToTheFrontAsksAtOnce() async throws {
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (200, approved)]
+    let nap = Nap()
+    let flow = pairing(stub, sleep: nap.sleep)
+    let center = NotificationCenter()
+    let front = Notification.Name("front")
+    flow.front = (center, front)
+    async let key = flow.pair(cockpit: cockpit) { _ in }
+    await nap.begun()
+    center.post(name: front, object: nil)
+    #expect(try await key.keyID == "app_0123")
+    #expect(nap.cutShort)
+  }
+
+  @Test func cancellingEndsItAsCancelled() async {
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (200, approved)]
+    let nap = Nap()
+    let flow = pairing(stub, sleep: nap.sleep)
+    let task = Task { try await flow.pair(cockpit: cockpit) { _ in } }
+    await nap.begun()
+    task.cancel()
+    await #expect(throws: CancellationError.self) { _ = try await task.value }
+    #expect(stub.requests.count == 1, "nothing is asked after the cancel")
   }
 
   @Test func aBlipOffTheTailnetKeepsWaiting() async throws {

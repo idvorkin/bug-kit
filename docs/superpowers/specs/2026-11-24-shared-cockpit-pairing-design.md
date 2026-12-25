@@ -88,8 +88,9 @@ device" approves, and "revoke device" revokes every key issued to that `device_i
 - **Two apps at once.** If two apps make the identity at the same moment, both keep the first one's id.
 - **The key is kept before "Paired".** The Cockpit hands a key over once. If the device can't keep it, the app says
   to pair again rather than showing *Paired*.
-- **A short drop doesn't end the wait.** Losing the network while waiting keeps the request alive until its
-  5 minutes lapse.
+- **A drop doesn't end the wait, and neither does the device's clock.** The Cockpit keeps an approved key ready for 10
+  minutes, so its answer decides whether the request is over. An app that was in the background asks at once when it
+  comes back, also after the request's 5 minutes. After 20 minutes it stops in any case.
 - **One re-ask per lapse.** When a service refuses the key, the app shows *Your Cockpit pairing expired, approve
   again?* and starts one new request on its own. Further refusals start no more until a new key arrives, so a lapse
   is one card, not one per failed request. A key past its 90 days counts as lapsed without waiting for a refusal.

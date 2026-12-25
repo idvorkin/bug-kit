@@ -133,13 +133,17 @@ request from one device and revoking a device, is Larry's. The link flow above s
 
 - **Summary:** Pair an app by approving a card in my Inbox
 - **From:** bug-kit #144; the request fields agreed with the keyring's side
-- **Issues:** #144
+- **Issues:** #144, bug-10o6
 - **Status:** implemented in 3ed63fa (`CockpitPairingRequest`, `CockpitPairingClient`, `CockpitPairing.pair`).
   - Verified on the host by `CockpitPairingClientTests` and `CockpitPairingFlowTests`. The start sends exactly
     `app`, `app_label`, `device_id`, `device`, `platform`, `scopes` and `app_version`. The code reaches the app, and
     the poll runs until approved. Deny, lapse, unknown, too many, Inbox down, a bad request, unreachable and malformed
     each get their own words. A service off the Cockpit's host is refused. A short loss of the network keeps the
     wait going, and the wait stops when the request lapses. Neither the handle nor the key is printed.
+  - The scenarios for an approval in the background and for the 20 minutes: verified on the host by
+    `CockpitPairingFlowTests` (the approval during a suspension, the failed first poll, the newer time, a request
+    that is gone, the end after 20 minutes, `checkNow`, the return to the front, a cancel). Not yet run: a real
+    suspension on a device.
   - Not yet run: a pairing against the live keyring, which needs an app to adopt it.
 
 #### Use Case:
@@ -156,7 +160,23 @@ request from one device and revoking a device, is Larry's. The link flow above s
 
 - **Scenario:** Deny or no answer
 - **Given:** I denied the card, or nobody answered within 5 minutes
-- **Then:** the app says so in plain words, offers to ask again, and keeps nothing; the error can be copied.
+- **Then:** the app says so in plain words, offers to ask again, and keeps nothing; the error can be copied. When the
+  request ran out, the words hold also if I had approved it and the app didn't get the key in time.
+
+- **Scenario:** I approve while the app is in the background
+- **Given:** the app was suspended while it waited, and I approved within the 5 minutes
+- **When:** I come back to the app within the 10 minutes the key waits, also past the request's 5 minutes
+- **Then:** it asks the Cockpit at once and shows *Paired*; it never says the request ran out before it has asked;
+- **And** a first ask that fails because the network isn't back yet is repeated.
+
+- **Scenario:** The request is gone
+- **Given:** the Cockpit answers that it no longer has the request, because it ran out or handed its key over already
+- **Then:** the app stops asking and says so, and that I have to start again.
+
+- **Scenario:** The Cockpit never says it is over
+- **Given:** 20 minutes have passed since the start
+- **Then:** the app stops asking: the request ran out, or the Cockpit is out of reach if the last ask didn't get
+  through.
 
 - **Scenario:** Off the tailnet
 - **Given:** the phone can't reach the Cockpit
