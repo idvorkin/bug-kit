@@ -262,8 +262,30 @@ Part of the [BugKit stories](README.md).
   - How long each audio call took (#137, bug-11qz): the fields by `DictationLaps`, verified on the host by
     `eachAudioCallIsLoggedInMillisecondsUnderItsOwnName` and `theFirstAudioIsCountedOnceFromTheRunningEngine`; both
     events carrying them by `dictationLogsHowLongEachAudioCallTook`, and only the dictation's own by
-    `aDictationThatNeverOpenedTheMicrophoneLogsNoAudioTimes`. The capture timing its calls is verified only by
+    `aDictationThatNeverOpenedTheMicrophoneLogsNoAudioTimes`; `ms_first_audio` left out, not null, when audio came
+    but its time can't be read by `audioNotYetHandledIsNotLoggedAsNone`. The capture timing its calls is verified only by
     compiling for iOS and as an app extension; the numbers are a device check, still to do.
+  - The audio calls off the main thread (#137, bug-11qz), verified on the host with a capture that blocks: the main
+    thread free while the microphone opens and closes (`openingAndClosingTheMicrophoneLeaveTheMainThreadFree`,
+    `aFinishWhileTheMicrophoneOpensNeverHoldsTheMainThread`); a stop or an app's call during the opening or a late restore
+    (`aStopWhileTheMicrophoneOpensLeavesNoneOpen`, `anAppThatTakesTheMicrophoneWhileItOpensKeepsItsSession`,
+    `aStopWaitsForARestoreStillUnderWay`); the 3-second limit (`aStopGivesUpOnAnAudioCallThatNeverReturns`,
+    `aRestoreThatFinishesAfterTheStopGaveUpTouchesNothing`, `anAppsObserverOnTheMainQueueCannotHangAStop`); an
+    app that drops it without waiting (`abandoningAnOpeningThatHangsWaitsForNothing`,
+    `abandoningAClosingThatHangsKeepsTheWordsAndTheCallsSession`); no opening step once the turn ended while the app
+    was being asked (`anAnswerThatComesAfterTheEndOpensNothing`), nor the engine started
+    when it ended during the engine's preparing (`anEngineStillPreparingAtTheEndIsNeverStarted`); the microphone listing under the same rules
+    (`aRefreshPutsTheSessionBack`, `aListingThatComesBackAfterAnAbandonTouchesNothing`,
+    `aListingThatGetsItsTurnAfterAnAbandonTouchesNothing`, `aListingLeavesTheSessionToAnAppThatTookTheMicrophone`);
+    a `finish` while the microphone closes (`aFinishDuringTheClosingSaysWhetherTheWordsAreIn`); a silent dictation
+    dropped after the notice (`aDictationDroppedAfterTheNoSoundNoticeEndsAtOnce`); quick
+    stops and starts (`stoppingAndStartingQuicklyEndsInOneOpenMicrophone`); listening only from the first audio, the
+    notice and the failed start (`listeningIsSaidOnlyOnceAudioArrives`,
+    `everythingHeardWhileTheScreenStillSaidStartingIsSent`, `aSilentMicrophoneIsSaidThenEndsAsAFailedStart`,
+    `soundAfterTheNoticeIsSimplyListening`, `anOpeningThatNeverReturnsAlsoEndsAsAFailedStart`); the tap that stops a start
+    (`aTapWhileStartingStopsIt`); "starting" on screen first (`theScreenShowsStartingBeforeTheMicrophoneOpens`). The
+    capture and the dialog compile for iOS and as an app extension; a real Bluetooth route is a device check, still to
+    do.
   - A rebuild giving way when the app holds the microphone (bug-gpw): decided by `DictationRules.recovery`, verified
     on the host by `aRebuildGivesWayWhenTheAppHoldsTheMicrophone`; the stop's message and copied state (`where:
     mic_busy`, `action: host_busy`, `mic_wait_ms`, `restore_skipped`, the engine change's fields kept) by
@@ -342,6 +364,34 @@ Part of the [BugKit stories](README.md).
   - music that was playing keeps playing;
   - the log has `dictation_start` and `dictation_stop`.
 
+- **Scenario:** The microphone takes long to open (#137, bead bug-11qz)
+- **Given:** a Bluetooth output, with which starting can take over a second
+- **When:** I tap the microphone, and later tap it again
+- **Then:**
+  - the app keeps moving the whole time; the dialog says "Starting voice input…" before the audio work begins, and
+    "Finishing voice input…" until the microphone is closed;
+  - it shows as listening only once audio really arrives, so I never speak to a microphone that isn't there yet; what it
+    hears from then on is all kept;
+  - with no audio 5 seconds after it began to open, the dialog says "No sound from the microphone yet" and goes on trying;
+    when audio comes it is simply listening;
+  - with none after 15 seconds the start has failed: "No sound came from the microphone. Your note is still here.",
+    copyable, with how far it got, the audio route and how long it waited;
+  - I can stop it at any of these moments by tapping the microphone again, and then no microphone stays open and no
+    error shows.
+
+- **Scenario:** A call starts while the microphone opens or closes (bead bug-11qz)
+- **Given:** a tap has the microphone opening, or a stop has it closing
+- **When:** the app starts a call, stopping dictation first
+- **Then:**
+  - once that stop is over the microphone is closed and the app's audio settings are its own again, so nothing dictation
+    does later changes the call's;
+  - the stop waits for the audio work under way, for at most 3 seconds, and the log says how long it waited;
+  - if the audio work has not come back by then, the stop goes on without it: when it does come back, dictation opens
+    nothing more and leaves the audio settings alone;
+  - an app that waits in its own way first asks dictation to finish, and drops it if it is still not done: that takes no
+    time at all, keeps the words so far, and dictation then leaves the audio settings alone;
+  - an app that only says it is busy, without stopping dictation, keeps its audio settings too.
+
 - **Scenario:** The microphone is busy or refused
 - **Given:** a call holds the microphone (`microphoneBusy`), or speech recognition is off
 - **Then:**
@@ -367,7 +417,7 @@ Part of the [BugKit stories](README.md).
   after a headset change, or stops and decides whether to hand the audio back
 - **Then:**
   - each of those only asks; none of them takes the microphone, even while dictation is starting;
-  - dictation takes the microphone once, just before it opens it, after its last check; if the app says no there,
+  - dictation takes the microphone once, just before it opens it, after a check that found it free; if the app says no there,
     dictation does not start and says the microphone is in use by this app, as a busy check would, with no audio
     state from an earlier failed start;
   - an app that also gives a way to take it back hears, once, when that dictation ends by any stop, failure, closing
@@ -416,7 +466,8 @@ Part of the [BugKit stories](README.md).
     counted change;
   - more changes while a rebuild or a recheck is pending are logged as `settling` and start nothing;
   - if the new microphone reads no audio yet (0 Hz, the phone still switching it over), dictation waits for it, up to
-    two seconds, looking about four times a second, and listens on it if a poll finds a valid format before the
+    two seconds (while it has heard nothing yet, as long as a start may take: 15 seconds, bead bug-11qz), looking
+    about four times a second, and listens on it if a poll finds a valid format before the
     deadline, the words so far kept;
   - if the deadline expires first, dictation stops with "The microphone stopped. Your note is still
     here.", the copied error saying it waited and found no audio format;

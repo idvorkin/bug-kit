@@ -35,11 +35,19 @@ enum DictationRules {
   }
 
   /// bug-vxw (context-grabber #1698's rule): a rebuilt microphone that reads no format yet (0 Hz, the phone still
-  /// switching it over) is waited for, up to `DictationSettling.micWait` seconds, looked at every `micPoll`.
-  static func micReady(sampleRate: Double, channels: Int, waited: Double) -> DictationMicReady {
-    if waited >= DictationSettling.micWait { return .giveUp }
+  /// switching it over) is waited for, up to `limit` seconds, looked at every `micPoll`.
+  static func micReady(
+    sampleRate: Double, channels: Int, waited: Double, limit: Double = DictationSettling.micWait
+  ) -> DictationMicReady {
+    if waited >= limit { return .giveUp }
     if sampleRate > 0, channels > 0 { return .arm }
-    return .wait(min(DictationSettling.micPoll, DictationSettling.micWait - waited))
+    return .wait(min(DictationSettling.micPoll, limit - waited))
+  }
+
+  /// bug-11qz: how long a rebuild waits for its microphone. A dictation that has heard nothing yet is still starting, and
+  /// the start's own limit ends it.
+  static func micWait(heardAudio: Bool) -> Double {
+    heardAudio ? DictationSettling.micWait : DictationSettling.firstAudioLimit
   }
 
   /// bug-gpw: a rebuild about to reopen the microphone gives way when the app holds it (`microphoneBusy`: a call
@@ -195,6 +203,9 @@ struct DictationSettling: Sendable {
   static let ownChange = 1.5
   static let micWait = 2.0
   static let micPoll = 0.25
+  /// bug-11qz: with no audio since the microphone began to open, the screen says so, then the start has failed.
+  static let firstAudioNotice = 5.0
+  static let firstAudioLimit = 15.0
 
   /// The uptimes of this recording's rebuilds.
   private(set) var rebuilds: [Double] = []
@@ -290,6 +301,7 @@ struct DictationLaps: Equatable, Sendable {
 
   private(set) var start: [String: JSONValue] = [:]
   private(set) var stop: [String: JSONValue] = [:]
+  private(set) var heardAudio = false
   private var openedAt: Double?
 
   mutating func add(_ call: Start, seconds: Double) { Self.add(&start, call.rawValue, seconds) }
@@ -301,7 +313,8 @@ struct DictationLaps: Equatable, Sendable {
 
   /// The first audio's arrival, counted from the running engine.
   mutating func firstAudio(at uptime: Double) {
-    guard let openedAt, stop["ms_first_audio"] == .null else { return }
+    guard let openedAt, !heardAudio else { return }
+    heardAudio = true
     Self.add(&stop, "first_audio", max(0, uptime - openedAt))
   }
 

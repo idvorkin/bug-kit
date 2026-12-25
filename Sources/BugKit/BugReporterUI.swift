@@ -18,15 +18,17 @@
     /// Extra files for the report's folder (a clip, video segments); nil for none.
     public var extraFiles: BugExtraFiles?
     /// True while something else holds the microphone (a call): the dictation button is off then (CG #239). Only a
-    /// look (bug-0pg): asked as the button draws, while dictation starts, before a rebuild and before a stop hands the
-    /// audio back, so it must never take the microphone.
+    /// look (bug-0pg): asked as the button draws, while dictation starts and its microphone opens, before a rebuild and
+    /// before a stop hands the audio back, so it must never take the microphone, nor count a floor that
+    /// `acquireMicrophone` gave the dictation.
     public var microphoneBusy: @MainActor () -> Bool
-    /// The app taking the microphone for a dictation (its floor), asked once just before the microphone opens, after
-    /// the last `microphoneBusy` look; false refuses as busy. Nil (the default) takes nothing (bug-0pg).
+    /// The app taking the microphone for a dictation (its floor), asked once just before the microphone opens, when
+    /// `microphoneBusy` has just said no; false refuses as busy. Nil (the default) takes nothing (bug-0pg).
     public var acquireMicrophone: (@MainActor () -> Bool)?
     /// The app taking its floor back (bug-9s9): called once when a dictation that `acquireMicrophone` let take it
     /// ends, by any stop (finish, failure, closing the report, a microphone that failed to open right after the take),
-    /// once dictation is no longer busy and has put the audio session back. Never called for a refused take. Nil (the
+    /// once dictation is no longer busy and has put the audio session back (an `abandon`, or a `stop` that gave up
+    /// waiting, doesn't wait for that). Never called for a refused take. Nil (the
     /// default) hands nothing back; the app then treats the dictation as holding the floor only while it is busy.
     public var releaseMicrophone: (@MainActor () -> Void)?
     /// Called before a save that copies the session log, so queued events reach the file (`log.flush()`).
@@ -501,7 +503,10 @@
             if dictation.starting || dictation.processing {
               HStack {
                 ProgressView()
-                Text(dictation.starting ? "Starting voice input…" : "Finishing voice input…")
+                Text(
+                  dictation.noSoundYet
+                    ? NoteDictation.noSoundNotice
+                    : dictation.starting ? "Starting voice input…" : "Finishing voice input…")
               }.font(.footnote).foregroundStyle(.secondary)
             }
             if reporter.options.dictation { BugVoiceInputControls(dictation: dictation, identifierPrefix: "report") }
@@ -609,21 +614,21 @@
     }
 
     private var micButton: some View {
-      let busy = reporter.hooks.microphoneBusy()
+      let busy = reporter.hooks.microphoneBusy(), stops = dictation.listening || dictation.starting
       return Button {
         dictation.toggle(note: reporter.flow.note) { reporter.flow.note = $0 }
       } label: {
-        Image(systemName: dictation.listening ? "stop.circle.fill" : "mic.circle.fill")
+        Image(systemName: stops ? "stop.circle.fill" : "mic.circle.fill")
           .font(.title)
           .symbolEffect(.pulse, isActive: dictation.listening)
           .foregroundStyle(dictation.listening ? Color.red : Color.accentColor)
       }
       .buttonStyle(.borderless)
       .disabled(
-        (busy && !dictation.listening) || dictation.starting || dictation.processing || reporter.flow.isSaving
+        (busy && !stops) || dictation.processing || reporter.flow.isSaving
       )
       .accessibilityLabel(
-        dictation.listening
+        stops
           ? "Stop dictating" : busy ? "Dictation is off while the microphone is in use" : "Speak the note"
       )
       .accessibilityIdentifier("report-dictate")
