@@ -17,6 +17,8 @@
 #   - one signing build at a time on this Mac: the whole run holds `lockf -k -t 900 ~/tmp/agent/locks/xcode-signing.lock`
 #     (MM mmn-af8), and inside it waits for any unlocked `xcodebuild … -allowProvisioningUpdates` (anchored pgrep);
 #   - a failed build never installs the previous bundle: success is "BUILD SUCCEEDED" in the output (EA #43);
+#   - the app installed is the commit it names: a checkout pulled, switched or edited after the commit is read
+#     (under the lock) stops it (65), before the build or after it, with nothing installed (bug-px4n);
 #   - after the installs, the installed bundle goes over the air (ota-upload.sh, in the background; never fails the run);
 #   - inside the lock, signing-guard.sh waits up to 2 minutes for Mac unlock (then exits 80, nothing built) and
 #     prevents display sleep during the build;
@@ -81,6 +83,19 @@ xcodegen=$(jq -r '.build.xcodegen // empty' <<<"$cfg")  # the folder holding pro
 settings=()  # bash 3.2 (macOS /bin/bash) has no mapfile
 # Build settings: {sha} and {branch} become the repo's short commit and branch (CG bakes them into About);
 # {describe} is the short commit plus "-dirty" when the tree has uncommitted changes (MM), for BUGKIT_COMMIT.
+# bug-px4n: they are baked into the app, so the code built must still be theirs. checkout prints the commit, the
+# branch and a hash of the uncommitted edits to tracked files (what "-dirty" means; other untracked files come and go).
+# unchanged stops the run (65) when they no longer match "$before". Outside a git checkout both sides are empty.
+checkout() {
+  git -C "$repo" rev-parse --verify --quiet HEAD && git -C "$repo" branch --show-current \
+    && GIT_OPTIONAL_LOCKS=0 git -C "$repo" diff --no-ext-diff --binary HEAD | shasum
+} 2>/dev/null
+unchanged() {  # unchanged <what did not happen>
+  [ "$(checkout)" = "$before" ] && return
+  echo "error: $repo changed (its commit, branch or tracked files) while deploying $describe: $1. Deploy again." >&2
+  exit 65
+}
+before=$(checkout)
 sha=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo unknown)
 branch=$(git -C "$repo" branch --show-current 2>/dev/null || echo unknown)
 describe=$(git -C "$repo" describe --always --dirty --exclude='*' 2>/dev/null || echo unknown)
@@ -121,9 +136,15 @@ if [ "$dry" = 0 ]; then
     sleep 5
   done
   [ -n "$(pgrep -f "$signing" || true)" ] && { echo "error: another signing build is still running after 15 minutes" >&2; exit 1; }
+  unchanged "nothing built"
 fi
 # After any project.yml change, or the build silently uses the old project.
 [ -n "$xcodegen" ] && { (cd "$repo/$xcodegen" && run xcodegen generate --quiet) || { echo "xcodegen failed" >&2; exit 1; }; }
+if [ "$dry" = 0 ]; then  # a tracked project file xcodegen rewrote is not a change; another commit or branch still is
+  now=$(checkout)
+  [ "${now%$'\n'*}" = "${before%$'\n'*}" ] && before=$now
+  unchanged "nothing built"
+fi
 
 container=(-project "$project"); [ -n "$workspace" ] && container=(-workspace "$workspace")
 echo "building $scheme once, for $(awk '{print $1}' <<<"$dest_line")"
@@ -148,6 +169,7 @@ else
   fi
   [ "$build_status" -eq 0 ] || { echo "build failed: nothing installed" >&2; exit "$build_status"; }
   grep -q "BUILD SUCCEEDED" <<<"$out" || { echo "build failed: nothing installed" >&2; exit 1; }
+  unchanged "nothing installed"
 fi
 
 status=0 installed=0

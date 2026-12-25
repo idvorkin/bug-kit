@@ -33,7 +33,7 @@ xcrun devicectl device process launch --device <id> <bundle-id>
 - **Never pass `-sdk`.** It breaks the watch target (EA).
 - **Run device builds with the sandbox off.** Provisioning needs it.
 - **Quote product paths.** Some contain spaces (`Magic Monitor.app`).
-- **Bake the commit into the app** with build settings (`BUGKIT_COMMIT=$(git describe --always --dirty --exclude='*')`), so reports and About say which build is running. `--dirty` keeps a build from uncommitted changes from passing for a clean commit (MM). In `deploy-all.sh`'s config that is `"BUGKIT_COMMIT={describe}"`.
+- **Bake the commit into the app** with build settings (`BUGKIT_COMMIT=$(git describe --always --dirty --exclude='*')`), so reports and About say which build is running. `--dirty` keeps a build from uncommitted changes from passing for a clean commit (MM). In `deploy-all.sh`'s config that is `"BUGKIT_COMMIT={describe}"`. It reads the commit once it holds the signing lock (a pull while it waits for the lock is simply what gets built) and exits 65 with nothing installed when the checkout's commit, branch or tracked files change before the build ends (a tracked lockfile the build itself rewrites counts: commit it, or deploy again to install it as `-dirty`).
 
 ## A failed build must not install the old one
 
