@@ -6,7 +6,8 @@ import Testing
 // bug-b1lc: a report over the iCloud limits goes without its biggest files and says which; the device keeps them all.
 private actor Uploads: CloudReportTransport {
   private(set) var payloads: [UUID: CloudReportPayload] = [:]
-  func accountID() -> String { "owner" }
+  private(set) var asked = 0
+  func accountID() -> String { asked += 1; return "owner" }
   func upload(_ report: BugReport, payload: URL) throws { payloads[report.id] = try CloudReportPayload.read(payload) }
 }
 
@@ -202,4 +203,71 @@ private let mb = 1_000_000
   #expect(await f.outbox.pruneDelivered(olderThan: 30 * 86_400) == 1)
   #expect(try f.store.readAll().reports.map(\.id) == [cut.id] && whole.id != cut.id)
   #expect(FileManager.default.fileExists(atPath: f.documents.appendingPathComponent("bugs/sample/clip.mov").path))
+}
+
+// bug-3b23: what was given up on as too large before uploads were trimmed gets one more try.
+private func givenUp(
+  _ f: TrimFixture, _ files: [String: Int], names: [String]? = nil, marker: [String: String]
+) async throws -> (report: BugReport, marker: URL) {
+  _ = try await f.outbox.flush()  // opted in before the report
+  for (path, size) in files { try f.file(path, size) }
+  let report = BugReport(
+    app: "fixture", bundle: "local.fixture", build: "1", commit: "fixture", device: "synthetic", screen: "home",
+    note: "a made-up note", folder: "bugs/sample", files: names ?? files.keys.sorted())
+  try f.store.append(report)
+  let skipped = f.root.appendingPathComponent("skipped")
+  try FileManager.default.createDirectory(at: skipped, withIntermediateDirectories: true)
+  let url = skipped.appendingPathComponent(report.id.uuidString + ".json")
+  try JSONEncoder().encode(marker.merging(["at": "2026-01-01T00:00:00Z"]) { a, _ in a }).write(to: url)
+  return (report, url)
+}
+
+@Test func aReportGivenUpOnBeforeUploadsWereTrimmedIsSent() async throws {
+  let f = TrimFixture(); defer { f.clean() }
+  let (report, marker) = try await givenUp(
+    f, ["bugs/sample/clip.mov": 21 * mb, "bugs/sample/a.txt": 10], marker: ["reason": "too_large"])
+  #expect(try await f.outbox.flush() == 1)
+  #expect(await f.uploads.payloads[report.id]?.report.files == ["bugs/sample/a.txt"])
+  #expect(!FileManager.default.fileExists(atPath: marker.path))
+  #expect(try await f.outbox.flush() == 0)
+}
+
+@Test(arguments: ["bugs/sample/state.json", "bugs/sample/gone.mov"])
+func aSecondTryThatFailsIsTheLast(path: String) async throws {
+  let f = TrimFixture(); defer { f.clean() }
+  // Too large even trimmed, or a file is gone by now, which alone is no reason to give up.
+  let files = path.hasSuffix("state.json") ? [path: 21 * mb] : [:]
+  let (report, _) = try await givenUp(f, files, names: [path], marker: ["reason": "too_large"])
+  #expect(try await f.outbox.flush() == 0)
+  #expect(await f.uploads.asked == 1)
+  for _ in 0..<2 { #expect(try await f.outbox.flush() == 0) }  // the next launches
+  #expect(await f.uploads.asked == 1)
+  #expect(await f.uploads.payloads[report.id] == nil)
+}
+
+@Test(arguments: ["rejected", "invalid_path"])
+func aReportGivenUpOnForAnotherReasonStaysSo(reason: String) async throws {
+  let f = TrimFixture(); defer { f.clean() }
+  _ = try await givenUp(f, ["bugs/sample/a.txt": 10], marker: ["reason": reason])
+  #expect(try await f.outbox.flush() == 0)
+  #expect(await f.uploads.asked == 0)
+}
+
+@Test(arguments: ["é", "é\n", "日本語 🙂 words\n"])
+func aCutLogStartsWithAWholeCharacter(unit: String) async throws {
+  let f = TrimFixture(); defer { f.clean() }
+  _ = try await f.outbox.flush()
+  let log = Data(("x" + String(repeating: unit, count: 21 * mb / unit.utf8.count)).utf8)
+  try FileManager.default.createDirectory(
+    at: f.documents.appendingPathComponent("logs"), withIntermediateDirectories: true)
+  try log.write(to: f.documents.appendingPathComponent("logs/run.jsonl"))
+  try f.file("bugs/sample/accessibility.json", 1)  // an odd room for the log, so its cut falls inside a character
+  let report = BugReport(
+    app: "fixture", bundle: "local.fixture", build: "1", commit: "fixture", device: "synthetic", screen: "home",
+    note: "a made-up note", log: "logs/run.jsonl", folder: "bugs/sample", files: ["bugs/sample/accessibility.json"])
+  try f.store.append(report)
+  #expect(try await f.outbox.flush() == 1)
+  let end = try #require(await f.uploads.payloads[report.id]?.files["logs/run.jsonl"])
+  #expect(end.count > 19 * mb && log.suffix(end.count) == end)
+  #expect(String(data: end, encoding: .utf8)?.hasPrefix(String(unit.prefix(1))) == true)
 }

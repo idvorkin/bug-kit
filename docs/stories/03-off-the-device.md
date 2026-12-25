@@ -514,7 +514,7 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
   device pull completes the same issue
 - **From:** the bug-kit review of 2026-12-23 (a report over 20 MB waited for a cable, and nothing said so); decided the
   same day
-- **Issues:** bug-b1lc
+- **Issues:** bug-b1lc, bug-3b23
 - **Status:** `CloudReportPayload.capture` and the listener's `complete`, verified on the host by
   `CloudDeliveryTrimTests` and by the listener tests from
   `test_an_incomplete_cloud_report_names_what_is_missing` on. A real upload and a real device pull have not been seen
@@ -559,6 +559,13 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Scenario:** What can't be left out is too big
 - **Given:** a report whose state files alone are over the limit
 - **Then:** it is skipped as `too_large` and waits on the device for a pull.
+
+- **Scenario:** Given up on before uploads left files out (bug-3b23)
+- **Given:** a report an older build skipped as `too_large`, still on the device
+- **When:** the app next sends its reports
+- **Then:** it is tried once more, without its biggest files, and filed like any other; a report the Mac already has is
+  not filed twice
+- **And:** when that try fails, for whatever reason, it is the last one: later launches don't ask iCloud for it
 
 ---
 
