@@ -35,8 +35,14 @@ The first of these that applies:
 
 How these lines are grouped, and which are folded together, is in
 [the later design](2026-12-23-whats-new-rows-design.md#the-parts); a merge's own title gives no line there. Within a
-change, the Summary of a story it builds is kept whatever fixes follow. A second separate fix that would be folded away
-goes under another story that names it, when there is one.
+change, the Summary of a story it builds is kept whatever fixes follow, also over a fix's `Whats-New:` words, which the
+change's row says (bug-qnld).
+
+When changes share a story's one line, a Summary has it before `Whats-New:` words, and those before a commit's own
+title; of two alike, the newer. The other change, whichever came first, goes under another story that names it and has
+no line; with none free it takes the line of a change it comes before in that order, which moves by the same rule, else
+it is folded into the line that is there. A limit: a line is not moved to make room for a change that does not come
+before it, even when that change reaches only that story.
 
 Markdown marks around words (`*Other*`) are left out, since the feed is shown as plain text.
 

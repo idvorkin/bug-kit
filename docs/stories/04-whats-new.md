@@ -62,8 +62,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Summary:** A commit that names its story only in its message, or through its issue or bead, or that only its story names, still shows
 - **From:** CG #246 (6b1d0aa)
-- **Issues:** [#221](https://github.com/idvorkin/bug-kit/issues/221), bug-pmpn
-- **Status:** `WhatsNew.parse(subject:body:issueStories:)` with `issueStories(fromMarkdown:)`. Verified on the host by `aSubjectWithoutAStoryFindsItInTheMessageOrThroughItsIssue`. Its words as a plain sentence ([#217](https://github.com/idvorkin/bug-kit/issues/217), bug-m0v): host `aCommitPrefixIsNotShown`, `aTrailingBeadIDIsNotShown` and `aBracketWithABeadIDGivesOnlyItsIssue`; `scripts/whats-new.sh` on six apps' real histories, 2026-12-21, before the rule for a bracket that mixes bead ids with issues or stories was added. Through the story's own commits and beads (#221): host `WhatsNewStoryTests` and `scripts/tests/test_whats_new.py`; [spec](../superpowers/specs/2026-12-23-whats-new-finds-the-story-design.md).
+- **Issues:** [#221](https://github.com/idvorkin/bug-kit/issues/221), bug-pmpn, bug-qnld
+- **Status:** `WhatsNew.parse(subject:body:issueStories:)` with `issueStories(fromMarkdown:)`. Verified on the host by `aSubjectWithoutAStoryFindsItInTheMessageOrThroughItsIssue`. Its words as a plain sentence ([#217](https://github.com/idvorkin/bug-kit/issues/217), bug-m0v): host `aCommitPrefixIsNotShown`, `aTrailingBeadIDIsNotShown` and `aBracketWithABeadIDGivesOnlyItsIssue`; `scripts/whats-new.sh` on six apps' real histories, 2026-12-21, before the rule for a bracket that mixes bead ids with issues or stories was added. Through the story's own commits and beads (#221), and which words stay when changes share a story's line (bug-qnld): host `WhatsNewStoryTests`, `aRowWithAFixsWordsStillOpensToTheStoryItBuilt` and `scripts/tests/test_whats_new.py`; [spec](../superpowers/specs/2026-12-23-whats-new-finds-the-story-design.md).
 
 #### Use Case:
 - **As a** developer who wrote a plain subject and named the story in the body, or only a bead, or nothing
@@ -97,6 +97,10 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **And:** when it is a later commit of the story, the change reads in its own words
 - **And given:** a fix to that story in the change that built it
 - **Then:** there is one line, the Summary
+- **And given:** that fix has a "Whats-New: Search as you type" line (bug-qnld)
+- **Then:** the change's row says "Search as you type" and the story's part is still the Summary
+- **And given:** two changes that share a story's one line
+- **Then:** a Summary has it before "Whats-New:" words, and those before a commit's own title; of two alike, the newer. The other goes under another story that names it and has no line, when there is one
 - **And given:** a fix to that story in a later change the same day
 - **Then:** the story's row keeps the Summary, the fix is under *Fixes* in its own words ([story 102](#user-story-102)), and a dismissed home row comes back for it
 
