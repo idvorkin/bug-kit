@@ -329,7 +329,7 @@ reporter.recordInteraction("open_settings", fields: ["source": "keyboard"])
 
 Add stable `.accessibilityIdentifier("settings-button")` values to views wherever possible. Automatic interaction events record identifiers and view classes, not entered text or accessibility labels. App-supplied semantic fields go through the app's logger as provided.
 
-`accessibility.json` is a bounded traversal of UIKit subviews and [public accessibility containers](https://developer.apple.com/documentation/uikit/uiaccessibilitycontainer), with parent IDs, classes, frames, identifiers, labels, hints and traits. It marks truncation after 500 nodes or depth 30. It omits accessibility values and skips text-field/text-view subtrees. Other visible labels and hints can contain app content, just as the screenshot can. This is not the private VoiceOver/XCTest AX tree; some virtual SwiftUI elements may be absent. The file describes its scope and redaction explicitly.
+`accessibility.json` is a bounded traversal of UIKit subviews and [public accessibility containers](https://developer.apple.com/documentation/uikit/uiaccessibilitycontainer), with parent IDs, classes, frames, identifiers, labels, hints and traits. It marks truncation after 500 nodes or depth 30. It omits accessibility values and skips text-field/text-view subtrees. Other visible labels and hints can contain app content, just as the screenshot can. This is not the private VoiceOver/XCTest AX tree; some virtual SwiftUI elements may be absent. The file describes its scope and redaction explicitly. A window with a screen that [keeps itself out](#keep-one-screen-out) gives no nodes.
 
 For a custom UIKit flow, `AccessibilitySnapshot.capture(view)` exposes the same JSON snapshot. The lower-level writer accepts `BugDiagnosticsSnapshot` to attach pre-captured data.
 
@@ -655,6 +655,16 @@ guard saved.isSaved else { return saved.failures.last?.message }  // keep the no
   for a report nobody can log again.
 
 CI compiles this from `Tests/Adoption/OwnSheetAdoption.swift`.
+
+### Keep one screen out
+
+To keep a single screen out, and only while it shows, mark it:
+
+```swift
+PrivateScreen().keptOutOfBugReports()  // or .keptOutOfBugReports(isPrivate)
+```
+
+While it is in its window, and for a second after it closed, reports from that window have no picture and an empty accessibility tree. A report opened by a person or saved by a launch hook says why in its context; an automatic report never has a picture, so only its tree file says why ([report fields](report-format.md)). The whole window is left out, so a sheet over the marked screen is too. The interaction breadcrumbs stay (touch positions, view classes and accessibility identifiers), as do the session log and whatever the app's own hooks attach: keep private words out of those.
 
 ## Private CloudKit delivery
 
