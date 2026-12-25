@@ -58,8 +58,8 @@ their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. 
        over), `bug_report`, and `bug_report_cancel`;
      - a dialog UIKit refuses to show is an `error` where `bug_report_open`, and the report is cancelled, not left
        open (`aDialogUIKitRefusesToShowLeavesNoReportOpen`, simulator);
-     - each step that fails is its own `error` event (`bug_folder`, `bug_screenshot`, `bug_extra_files`,
-       `bug_index`), and the report is still saved;
+     - each step that fails is its own `error` event. After `bug_folder`, `bug_screenshot` or `bug_extra_files` the
+       report is still saved; after `bug_index` it is not, and the dialog keeps the note and says so;
      - `bug_report` carries `index_written`.
 
 6. **Verify the fix with a log line, not by asking the user.** For example `watch_inbox stuck 14 recovered 2`

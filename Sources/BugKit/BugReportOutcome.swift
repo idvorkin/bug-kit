@@ -10,7 +10,9 @@ public enum BugReportOutcome: Equatable, Sendable {
   /// upload; false when the app has no delivery or the hand-off failed (the report stays local and is pulled from
   /// the device). The upload itself happens later and is not reported here.
   case saved(id: UUID, queued: Bool)
-  /// bugs.jsonl did not take the report: only the session log has it, and nothing will file it.
+  /// bugs.jsonl did not take the report from the dialog: nothing will file it, and it is not uploaded, because the
+  /// dialog stays open with its note and the person can log it again as a new report. (A report with no dialog, such
+  /// as an automatic one, has no outcome here and is still handed to the delivery.)
   case failed(id: UUID)
   /// The dialog closed (Cancel, a swipe down, or a dialog the system removed) without saving its current note, or an
   /// open could not show it (no window, or the presentation was dropped).

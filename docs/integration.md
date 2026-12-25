@@ -130,10 +130,18 @@ NavigationStack { WhatsNewView(feed: whatsNew, logger: log.logger) }
 - BugKit hears iOS's shake at `UIWindow`, so a shake over a sheet, an alert or a focused text field still opens
   the report. Only the shaken window's scene opens it, so each scene can have its own `.bugReporting`. Remove any
   app-owned `ShakeDetector` or `UIWindow.motionEnded` override: two overrides collide.
-- `reporter.lastStatus` says "Problem logged. Thanks." after a save, for a status line.
+- `reporter.lastStatus` says "Problem logged. Thanks." after a save, for a status line, "Problem logged, without its
+  picture or files" when only its folder could not be made, and "The report was not saved" when bugs.jsonl did not
+  take it. The dialog closes or empties only once the report is saved: until then it says
+  "Saving…", and when the save fails it stays open with the note and the reason, so the person can try again, or take
+  the words with *Copy note* (bug-pqh5). The note and the picture can't be changed while it saves. A custom
+  sheet calls `await reporter.save(another:)`, which returns the outcome, or `reporter.log(another:)`, which does not
+  wait for it; it shows `reporter.flow.isSaving` and `reporter.saveProblem` itself.
 - `reporter.onOutcome = { outcome in ... }` (and the published `reporter.lastOutcome`) says what became of the report
   (#120): `.saved(id:queued:)` once bugs.jsonl holds it (`queued` when the CloudKit delivery took it to upload; the
-  upload itself is later and not reported), `.failed(id:)` when bugs.jsonl did not take it, `.cancelled` when the
+  upload itself is later and not reported), `.failed(id:)` when bugs.jsonl did not take it (it is not uploaded then, so
+  logging the kept note again files it once; reports nobody can log again, such as automatic ones and those from
+  `writer.save`, are still handed to the delivery), `.cancelled` when the
   dialog closed without saving or could not be shown. Show "Sent ✓" on `.saved`, not when the dialog closes. "Log it
   and another" gives one `.saved` per report. Outcomes arrive as they finish: a save is asynchronous, so a report's
   `.saved` or `.failed` can arrive after a later `.cancelled` (for example "Log it and another" then Cancel), and
@@ -958,9 +966,11 @@ WatchBugReportView(session: WatchBugReportSession(writer: writer, screen: "card"
 ```
 
 - **The note** comes from the watch's system text input (`TextFieldLink`). The form refuses a blank note, closes
-  only once the report is in `bugs.jsonl`, and keeps the note when the save fails so the person can retry.
+  only once the report is in `bugs.jsonl`, and keeps the note when the save fails so the person can retry;
+  the failed report is not uploaded, so the retry files it once.
 - **An app with its own input** calls `try await session.save(note:)` directly. It throws `emptyNote` or
-  `indexNotWritten`, never reporting success for a report the listener cannot read.
+  `indexNotWritten`, never reporting success for a report the listener cannot read. Keep the note on
+  `indexNotWritten`: that report is not uploaded.
 - **The report** has the phone's format: UUID, context, the copied session log, and no screenshot.
 - **Delivery without the phone:** authorize the watch app's own App ID for the same private container as the Mac
   reader, and add the iCloud/CloudKit capability to the watch target. Keep the watch and Mac on one iCloud account.

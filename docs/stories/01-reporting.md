@@ -12,6 +12,11 @@ Part of the [BugKit stories](README.md).
   - The writer is verified on the host by `writerSavesTheScreenshotTheExtraFilesTheLineAndTellsTheLogger`.
   - The sheet is verified by typecheck.
   - The dialog on a device waits for the first app to migrate.
+  - bug-pqh5: a report that could not be saved keeps its dialog and words, and is not called logged. Verified on the
+    host by `ReportSavingFlowTests`, `aReportBugsJsonlDidNotTakeIsNotUploadedWhenItsNoteIsKept` and
+    `anAutomaticReportBugsJsonlDidNotTakeIsStillUploaded`, and in the simulator by
+    `aReportThatWasNotSavedKeepsItsWordsInTheDialogUntilItIs`. Not yet seen on a device with full storage.
+- **Issues:** bug-pqh5
 
 #### Use Case:
 - **As someone** who just saw the app do something wrong
@@ -26,6 +31,18 @@ Part of the [BugKit stories](README.md).
   - the report is stored as one line in `Documents/bugs.jsonl`, with my note, a picture of the screen as it was at the shake, the screen's name, the build and commit, and the session log's path with the moment in it;
   - the session log has `bug_report_open` and `bug_report`;
   - the app can show "Problem logged. Thanks."
+
+- **Scenario:** The report can't be saved (the device's storage is full, say)
+- **Given:** the dialog is open with my note
+- **When:** I tap *Log it* or *Log it and another*
+- **Then:**
+  - the dialog stays open with my words and the picture, and says the report could not be saved;
+  - *Copy note* beside that message copies my words as they are now, and *Copy error* copies the error without them;
+  - the app's status line says "The report was not saved", never that it was logged;
+  - nothing is uploaded for it, so when I tap *Log it* again and it saves, it is filed once (an automatic report, which
+    nobody can log again, is still handed to the upload);
+  - while a save is under way the dialog says "Saving…", a second tap does nothing and the picture can't be removed;
+    Cancel still closes it.
 
 - **Scenario:** Changing my mind
 - **Given:** the dialog is open with a note typed

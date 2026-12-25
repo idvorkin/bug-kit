@@ -70,6 +70,8 @@
     @Published public private(set) var context: [String: JSONValue] = [:]
     /// What the last save says, for a status line or a toast.
     @Published public private(set) var lastStatus: String?
+    /// Why the last "Log it" did not save, shown in the dialog beside the note it kept; nil once one saves.
+    @Published public private(set) var saveProblem: BugProblem?
     /// The most recent outcome to arrive: saved (and queued for upload), failed, or cancelled (#120). It is the latest
     /// event, not the state of the current dialog: a save that finishes after a later cancel leaves this `.saved`.
     @Published public private(set) var lastOutcome: BugReportOutcome?
@@ -179,6 +181,7 @@
     }
 
     private func present(source: BugReportFlow.Source, in window: UIWindow?) {
+      saveProblem = nil
       diagnostics = diagnosticsSnapshot(in: window)
       capturedLogPosition = hooks.sessionLog()
       screenshot = options.screenshot { window.map(Self.snapshot) }
@@ -224,24 +227,54 @@
         ])
     }
 
-    /// "Log it" or "Log it and another". The save runs in a Task; the dialog closes, empties, or (`.recapture`)
-    /// closes and reopens over a fresh picture of the screen.
+    /// `save` for a caller that does not wait for what became of the report.
     public func log(another: Bool, dictating: Bool = false) {
-      guard let note = flow.log(another: another, style: options.another, dictating: dictating) else { return }
+      Task { @MainActor in await save(another: another, dictating: dictating) }
+    }
+
+    /// "Log it" or "Log it and another": saves the report and returns what became of it, or nil when there was nothing
+    /// to save or a save is under way. Once bugs.jsonl holds it the dialog closes, empties, or (`.recapture`) closes
+    /// and reopens over a fresh picture of the screen. When it could not be saved the dialog stays as it was, note
+    /// included, and says so (`saveProblem`), so the person can try again (bug-pqh5).
+    @discardableResult
+    public func save(another: Bool, dictating: Bool = false) async -> BugReportOutcome? {
+      let draft = flow.draft
+      guard let note = flow.startSaving() else { return nil }
+      saveProblem = nil
       let png = screenshot?.pngData()
       let screenshotDropped = flow.screenshotDropped
       let screen = screen, context = context, sessionLog = capturedLogPosition
       let diagnostics = diagnostics
       let writer = writer, extra = hooks.extraFiles
       if options.copySessionLog { hooks.flushLog() }
-      Task { @MainActor in
-        let saved = await writer.write(
-          note: note, screen: screen, context: context, screenshotPNG: png, log: sessionLog, extraFiles: extra,
-          diagnostics: diagnostics, screenshotDropped: screenshotDropped)
-        self.lastStatus = saved.report.folder.isEmpty ? "Problem noted in the log only" : "Problem logged. Thanks."
-        self.finish(saved.outcome)
+      let saved = await writer.write(
+        note: note, screen: screen, context: context, screenshotPNG: png, log: sessionLog, extraFiles: extra,
+        diagnostics: diagnostics, screenshotDropped: screenshotDropped, callerKeepsNote: true)
+      let logged = flow.endSaving(
+        draft: draft, saved: saved.outcome.isSaved, another: another, style: options.another, dictating: dictating)
+      if saved.outcome.isSaved {
+        lastStatus =
+          saved.report.folder.isEmpty ? "Problem logged, without its picture or files" : "Problem logged. Thanks."
+        if logged, !flow.isPresented { closeLogged() }  // keepMoment: the dialog stays, empty
+      } else {
+        lastStatus = "The report was not saved"
+        if flow.isPresented, flow.draft == draft {
+          saveProblem = BugProblem(
+            message: "The report could not be saved. Your note is still here: try again, or copy the note.",
+            context: "BugReportSheet.save", build: writer.info.buildLine,
+            extra: [
+              "report": .string(saved.report.id.uuidString), "folder_made": .bool(!saved.report.folder.isEmpty),
+              "index_written": false,
+            ],
+            autoFile: false)  // it would go to the same place
+        }
       }
-      guard !flow.isPresented else { return }  // keepMoment: the dialog stays, empty
+      finish(saved.outcome)
+      return saved.outcome
+    }
+
+    /// Closes the dialog of a report just logged; `.recapture` then opens the next.
+    private func closeLogged() {
       let host = presented
       let window = host?.view.window  // the next report opens in the same window
       presented = nil
@@ -268,9 +301,10 @@
       present(source: .another, in: window)
     }
 
-    /// Remove the image from the current moment; context and other evidence remain attached.
+    /// Remove the image from the current moment; context and other evidence remain attached. Ignored while a report is
+    /// being saved.
     public func dropScreenshot() {
-      guard flow.isPresented, screenshot != nil else { return }
+      guard flow.isPresented, !flow.isSaving, screenshot != nil else { return }
       flow.dropScreenshot()
       screenshot = nil
     }
@@ -278,6 +312,7 @@
     public func cancel() {
       hooks.logger("bug_report_cancel", ["saved": .int(flow.savedThisTime)])
       flow.cancel()
+      saveProblem = nil
       presented?.dismiss(animated: true)
       presented = nil
       screenshot = nil
@@ -428,12 +463,17 @@
       _dictation = ObservedObject(wrappedValue: reporter.dictation)
     }
 
+    /// The words being saved stay as they are until the save ends; the field keeps its focus meanwhile.
+    private var note: Binding<String> {
+      Binding(get: { reporter.flow.note }, set: { if !reporter.flow.isSaving { reporter.flow.note = $0 } })
+    }
+
     public var body: some View {
       NavigationStack {
         Form {
           Section("What went wrong?") {
             HStack(alignment: .top, spacing: 10) {
-              TextField(reporter.options.placeholder, text: $reporter.flow.note, axis: .vertical)
+              TextField(reporter.options.placeholder, text: note, axis: .vertical)
                 .lineLimit(3...8)
                 .focused($noteFocused)
                 .id(reporter.flow.draft)
@@ -453,7 +493,7 @@
             if let notice = dictation.notice, !dictation.busy {
               Button(notice) { dictation.toggle(note: reporter.flow.note) { reporter.flow.note = $0 } }
                 .font(.footnote).buttonStyle(.borderless)
-                .disabled(reporter.hooks.microphoneBusy())
+                .disabled(reporter.hooks.microphoneBusy() || reporter.flow.isSaving)
                 .accessibilityIdentifier("report-dictation-resume")
             }
             if let problem = dictation.problem {
@@ -467,6 +507,20 @@
                   logger: reporter.hooks.logger)
               } else {
                 Text(problem).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
+              }
+            }
+            if reporter.flow.isSaving {
+              HStack {
+                ProgressView()
+                Text("Saving…")
+              }.font(.footnote).foregroundStyle(.secondary)
+            }
+            if let problem = reporter.saveProblem {
+              if reporter.options.copyableErrors {
+                BugProblemView(problem: problem, logger: reporter.hooks.logger, note: reporter.flow.note)
+              } else {
+                Text(problem.message).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
+                CopyNoteButton(note: reporter.flow.note, context: problem.context, logger: reporter.hooks.logger)
               }
             }
             if reporter.flow.savedThisTime > 0 {
@@ -491,6 +545,7 @@
                       .contentShape(Rectangle())
                   }
                   .buttonStyle(.plain)
+                  .disabled(reporter.flow.isSaving)
                   .accessibilityLabel("Remove screenshot")
                   .accessibilityIdentifier("report-remove-screenshot")
                 }
@@ -549,7 +604,9 @@
           .foregroundStyle(dictation.listening ? Color.red : Color.accentColor)
       }
       .buttonStyle(.borderless)
-      .disabled((busy && !dictation.listening) || dictation.starting || dictation.processing)
+      .disabled(
+        (busy && !dictation.listening) || dictation.starting || dictation.processing || reporter.flow.isSaving
+      )
       .accessibilityLabel(
         dictation.listening
           ? "Stop dictating" : busy ? "Dictation is off while the microphone is in use" : "Speak the note"
@@ -558,19 +615,15 @@
     }
 
     private func logIt(another: Bool) {
-      if !dictation.busy {
-        reporter.log(another: another)
-        dictation.clearNotice()
-        if another { noteFocused = true }
-        return
-      }
       let draft = reporter.flow.draft
-      let dictating = dictation.listening
+      let speaking = dictation.busy, dictating = dictation.listening
       Task { @MainActor in
-        guard await dictation.finish(why: "log_it"), reporter.flow.isPresented,
-          reporter.flow.draft == draft
-        else { return }
-        reporter.log(another: another, dictating: dictating)
+        if speaking {
+          guard await dictation.finish(why: "log_it"), reporter.flow.isPresented,
+            reporter.flow.draft == draft
+          else { return }
+        }
+        guard await reporter.save(another: another, dictating: dictating)?.isSaved == true else { return }
         dictation.clearNotice()
         if another { noteFocused = true }
         dictateIfCarried()  // `.keepMoment`: this dialog is the fresh report

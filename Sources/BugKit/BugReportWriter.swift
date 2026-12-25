@@ -110,12 +110,15 @@ public struct BugReportWriter: Sendable {
     ).report
   }
 
-  /// `save`, also saying whether bugs.jsonl took the report (the watch form keeps the note when it did not).
+  /// `save`, also saying whether bugs.jsonl took the report. `callerKeepsNote`: the person can log the note again (the
+  /// dialog, the watch form), so a report bugs.jsonl refused is not handed to `delivery`, or both would be filed
+  /// (bug-pqh5). Any other report has no second try, so it is handed over all the same.
   func write(
     note: String, screen: String, context: [String: JSONValue], screenshotPNG: Data?,
     log: (path: String, tMs: Int)?, extraFiles: BugExtraFiles?, date: Date = Date(),
     diagnostics: BugDiagnosticsSnapshot = BugDiagnosticsSnapshot(), source: String? = nil,
-    reason: String? = nil, event: String = "bug_report", copySessionLog: Bool? = nil, screenshotDropped: Bool = false
+    reason: String? = nil, event: String = "bug_report", copySessionLog: Bool? = nil, screenshotDropped: Bool = false,
+    callerKeepsNote: Bool = false
   ) async -> (report: BugReport, indexWritten: Bool, outcome: BugReportOutcome) {
     // This must precede all report work, especially append: a launch Task may not have run yet,
     // and termination after append must not classify this report as pre-opt-in on restart.
@@ -207,7 +210,7 @@ public struct BugReportWriter: Sendable {
     if let reason { fields["reason"] = .string(reason) }
     logger(event, fields)
     var queued = false
-    if let delivery {
+    if indexWritten || !callerKeepsNote, let delivery {
       do {
         try await delivery.enqueue(report, documents: store.documents)
         queued = true
