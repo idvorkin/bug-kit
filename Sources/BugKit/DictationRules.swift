@@ -34,7 +34,7 @@ enum DictationRules {
     times.filter { now - $0 <= rebuildWindow }.count
   }
 
-  /// bug-vxw (context-grabber #1698's rule): a rebuilt microphone that reads no format yet (0 Hz, the phone still
+  /// bug-vxw (CG #1698's rule): a rebuilt microphone that reads no format yet (0 Hz, the phone still
   /// switching it over) is waited for, up to `limit` seconds, looked at every `micPoll`.
   static func micReady(
     sampleRate: Double, channels: Int, waited: Double, limit: Double = DictationSettling.micWait
@@ -106,7 +106,7 @@ enum DictationRules {
     ]
   }
 
-  /// The `dictation_interruption` log line (context-grabber #1592): every audio-session interruption notification
+  /// The `dictation_interruption` log line (CG #1592): every audio-session interruption notification
   /// delivered while capturing, with the raw reason and options and the legacy suspension flag when supplied.
   /// On iOS, reason 0 is default, 2 is built-in mic muted, and 4 is route disconnected. The legacy suspension
   /// reason (1) stopped appearing in iOS 16.
@@ -194,7 +194,7 @@ enum DictationMicReady: Equatable, Sendable {
   case giveUp
 }
 
-/// bug-vxw (#142, context-grabber #1698's rule): one device change, one rebuild. A rebuild's own engine start moves
+/// bug-vxw (#142, CG #1698's rule): one device change, one rebuild. A rebuild's own engine start moves
 /// the audio a little itself, so a change in the `ownChange` seconds after it is looked at again once when the window
 /// is up; changes while a rebuild waits for its microphone or a recheck is due start nothing. The first change after
 /// a start is not inside any window, so it is rebuilt at once (#128, CG #1398).

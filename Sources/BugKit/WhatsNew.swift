@@ -591,7 +591,7 @@ public enum WhatsNew {
   // MARK: The feed
 
   /// Commits newest first (as `git log` gives them) → days newest first, one line per story per day, within
-  /// `days` days of `now`. `beadPrefix`: the repo's own bead prefix ("context-grabber"), so an id that ends a
+  /// `days` days of `now`. `beadPrefix`: the repo's own bead prefix ("example-app"), so an id that ends a
   /// subject without the word "bead" is left out too.
   public static func build(
     commits: [Commit], stories: [Int: Story], issueStories: [Int: Int] = [:], reportsByIssue: [Int: [String]] = [:],

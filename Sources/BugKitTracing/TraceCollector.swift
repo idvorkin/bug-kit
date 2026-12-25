@@ -1,6 +1,6 @@
 //  Story 076 (bug-7ah): where an app's traces go by default, the Cockpit's own host on port 8318, so no app writes a
 //  collector's address in its source. Grabber, Exercise Analyzer and Magic Monitor each kept a copy of this rule
-//  until it moved here (context-grabber bead context-grabber-jh9z).
+//  until it moved here.
 
 import Foundation
 

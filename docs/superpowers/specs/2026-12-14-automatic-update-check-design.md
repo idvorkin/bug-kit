@@ -1,7 +1,6 @@
 # Automatic update check: a newer Cockpit build offers itself
 
-Igor, 2026-12-14: every app should check the Cockpit for a newer build and offer to install it, "that one, I can
-install over the web". Stories 036 and 037; it builds on story 035 (Updates, #151), which only runs when the person
+Every app should check the Cockpit for a newer build and offer to install it over the web. Stories 036 and 037; it builds on story 035 (Updates, #151), which only runs when the person
 opens the Updates screen.
 
 ## Goals
@@ -48,7 +47,7 @@ opens the Updates screen.
   *What's new*, *Install* and a close button, at the top of the app.
   - *What's new* opens the Updates screen (story 035) for this app, which lists what each newer build added.
   - *Install* opens the build's over-the-air install link; iOS asks, then installs over the web.
-  - **When Install does nothing** (bug-cz4: Igor tapped Install on build 5359 five times and saw no prompt). Apple
+  - **When Install does nothing** (bug-cz4: taps on Install showed no prompt). Apple
     supports opening the link from inside the app ("You can also use openURL from within the app to install the
     update", Apple's *Distribute proprietary in-house apps to Apple devices*), so the app opens it itself first, and
     then watches whether iOS took it:

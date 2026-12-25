@@ -17,7 +17,7 @@ import Foundation
 public struct CockpitDevice: Codable, Equatable, Sendable {
   /// A random UUID, made once per device and never changed. The Cockpit groups pending requests by it.
   public let deviceID: String
-  /// What the approve card calls the device, as "Igor's iPhone 17 Pro". Igor can rename it.
+  /// What the approve card calls the device, as "Example iPhone". Igor can rename it.
   public var label: String
   /// The Cockpit's address, once one app knows it, so the next app needs nothing typed.
   public var cockpit: URL?
@@ -63,9 +63,9 @@ public enum CockpitPlatform: String, Codable, Sendable {
 
 /// What one app asks the Cockpit for: who it is and the scopes it needs, and nothing else.
 public struct CockpitPairingRequest: Equatable, Sendable {
-  /// A stable short name, as `exercise-analyzer`. The app's key is kept under it.
+  /// A stable short name, as `example-app`. The app's key is kept under it.
   public let app: String
-  /// The app's name as Igor sees it on the card, as `Exercise Analyzer`.
+  /// The app's name as Igor sees it on the card, as `Example App`.
   public let appLabel: String
   /// Only the scopes this app needs, as `ledger:write`.
   public let scopes: [String]

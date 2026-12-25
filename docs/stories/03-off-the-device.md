@@ -168,7 +168,7 @@ Part of the [BugKit stories](README.md).
 ### User Story 023:
 
 - **Summary:** The listener's own log answers "did it run, and what did it see" (technical)
-- **From:** the log-before-theorizing feedback (2026-10-09, "logs on everything")
+- **From:** the log-before-theorizing feedback
 - **Status:** `listener.log` JSON Lines. Verified on the host by `test_index_tolerates_broken_lines_and_keeps_u2028`, and in the dry runs.
 
 #### Use Case:
@@ -266,7 +266,7 @@ Part of the [BugKit stories](README.md).
 ### User Story 028:
 
 - **Summary:** A build that signs with an App Store Connect key goes ahead on a locked Mac
-- **From:** Igor, 2026-11-30/12-01 ("Let's figure out how to get lock screen signing working"), after builds for the Cockpit's /builds page waited all day on a locked Mac; bug-kit #53 for why locked builds were stopped
+- **From:** builds for the Cockpit's /builds page waited on a locked Mac; bug-kit #53 for why locked builds were stopped
 - **Status:** Host tests (`scripts/tests/test_signing_guard.py`, fake ioreg and build) cover a keyed build on a locked Mac, an incomplete or unreadable key, and a keyed build that still loses the account. Proved on the real Mac 2026-12-01: a keyed development export succeeded with the screen locked, and Xcode's account was still there after the unlock.
 
 **As** the person who leaves the Mac locked while agents keep building, **I want** a build that signs with an App Store Connect key to go ahead while the screen is locked, **so that** new builds reach my devices without me unlocking the Mac.
@@ -292,11 +292,11 @@ Part of the [BugKit stories](README.md).
 ### User Story 029:
 
 - **Summary:** Every signing build uses the App Store Connect key when the Mac has one, so no device build depends on Xcode's Apple ID
-- **From:** Igor, 2026-12-14 ("just use the OTA path and be done"): on his Mac, Xcode's account kept being wiped, by
-  locked-screen provisioning builds (#50, #53) and because the Mac stopped saving app preferences on 12-02. Only
+- **From:** on one Mac, Xcode's account kept being wiped, by
+  locked-screen provisioning builds (#50, #53) and because the Mac stopped saving app preferences. Only
   `ota` and `testflight` carried the key, so cable and network installs still needed the account. Bead bug-cna.
 - **Status:** Host tests (`scripts/tests/test_signing_guard.py`, `scripts/tests/test_deploy_all.py`, fake ioreg,
-  caffeinate, build and guard). Probed on the real Mac before the change, 2026-12-14: an incremental Context Grabber
+  caffeinate, build and guard). Probed on the real Mac before the change, 2026-12-14: an incremental app
   build for the iPad, carrying the key and run through the guard, succeeded with Xcode's account list empty. Its
   cached profiles already covered the iPad, so it signed without contacting the portal, and the unified log showed
   no read of Xcode's account or the data-protection keychain.
@@ -335,7 +335,7 @@ never stops on a missing account.
 ### User Story 048:
 
 - **Summary:** One copy of the release scripts publishes any app over the air, with a build number every build carries
-- **From:** Igor, 2026-12-02 ("Do them all", recommendation S3 on Larry's shared-code page: the apps each had their own
+- **From:** recommendation S3 of the shared-code list (the apps each had their own
   asc-key, stamp-build-number, check-build-numbers and ota scripts; Magic Monitor and Audio Debugger were stuck at
   build 1); the gotchas that hit on 2026-12-01: a stale SwiftPM checkout's signing guard (EA bead ea-d72), a copy hung
   on a Tailscale SSH check, macOS's bash 3.2 silently loading no key
@@ -401,7 +401,7 @@ way, on a locked Mac, and a newer build always shows a bigger number.
 ### User Story 049:
 
 - **Summary:** Each app's pull-logs and bugs monitor are one line calling BugKit's shared scripts
-- **From:** Igor, 2026-12-02 ("Do them all", recommendation S7 on Larry's shared-code page): Context Grabber, Exercise
+- **From:** recommendation S7 of the shared-code list: Context Grabber, Exercise
   Analyzer, the voice keyboard and Think a Card each pulled logs with their own script, and only Exercise Analyzer
   had the listener-era monitor
 - **Status:** Host tests (`scripts/tests/test_pull_reports.py` for `--roles` and `--dest`,
@@ -443,7 +443,7 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Given:** the inbox file is shortened, replaced or rewritten, while the monitor runs or between two runs (bug-5mh)
 - **When:** the monitor next looks at it
 - **Then:** every report whose id it does not remember is shown once, wherever its line is in the file, and remembered
-  ids are not shown again (Larry, 2026-12-03). The id is the bundle (or the app, when there is no bundle) and the key,
+  ids are not shown again. The id is the bundle (or the app, when there is no bundle) and the key,
   as in the listener's delivery index; a line with no key is known by its content. Two reports with the same text
   and different ids are both shown. It remembers the last 500 lines read, of any app, so a report older than that can
   be shown again after the file is rewritten; missing one is worse than repeating one
@@ -574,7 +574,7 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Summary:** Scripts run from one place, tags come at most daily and only for library changes, and one command moves
   every app onto a release (technical)
 - **From:** the bug-kit review of 2026-12-14, finding 7 (fifteen tags in nine days, four with no library change;
-  seven apps on five pins), approved by Igor the same day. Spec:
+  seven apps on five pins). Spec:
   [2026-12-14-release-churn-design.md](../superpowers/specs/2026-12-14-release-churn-design.md); the policy is in
   [docs/ops/releasing.md](../ops/releasing.md).
 - **Issues:** bug-unc

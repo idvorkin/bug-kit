@@ -1,6 +1,6 @@
 # Cockpit client: address, key and outbox in one place (S6)
 
-Igor, 2026-12-02 ("Do them all", Cockpit thread igor2-88g.1989): the apps each talk to the Cockpit their own way.
+S6 of the shared-code list: the apps each talk to the Cockpit their own way.
 Context Grabber, Exercise Analyzer and Think a Card each build requests, decide what an answer means, and (two of
 them) keep sends that could not go yet. They disagree: Exercise Analyzer's workout sends carry no key at all, Think a
 Card's ledger sends one, and only Think a Card stops sending when the Cockpit refuses the key. This is the shared piece.

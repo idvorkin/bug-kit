@@ -124,9 +124,8 @@ What happens on each device:
 
 ## Over the air: the builds folder is never behind the devices
 
-A person installs a development build from a page (Igor's Cockpit `/builds`) when the Mac can't reach the device.
-That page is only useful if it has what the devices run, so every install also publishes the installed bundle there
-(Igor, 2026-11-25: "Why new builds not uploaded", "And any other updated apps").
+A person installs a development build from a page (the Cockpit's `/builds`) when the Mac can't reach the device.
+That page is only useful if it has what the devices run, so every install also publishes the installed bundle there.
 
 `scripts/ota-upload.sh <App.app> --name <prefix> [--repo <checkout>]` zips the bundle into `Payload/` as an ipa and
 copies it to `<prefix>-<sha8>.ipa`. It packages the same bytes the install used, so there is no second build or
@@ -196,7 +195,7 @@ the untracked check explicitly. A caller already holding the standard build lock
 Story 038. One watcher publishes every app's main after its merges, outside the merge (a merge never waits for it):
 
 ```sh
-scripts/ota-watch.sh --thread <cockpit thread> ~/gits/exercise-analyzer ~/gits/magic-monitor-native …   # foreground
+scripts/ota-watch.sh --thread <cockpit thread> ~/gits/example-app ~/gits/other-app …   # foreground
 ```
 
 Each pass (every `OTA_WATCH_POLL`, 60 s) fetches each app's `origin/main`. Once main has been unchanged for

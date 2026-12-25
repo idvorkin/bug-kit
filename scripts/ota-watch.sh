@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish each app's main to the Cockpit's /builds after its merges (story 038, Igor 2026-12-14: every app publishes
+# Publish each app's main to the Cockpit's /builds after its merges (story 038: every app publishes
 # each merge, so installed builds can offer the newer one). One watcher for every app it is given, outside any merge:
 # a merge is never slowed by it. Per app it polls origin/main, waits until main has been quiet for a while (a merge
 # batch is one build), checks main out into its own worktree (never the person's checkout), and runs the app's
@@ -9,7 +9,7 @@
 #   scripts/ota-watch.sh [--once] [--thread ID] <app checkout>...
 #     --once       one pass over the apps, then exit (a test, or cron)
 #     --thread ID  post each failed publish to this Cockpit thread (larry post); default none. A published build
-#                  is never posted: /builds is the record, and each post wakes the thread's reader (Larry, 2026-12-14)
+#                  is never posted: /builds is the record, and each post wakes the thread's reader
 #
 # Environment: OTA_WATCH_POLL (seconds between passes, 60), OTA_WATCH_QUIET (seconds main must be unchanged before
 # building, 600), OTA_WATCH_MAX_LOAD (60), OTA_WATCH_STATE (~/tmp/agent/ota-watch: per app, the last published or

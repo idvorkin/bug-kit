@@ -266,7 +266,7 @@ Part of the [BugKit stories](README.md).
 
 - **Summary:** The app reports by itself when its own check says something went wrong (technical)
 - **From:** CG's diagnostics gist (`docs/DEBUGGING.md:12,21-22`: a call that went wrong uploads its log as a secret
-  gist). Igor decided on 2026-10-10 to replace gist delivery with an automatic report that the listener picks up.
+  gist). An automatic report that the listener picks up replaces gist delivery.
 - **Status:**
   - `BugAutoReporter`, with `BugReporter.autoReport` on iOS. On the host, `AutoReportTests` (5) verify:
     - the report's line, folder, files and event;
@@ -306,8 +306,7 @@ Part of the [BugKit stories](README.md).
 ### User Story 019:
 
 - **Summary:** An error shown to the person files a report by itself
-- **From:** context-grabber#876: Igor had to copy a share sheet's dictation error and file it by hand ("Failures
-  anywhere should auto log bugs"). Igor decided on 2026-11-14 (#119): every error shown on screen files a report by
+- **From:** CG #876: a share sheet's dictation error had to be copied and filed by hand. Since #119, every error shown on screen files a report by
   itself, at most once per context every 10 minutes, and an app can opt a context out.
 - **Issues:** #119; bug-e83 (the take moved the extension's index aside without the index lock, so a report the
   extension was appending at that moment could be lost)
@@ -368,7 +367,7 @@ Given a MetricKit hang whose termination reason contains LF or CRLF, symbolicati
 
 - **Summary:** A report goes from the device 30 days after iCloud confirmed it; the Mac lists only new uploads (technical)
 - **From:** the bug-kit review of 2026-12-14, finding 9 (nothing but unreferenced logs was ever pruned, and the Mac's
-  reader listed every record ever uploaded every five minutes), approved by Igor the same day. Spec:
+  reader listed every record ever uploaded every five minutes). Spec:
   [2026-12-14-report-retention-design.md](../superpowers/specs/2026-12-14-report-retention-design.md).
 - **Issues:** bug-4w0; bug-3zg (the prune's rewrite of the index locked against its own process only, so an
   extension's report appended meanwhile could be lost)

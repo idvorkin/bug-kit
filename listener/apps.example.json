@@ -6,42 +6,42 @@
   },
   "apps": [
     {
-      "name": "exercise-analyzer",
-      "ota_name": "ea",
-      "bundle": "com.idvorkin.exerciseanalyzer",
-      "repo": "~/gits/exercise-analyzer",
+      "name": "example-app",
+      "ota_name": "example",
+      "bundle": "com.example.app",
+      "repo": "~/gits/example-app",
       "pull_extra": [
         "Documents/Inbox/com.apple.watchconnectivity"
       ],
       "tracker": {
         "kind": "github",
-        "repo": "idvorkin/exercise-analyzer"
+        "repo": "OWNER/example-app"
       },
       "build": {
-        "scheme": "ExerciseAnalyzer",
-        "project": "ExerciseAnalyzer.xcodeproj",
+        "scheme": "ExampleApp",
+        "project": "ExampleApp.xcodeproj",
         "derived_data": "Build",
         "settings": [
           "BUGKIT_COMMIT={describe}"
         ],
-        "app": "Build/Build/Products/Debug-iphoneos/ExerciseAnalyzer.app",
-        "watch_app": "Build/Build/Products/Debug-iphoneos/ExerciseAnalyzer.app/Watch/ExerciseAnalyzerWatch.app"
+        "app": "Build/Build/Products/Debug-iphoneos/ExampleApp.app",
+        "watch_app": "Build/Build/Products/Debug-iphoneos/ExampleApp.app/Watch/ExampleAppWatch.app"
       }
     },
     {
-      "name": "context-grabber",
-      "bundle": "com.idvorkin.grabbernative",
-      "repo": "~/gits/context-grabber",
+      "name": "second-app",
+      "bundle": "com.example.second",
+      "repo": "~/gits/second-app",
       "tracker": {
         "kind": "github",
-        "repo": "idvorkin/context-grabber"
+        "repo": "OWNER/second-app"
       },
       "build": {
         "xcodegen": "native",
-        "scheme": "GrabberNative",
-        "project": "native/GrabberNative.xcodeproj",
+        "scheme": "SecondApp",
+        "project": "native/SecondApp.xcodeproj",
         "derived_data": "native/Build",
-        "app": "native/Build/Build/Products/Debug-iphoneos/GrabberNative.app",
+        "app": "native/Build/Build/Products/Debug-iphoneos/SecondApp.app",
         "settings": [
           "GIT_SHA={sha}",
           "GIT_BRANCH={branch}",
@@ -50,9 +50,9 @@
       }
     },
     {
-      "name": "magic-monitor",
-      "bundle": "com.idvorkin.magicmonitor",
-      "repo": "~/gits/magic-monitor-native",
+      "name": "third-app",
+      "bundle": "com.example.third",
+      "repo": "~/gits/third-app",
       "tracker": {
         "kind": "beads"
       },
@@ -60,10 +60,10 @@
       "crash_dir": "Documents/crashes",
       "build": {
         "xcodegen": "iPad",
-        "scheme": "MagicMonitorPad",
-        "project": "iPad/MagicMonitorPad.xcodeproj",
+        "scheme": "ThirdAppPad",
+        "project": "iPad/ThirdAppPad.xcodeproj",
         "derived_data": "build/ipad",
-        "app": "build/ipad/Build/Products/Debug-iphoneos/Magic Monitor.app"
+        "app": "build/ipad/Build/Products/Debug-iphoneos/Third App.app"
       }
     }
   ]

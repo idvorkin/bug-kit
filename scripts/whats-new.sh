@@ -82,7 +82,7 @@ if [ ! -x "$tool" ]; then
     xcrun --sdk macosx swiftc -module-name WhatsNewTool -o "$work/tool" "$core" "$main" >&2 || cannot "swiftc failed"
   mv -f "$work/tool" "$tool"
 fi
-# The repo's bead prefix (context_grabber's ids are context-grabber-…), so the ids that end subjects are left out.
+# The repo's bead prefix (example_app's ids are example-app-…), so the ids that end subjects are left out.
 beads=$(sed -n 's/.*"dolt_database": *"\([A-Za-z0-9_-]*\)".*/\1/p' "$repo/.beads/metadata.json" 2>/dev/null | tr _ -)
 read_stories=(--stories "$stories" --base-url "$base" --bead-prefix "$beads" ${tooling[@]+"${tooling[@]}"})
 log() { git -C "$repo" log --format='%h%x1f%cI%x1f%s%x1f%b%x1f%p%x1e' "$@" 2>/dev/null; }

@@ -7,7 +7,7 @@ import Foundation
 
 /// One build the Cockpit serves: `/builds/index.json`'s `builds[]`.
 public struct CockpitBuild: Codable, Equatable, Sendable, Identifiable {
-  /// The file stem, "grabber-26c1de6c".
+  /// The file stem, "app-cccc3333".
   public var name: String
   public var bundleID: String?
   public var title: String?
@@ -24,7 +24,7 @@ public struct CockpitBuild: Codable, Equatable, Sendable, Identifiable {
   /// The What's new feed the build bundled, verbatim.
   public var changes: WhatsNewFeed?
   /// "main" for a build of the repository's main; anything else is a branch's (bug-e2b). The Cockpit's index sends it
-  /// since cockpit 399d18f (Larry's cockpit-l7dp: keep and prune per channel); nil from an older Cockpit, and then the
+  /// since it keeps and prunes per channel; nil from an older Cockpit, and then the
   /// file name says (`isMain`).
   public var channel: String?
 
@@ -132,7 +132,7 @@ public struct BugKitRunningBuild: Equatable, Sendable {
 
   public var shortCommit: String? { commit.map { String($0.prefix(8)) + (dirty ? "-dirty" : "") } }
 
-  /// "1.0 (4197) 26c1de6c", for a `BugProblem`.
+  /// "1.0 (42) cccc3333", for a `BugProblem`.
   public var buildLine: String { "\(version) (\(build)) \(shortCommit ?? "unknown")" }
 }
 

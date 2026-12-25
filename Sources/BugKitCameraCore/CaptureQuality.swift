@@ -1,5 +1,5 @@
 // The camera's resolution and frame rate, a setting both Mac apps carry (story 080; Magic Monitor's story 045,
-// hand-control's 031): sharp zoom (4K) against smooth motion (60 fps), or the least cost (720p). Platform-free, so it
+// Hand Control's 031): sharp zoom (4K) against smooth motion (60 fps), or the least cost (720p). Platform-free, so it
 // builds and tests on Linux too; `CameraSource` applies it to an AVFoundation device.
 
 /// What to ask the camera for. The apps step through them in this order; the camera gets the nearest it has.
