@@ -105,6 +105,8 @@ GitHub deduplication prefers UUID markers. Timestamp markers match legacy report
 
 Beads deduplication looks up the `<!-- bug-id:ID -->` marker with `bd list --all --desc-contains` in the app's `repo` before `bd create`. Any bead holding it, open or closed, makes the report `already_filed` with that bead's id. A failed or unreadable lookup files nothing (`tracker_error`) and the next poll tries again. Reports without an id are not looked up.
 
+A create that fails or times out, or a listener stopped while it files, may still have made the issue. The listener notes each create in `seen.json` (`_creating`) before it starts, so when the report's own `bug-id:` marker turns up on a later look it writes the report's inbox line and notification then, once. The rule: an issue somebody else filed wakes nobody, except after our own failed create of the same report. The listener cannot tell who made that issue, so the inbox line carries `"filing": "filed, possibly by someone else"` and the notification says the same; other inbox lines have no `filing` field. The note is dropped when the attempt cannot have made an issue (`gh` or `bd` is missing, the tracker config is wrong, or the report only went to "Seen again"), unless an earlier attempt may have. A timestamp marker or a pasted note never counts as our create.
+
 The first time the listener meets an (app, device) pair, it marks reports already there as seen without
 filing them, because the apps' own `just file-bugs` filed those; for a GitHub tracker, only reports that already
 have an issue are marked seen and the rest are filed ([first contact](#automatic-crash-discovery) details). `--backfill` files

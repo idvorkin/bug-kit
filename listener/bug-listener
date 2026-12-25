@@ -459,6 +459,14 @@ def filed_from(issue: dict, rec: dict) -> bool:
     return bool(made and opened and made.tzinfo and opened.tzinfo and opened >= made)
 
 
+POSSIBLY_OTHERS = "filed, possibly by someone else"
+
+
+def may_have_made(rc: Optional[int]) -> bool:
+    """Whether a failed create may have made the issue: any failure but a missing tool (127). None: no create ran."""
+    return rc not in (None, 0, 127)
+
+
 class Filer:
     """Files a report through its app's tracker. Returns the issue's url or id, or None on failure (left unseen,
     so the next poll tries again)."""
@@ -467,7 +475,9 @@ class Filer:
         self.filed_markers: dict[str, Optional[set[str]]] = {}
         self.legacy_markers: dict[str, set[str]] = {}
         self.bodies: dict[str, list[str]] = {}
+        self.issue_urls: dict[str, str] = {}  # marker -> the url of the issue that holds it
         self.beads_filed: dict[tuple[str, str], str] = {}  # (repo, report id) -> bead id, filed or found this poll
+        self.create_rc: Optional[int] = None  # exit code of the last `file` call's create; None when it ran none
 
     def github_markers(self, repo: str) -> Optional[set[str]]:
         """The bodies' markers, read once per poll. A failed read stops filing (CG 6fed157): better late than twice."""
@@ -491,6 +501,7 @@ class Filer:
                         body = issue.get("body") or ""
                         markers = set(re.findall(r"<!-- bug(?:-id)?:[^ ]+ -->", body))
                         self.filed_markers[repo].update(markers)
+                        self.issue_urls.update({marker: issue["url"] for marker in markers if issue.get("url")})
                         if not any(marker.startswith("<!-- bug-id:") for marker in markers):
                             self.legacy_markers[repo].update(markers)
                         if not markers:
@@ -518,7 +529,9 @@ class Filer:
         timestamp_markers = self.legacy_markers.get(repo, set()) if rec.get("id") else markers
         if rec.get("kind") == "crash" or is_auto(rec):
             timestamp_markers = set()  # a manual report at this second is a different event
-        if (rec.get("id") and f"<!-- bug-id:{rec['id']} -->" in markers) or (at and f"<!-- bug:{at} -->" in timestamp_markers):
+        if rec.get("id") and (marker := f"<!-- bug-id:{rec['id']} -->") in markers:
+            return "already_filed", self.issue_urls.get(marker) or repo
+        if (at and f"<!-- bug:{at} -->" in timestamp_markers):
             return "already_filed", repo
         match = self.unmarked_match(repo, rec)
         if match and filed_from(match, rec):
@@ -526,6 +539,12 @@ class Filer:
         if match:
             return "seen_again", repo  # not this report's issue: pull its evidence, then `file` comments there
         return None
+
+    def has_own_marker(self, a: dict, rec: dict) -> bool:
+        """Whether an `already_filed` from `check` matched this report's `bug-id:` marker; beads match no other way."""
+        if a["tracker"].get("kind") != "github":
+            return True
+        return f"<!-- bug-id:{rec.get('id')} -->" in (self.filed_markers.get(a["tracker"]["repo"]) or ())
 
     def beads_check(self, a: dict, rec: dict) -> Optional[tuple[str, Optional[str]]]:
         """A bead whose description holds this report's `bug-id:` marker, open or closed, is this report filed
@@ -594,6 +613,7 @@ class Filer:
         return "seen_again", ref
 
     def file(self, a: dict, rec: dict, key: str, dev: dict, local: Path) -> tuple[str, Optional[str]]:
+        self.create_rc = None
         kind = a["tracker"].get("kind", "none")
         title = title_of(rec)
         if kind == "none":
@@ -614,8 +634,11 @@ class Filer:
                 log("tracker_retry", tracker="github", repo=repo, reason=f"no {','.join(labels)} label",
                     stderr=tail(err))
                 rc, out, err = run(cmd, timeout=90)
+            self.create_rc = rc
             if rc != 0:
                 log("tracker_error", tracker="github", repo=repo, step="create", rc=rc, stderr=tail(err))
+                if may_have_made(rc):  # it may have made the issue: the next look reads the list again
+                    self.filed_markers.pop(repo, None)
                 return "error", None
             url = out.strip().splitlines()[-1]
             markers = self.filed_markers.setdefault(repo, set())
@@ -637,6 +660,7 @@ class Filer:
             rc, out, err = run(["bd", "create", beads_title(rec), "-t", "bug", "-p", "2",
                                 "-l", ",".join(["from-app"] + labels_of(rec)[1:]),
                                 "-d", desc, "--json"], timeout=90, cwd=Path(a["repo"]))
+            self.create_rc = rc
             if rc != 0:
                 log("tracker_error", tracker="beads", repo=a["repo"], step="create", rc=rc, stderr=tail(err))
                 return "error", None
@@ -741,11 +765,20 @@ def pending(entry: dict, rec: dict, reason: str, a: dict, dev: dict) -> None:
 def deliver(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: dict,
             keys_field: str, seen: dict, summary: dict, key: Optional[str] = None) -> bool:
     key = key or rec["id"]
-    prior = seen.get("_deliveries", {}).get(a["bundle"] + ":" + key)
+    receipt = a["bundle"] + ":" + key
+    prior = seen.get("_deliveries", {}).get(receipt)
+    noted_before = receipt in seen.get("_creating", {})
+    if prior is None and rec.get("id") and not DRY:
+        # bug-xkni: the create can go through although it fails or the listener is stopped. Noted before it, because an
+        # issue somebody else filed wakes nobody, except after our own failed create of the same report.
+        seen.setdefault("_creating", {})[receipt] = now()
+        save_seen(seen)
     outcome, ref = ("already_filed", prior.get("ref")) if prior is not None else filer.file(a, rec, key, dev, local)
     log("file", key=key, outcome=outcome, ref=ref, tracker=a["tracker"]["kind"], app=a["name"], device=dev["dir"])
     if outcome == "error":
         summary["errors"] += 1
+        if not noted_before and not may_have_made(filer.create_rc):
+            seen.get("_creating", {}).pop(receipt, None)
         pending(entry, {**rec, "id": key}, "tracker", a, dev)
         save_seen(seen)
         return False
@@ -757,24 +790,26 @@ def deliver(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: dic
         summary["filed"] += 1
     if outcome == "seen_again":
         summary["seen_again"] += 1
+    filing = {"filing": prior["filing"]} if prior and prior.get("filing") else {}
     if not DRY:
         if rec.get("id"):
-            seen.setdefault("_deliveries", {})[a["bundle"] + ":" + key] = {"ref": ref, "inbox": False}
+            seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": False, **filing}
+            seen.get("_creating", {}).pop(receipt, None)
             pending(entry, {**rec, "id": key}, "inbox", a, dev)
             save_seen(seen)  # retain tracker acknowledgement even when the inbox append fails
         with INBOX.open("a") as f:
             f.write(json.dumps({"t": now(), "app": a["name"], "bundle": a["bundle"], "repo": a.get("repo"), "device": dev["dir"],
                                 "key": key, "kind": rec.get("kind", "report"), "reported_at": rec.get("reported_at"),
                                 "note": rec.get("note"), "tracker": a["tracker"]["kind"], "ref": ref,
-                                "dir": str(local), **({"seen_again": True} if outcome == "seen_again" else {})},
+                                "dir": str(local), **({"seen_again": True} if outcome == "seen_again" else {}), **filing},
                                ensure_ascii=False) + "\n")
             f.flush()
             os.fsync(f.fileno())
         if rec.get("id"):
-            seen.setdefault("_deliveries", {})[a["bundle"] + ":" + key] = {"ref": ref, "inbox": True}
+            seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": True}
         log("inbox", key=key, app=a["name"], device=dev["dir"], ref=ref)
         notify(f"{'Seen again' if outcome == 'seen_again' else 'Bug'}: {a['name']}",
-               f"{title_of(rec)} ({dev['type']}) {ref or ''}".strip())
+               f"{title_of(rec)} ({dev['type']}) {ref or ''}".strip() + (f" ({filing['filing']})" if filing else ""))
     entry[keys_field].append(key)
     entry.setdefault("pending", {}).pop(key, None)
     save_seen(seen)
@@ -792,6 +827,15 @@ def already_filed(filer: Filer, a: dict, rec: dict, dev: dict, entry: dict, keys
     stop = ("already_filed", prior.get("ref")) if prior is not None else filer.check(a, rec)
     if stop is None or stop[0] == "seen_again":
         return False  # new, or a repeat of a hand-filed issue: either way pull the evidence and deliver
+    receipt = a["bundle"] + ":" + key
+    if (prior is None and stop[0] == "already_filed" and receipt in seen.get("_creating", {})
+            and filer.has_own_marker(a, rec)):
+        # bug-xkni: an issue somebody else filed wakes nobody, except after our own failed create of the same report:
+        # that create may have made it. Keep its receipt; deliver writes the inbox line, which says so.
+        del seen["_creating"][receipt]
+        seen.setdefault("_deliveries", {})[receipt] = {"ref": stop[1], "inbox": False, "filing": POSSIBLY_OTHERS}
+        save_seen(seen)
+        return False
     if stop[0] == "error":
         summary["errors"] += 1
         pending(entry, {**rec, "id": key}, "tracker_lookup", a, dev)
