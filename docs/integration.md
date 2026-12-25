@@ -733,11 +733,11 @@ a local success message.
 Reports iCloud confirmed are pruned on the device after 30 days: `BugKit.start` does it at launch, after delivery
 starts; a hand-wired app calls `await delivery.pruneDelivered()` at launch (`olderThanDays:` changes the age). Each one's folder, index line and `sent/` marker go, and the launch logs one
 `bug_reports_pruned` line (count, bytes), also when nothing went. A report not confirmed (pending, failed, skipped,
-saved before opt-in) is kept at any age; the log retention then frees the session logs no remaining report names
+saved before opt-in, or uploaded without some files) is kept at any age; the log retention then frees the session logs no remaining report names
 (bead bug-4w0).
 
 Missing evidence stays local and logs `bug_delivery_pending`, without keeping retries alive; the next `start()`
-or save tries again. Evidence that can never be staged (over the limits below, or a path outside the store) is
+or save tries again. Evidence that can never be staged (still over the limits below without its biggest files, or a path outside the store) is
 given up on once: the outbox writes `skipped/<id>.json` with the reason, logs `bug_delivery_skipped`, and no
 later launch contacts CloudKit for it. The report stays local for the device pull. A report CloudKit refuses for
 good at upload with an error CloudKit names as about that record (`assetFileNotFound`, `assetFileModified`,
@@ -747,8 +747,10 @@ next report, so one refused report never holds the queue (bead bug-5mr). Every o
 account, its quota, the entitlement, the container's configuration, a schema mismatch (`invalidArguments`) and any
 error not in that list. A corrupt queued payload or one of those permanent errors logs `bug_delivery_stopped` and
 needs attention; once it is fixed, every queued report is sent. Limits: 100 attachments, 20 MB total unencoded evidence, 30 MB
-encoded asset. Large video reports use the local/device fallback; trim evidence before saving if cloud delivery
-is required. Account bindings prevent silently delivering an old outbox into a different iCloud account.
+encoded asset. A report over them is uploaded without its biggest files, as few as that takes (`bug_delivery_trimmed`
+with `not_uploaded`); a session log gives up its beginning last, and `report.json`, `state.json`, `interactions.jsonl`
+and `accessibility.json` always go. The device keeps the whole report until the app is removed, and the listener's next
+pull completes the same issue (bug-b1lc). Account bindings prevent silently delivering an old outbox into a different iCloud account.
 Do not erase them casually; finish the original account's queue or explicitly archive its store first.
 
 ### Mac reader and listener
