@@ -139,7 +139,8 @@ request from one device and revoking a device, is Larry's. The link flow above s
     `app`, `app_label`, `device_id`, `device`, `platform`, `scopes` and `app_version`. The code reaches the app, and
     the poll runs until approved. Deny, lapse, unknown, too many, Inbox down, a bad request, unreachable and malformed
     each get their own words. A service off the Cockpit's host is refused. A short loss of the network keeps the
-    wait going, and the wait stops when the request lapses. Neither the handle nor the key is printed.
+    wait going, and the wait stops when the Cockpit says the request has run out. Neither the handle nor the key is
+    printed.
   - The scenarios for an approval in the background and for the 20 minutes: verified on the host by
     `CockpitPairingFlowTests` (the approval during a suspension, the failed first poll, the newer time, a request
     that is gone, the end after 20 minutes, `checkNow`, the return to the front, a cancel). Not yet run: a real
