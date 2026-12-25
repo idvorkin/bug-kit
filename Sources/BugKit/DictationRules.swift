@@ -273,3 +273,39 @@ struct DictationAudioShape: Equatable, Sendable {
     ]
   }
 }
+
+/// How long each audio call took, for `dictation_start` and `dictation_stop` (#137): with a Bluetooth output, starting
+/// can block the main thread for over a second, and the log has to say which call does.
+struct DictationLaps: Equatable, Sendable {
+  enum Start: String, Sendable {
+    /// The saved session read and the category set; the session activated; the microphone picked; its format read; the
+    /// tap installed and the engine started.
+    case category, activate, input, format, engine
+  }
+  enum Stop: String, Sendable {
+    /// The engine stopped and its tap removed; the app's session put back.
+    case engineStop = "engine_stop"
+    case restore
+  }
+
+  private(set) var start: [String: JSONValue] = [:]
+  private(set) var stop: [String: JSONValue] = [:]
+  private var openedAt: Double?
+
+  mutating func add(_ call: Start, seconds: Double) { Self.add(&start, call.rawValue, seconds) }
+  mutating func add(_ call: Stop, seconds: Double) { Self.add(&stop, call.rawValue, seconds) }
+
+  /// The engine runs, at this uptime. Until audio comes `ms_first_audio` is null, so a dictation that never heard any
+  /// says so.
+  mutating func opened(at uptime: Double) { openedAt = uptime; stop["ms_first_audio"] = .null }
+
+  /// The first audio's arrival, counted from the running engine.
+  mutating func firstAudio(at uptime: Double) {
+    guard let openedAt, stop["ms_first_audio"] == .null else { return }
+    Self.add(&stop, "first_audio", max(0, uptime - openedAt))
+  }
+
+  private static func add(_ fields: inout [String: JSONValue], _ call: String, _ seconds: Double) {
+    fields["ms_" + call] = .int(Int((seconds * 1000).rounded()))
+  }
+}

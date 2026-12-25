@@ -818,6 +818,43 @@
   }
 
   @MainActor
+  @Test func dictationLogsHowLongEachAudioCallTook() async throws {
+    // #137: opening or closing the microphone can hold things up; the log names the call.
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    let start = try #require(fixture.events.last("dictation_start"))
+    #expect(start["ms_activate"] == .int(1250))
+    #expect(start["ms_engine"] == .int(40))
+    #expect(start["ms_engine_stop"] == nil)
+    #expect(await fixture.dictation.finish(why: "tap"))
+    let stop = try #require(fixture.events.last("dictation_stop"))
+    #expect(stop["why"] == .string("tap"))
+    #expect(stop["ms_engine_stop"] == .int(200))
+    #expect(stop["ms_activate"] == nil)
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.dictation.stop(why: "closed")
+    #expect(fixture.events.last("dictation_stop")?["ms_engine_stop"] == .int(200), "each dictation counts its own")
+  }
+
+  @MainActor
+  @Test func aDictationThatNeverOpenedTheMicrophoneLogsNoAudioTimes() async throws {
+    // #137: the last dictation's numbers are not this one's.
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.listening }
+    fixture.dictation.stop(why: "closed")
+    #expect(fixture.events.last("dictation_stop")?["ms_first_audio"] == .null, "it heard nothing, and says so")
+    await fixture.provider.failNextStart()
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.dictation.problem != nil && !fixture.dictation.busy }
+    #expect(fixture.events.last("dictation_stop") == ["why": .string("error")])
+  }
+
+  @MainActor
   private final class DictationFixture {
     let capture = TestDictationCapture()
     let provider = TestNoteProvider()
@@ -900,6 +937,7 @@
     var startError: Error?
     var failureStateOnStartError: [String: JSONValue] = [:]
     private(set) var startFailureState: [String: JSONValue] = [:]
+    private(set) var laps = DictationLaps()
     private var audio: AsyncStream<Data>.Continuation?
     func availableMicrophones() throws -> [BugMicrophone] { lists += 1; return inputs }
     func start(preferredInputID: String?) throws -> AsyncStream<Data> {
@@ -912,10 +950,17 @@
       if let startError { startFailureState = failureStateOnStartError; throw startError }
       let (stream, continuation) = AsyncStream<Data>.makeStream()
       audio = continuation; continuation.yield(Data([0, 0]))
+      laps = DictationLaps()
+      laps.add(.activate, seconds: 1.25); laps.add(.engine, seconds: 0.04)
+      laps.opened(at: 10)
       return stream
     }
     var stops = 0
-    func stop() { stops += 1; audio?.finish(); audio = nil }
+    func stop() {
+      stops += 1
+      if audio != nil { laps.add(.engineStop, seconds: 0.2) }
+      audio?.finish(); audio = nil
+    }
     func interrupt(type: UInt?, reason: UInt?, wasSuspended: Bool?) {
       onInterruption?(
         DictationInterruptionEvent(

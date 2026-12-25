@@ -250,6 +250,11 @@ Part of the [BugKit stories](README.md).
     verified by `aMicrophoneWithNoFormatYetIsWaitedForUpToTwoSeconds`. The capture's wait, recheck and stop guard
     compile for iOS and as an app extension (Mac, Swift 6); AirPods to a USB microphone mid-dictation is a device
     check, still to do.
+  - How long each audio call took (#137, bug-11qz): the fields by `DictationLaps`, verified on the host by
+    `eachAudioCallIsLoggedInMillisecondsUnderItsOwnName` and `theFirstAudioIsCountedOnceFromTheRunningEngine`; both
+    events carrying them by `dictationLogsHowLongEachAudioCallTook`, and only the dictation's own by
+    `aDictationThatNeverOpenedTheMicrophoneLogsNoAudioTimes`. The capture timing its calls is verified only by
+    compiling for iOS and as an app extension; the numbers are a device check, still to do.
   - A rebuild giving way when the app holds the microphone (bug-gpw): decided by `DictationRules.recovery`, verified
     on the host by `aRebuildGivesWayWhenTheAppHoldsTheMicrophone`; the stop's message and copied state (`where:
     mic_busy`, `action: host_busy`, `mic_wait_ms`, `restore_skipped`, the engine change's fields kept) by
@@ -441,6 +446,14 @@ Part of the [BugKit stories](README.md).
   - the log has `dictation_route_change` with the reason the system gave, the input port types before and after, the
     input dictation started on, the one it is on now, the picked one (or none for Automatic), the milliseconds since
     start, and what was done (`keep`, `follow` or `back_on_pick`); a route change never stops dictation (#142).
+
+- **Scenario:** The log says which audio call was slow (#137)
+- **Given:** I dictate, then stop
+- **When:** the microphone opens and closes
+- **Then:**
+  - `dictation_start` has how long each call took that opened it, and `dictation_stop` how long the first audio took to
+    come, or that none came, and each call that closed it
+    ([the fields](../report-format.md#how-long-dictations-audio-calls-took)).
 
 - **Scenario:** The system interrupts the microphone (CG #1592)
 - **Given:** I am dictating a note
