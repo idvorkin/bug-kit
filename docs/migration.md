@@ -136,6 +136,6 @@ The order is EA first (CG's copy came from it), then CG, then MM. Each app keeps
    - `copySessionLog: true` and `writeReportJSON: true`;
    - `extraFiles` copying `RecentSegments.covering(…, seconds: 90)`.
    Note that BugKit's keys differ from MM's: ⌘Return logs and ⇧⌘Return logs another, because the note field is multi-line.
-3. The Mac app is not iOS. Keep its SwiftUI sheet, and use `BugReportFlow` and `BugReportWriter`, which build on macOS.
+3. The Mac app is not iOS. Keep its SwiftUI sheet, and use `BugReportFlow` and `BugReportWriter`, which build on macOS; save as in [a sheet of your own](integration.md#a-sheet-of-your-own).
 4. Add `CrashReports` and `pruneLogs`. MM has neither.
 5. Set the tracker to `beads` in the listener's config, and keep `just file-bugs` for the Mac's own reports.

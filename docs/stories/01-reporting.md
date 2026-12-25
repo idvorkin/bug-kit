@@ -16,7 +16,10 @@ Part of the [BugKit stories](README.md).
     host by `ReportSavingFlowTests`, `aReportBugsJsonlDidNotTakeIsNotUploadedWhenItsNoteIsKept` and
     `anAutomaticReportBugsJsonlDidNotTakeIsStillUploaded`, and in the simulator by
     `aReportThatWasNotSavedKeepsItsWordsInTheDialogUntilItIs`. Not yet seen on a device with full storage.
-- **Issues:** bug-pqh5
+  - bug-ewd0: `BugReportWriter.saveChecked` tells an app's own sheet whether the report was saved and what it lacks.
+    Verified on the host by `anAppsOwnSheetIsToldWhenTheReportWasNotSavedAndWhenItIs`,
+    `anAppsOwnSheetIsToldWhatASavedReportLacks` and `aReportWithNoFolderIsSavedWithoutItsFiles`. No app uses it yet.
+- **Issues:** bug-pqh5, bug-ewd0
 
 #### Use Case:
 - **As someone** who just saw the app do something wrong
@@ -43,6 +46,12 @@ Part of the [BugKit stories](README.md).
     nobody can log again, is still handed to the upload);
   - while a save is under way the dialog says "Saving…", a second tap does nothing and the picture can't be removed;
     Cancel still closes it.
+
+- **Scenario:** The report can't be saved, in an app with a report sheet of its own (bug-ewd0)
+- **Given:** the app saves my note through BugKit's writer
+- **When:** the report can't be saved, or is saved without its picture or files
+- **Then:** the app is told which, with the reason, so it can keep my note and say so; a report that was not saved is not
+  uploaded, and logging the note again files it once
 
 - **Scenario:** Changing my mind
 - **Given:** the dialog is open with a note typed

@@ -17,13 +17,14 @@ import Foundation
   }
 #endif
 
-func saveWithoutReporterUI(store: BugStore, info: BugAppInfo, log: SessionLog, note: String) async throws -> BugReport {
+/// Nil once the report is saved; else why it was not, and the caller keeps the note.
+func saveWithoutReporterUI(store: BugStore, info: BugAppInfo, log: SessionLog, note: String) async throws -> String? {
   let delivery = CloudKitReportDelivery(
     containerIdentifier: "iCloud.com.example.BugKitReports", store: store, logger: log.logger)
   try await delivery.prepare(documents: store.documents)  // before exposing a writer
   let writer = BugReportWriter(store: store, info: info, logger: log.logger, delivery: delivery)
-  let report = await writer.save(
-    note: note, screen: "watch", context: [:], screenshotPNG: nil,
-    log: log.position, extraFiles: nil)
-  return report
+  let saved = await writer.saveChecked(
+    note: note, screen: "watch", context: [:], screenshotPNG: nil, log: log.position, extraFiles: nil)
+  guard saved.isSaved else { return saved.failures.last?.message }  // keep the note and say why
+  return nil
 }

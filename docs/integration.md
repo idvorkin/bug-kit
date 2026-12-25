@@ -141,7 +141,8 @@ NavigationStack { WhatsNewView(feed: whatsNew, logger: log.logger) }
   (#120): `.saved(id:queued:)` once bugs.jsonl holds it (`queued` when the CloudKit delivery took it to upload; the
   upload itself is later and not reported), `.failed(id:)` when bugs.jsonl did not take it (it is not uploaded then, so
   logging the kept note again files it once; reports nobody can log again, such as automatic ones and those from
-  `writer.save`, are still handed to the delivery), `.cancelled` when the
+  `writer.save`, are still handed to the delivery; for a sheet of your own that calls the writer, see
+  [a sheet of your own](#a-sheet-of-your-own)), `.cancelled` when the
   dialog closed without saving or could not be shown. Show "Sent ✓" on `.saved`, not when the dialog closes. "Log it
   and another" gives one `.saved` per report. Outcomes arrive as they finish: a save is asynchronous, so a report's
   `.saved` or `.failed` can arrive after a later `.cancelled` (for example "Log it and another" then Cancel), and
@@ -632,7 +633,28 @@ options.richDiagnostics = false
 let reporter = BugReporter(hooks: hooks, options: options, store: store)
 ```
 
-`captureScreenshots` defaults to `true`. Turning it off skips the renderer for the sheet, “Log it and another” recapture, and launch-hook reports. No screenshot is displayed or written by those paths. Automatic reports already have no screenshot. Rich diagnostics default to `true`, so a private-text app must turn them off as shown: breadcrumbs and the accessibility snapshot can name what is on screen. Dictation defaults to `false`; it is set here so the configuration is easy to audit. These options do not redact the user's note, app-provided context, session logs or `extraFiles`: the app must keep dictated text out of those hooks and logs. Apps calling `BugReportWriter.save` directly own their `screenshotPNG` argument.
+`captureScreenshots` defaults to `true`. Turning it off skips the renderer for the sheet, “Log it and another” recapture, and launch-hook reports. No screenshot is displayed or written by those paths. Automatic reports already have no screenshot. Rich diagnostics default to `true`, so a private-text app must turn them off as shown: breadcrumbs and the accessibility snapshot can name what is on screen. Dictation defaults to `false`; it is set here so the configuration is easy to audit. These options do not redact the user's note, app-provided context, session logs or `extraFiles`: the app must keep dictated text out of those hooks and logs. Apps calling `BugReportWriter` directly (`save` or `saveChecked`) own their `screenshotPNG` argument.
+
+## A sheet of your own
+
+An app that takes the note in its own sheet, a Mac app say, saves it with `saveChecked` (bug-ewd0). It says whether the
+report was saved and what it lacks, and does not upload a report that was not saved, so the note can be logged again
+and is filed once:
+
+```swift
+let saved = await writer.saveChecked(
+  note: note, screen: "main", context: [:], screenshotPNG: nil, log: log.position, extraFiles: nil)
+guard saved.isSaved else { return saved.failures.last?.message }  // keep the note and say why
+```
+
+- Clear the note only when `isSaved`.
+- `failures` names each step that failed as the log does: `bug_index` when the report is lost, else what a saved report
+  lacks (`bug_folder`, `bug_screenshot`, `bug_extra_files`, `bug_diagnostics`, `bug_session_log`, `bug_report_json`).
+  There is no need to listen to the writer's logger for them.
+- `writer.save` returns the report whether or not it was saved, and hands it to the delivery either way. Use it only
+  for a report nobody can log again.
+
+CI compiles this from `Tests/Adoption/OwnSheetAdoption.swift`.
 
 ## Private CloudKit delivery
 
@@ -689,9 +711,12 @@ For a watch or Foundation-only caller:
 ```swift
 try await delivery.prepare(documents: store.documents) // before exposing a writer
 let writer = BugReportWriter(store: store, info: info, logger: log.logger, delivery: delivery)
-let report = await writer.save(note: note, screen: "watch", context: [:], screenshotPNG: nil,
-                               log: log.position, extraFiles: nil)
+let saved = await writer.saveChecked(
+  note: note, screen: "watch", context: [:], screenshotPNG: nil, log: log.position, extraFiles: nil)
+guard saved.isSaved else { return saved.failures.last?.message }  // keep the note and say why
 ```
+
+[A sheet of your own](#a-sheet-of-your-own) says when to clear the note and what a saved report can lack.
 
 CI compiles both snippets against the iOS and watchOS SDKs from `Tests/Adoption/CloudKitAdoption.swift`; keep
 them identical when editing either.
