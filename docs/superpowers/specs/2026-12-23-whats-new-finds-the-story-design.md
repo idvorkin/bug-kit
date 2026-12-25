@@ -54,7 +54,11 @@ change is then found through its title, message, issue or bead, and the check na
 - It fails when a commit that changes the app needs a line and no commit of the change gives one. The commits left out
   above need none, with two exceptions: a revert, since taking something away can be seen too, and a title about tests
   that only a bead ties to a story, since the title may be wrong. Merges, the gate's `no-mistakes(...)` commits and
-  Status notes need none either.
+  Status notes need none either, but a merge with a story number in its own title does when nothing it brought gives a
+  line.
+- When no commit of a change to the app gives a line, a commit with words in a `Whats-New:` line fails the check too,
+  whatever its type or story, a merge or an empty commit as well (bug-f3uz). Only the gate's own commits are left out of
+  this.
 - `Whats-New: none` in any commit of the change answers for it. An empty commit can say it, so nothing is rewritten.
 - It has three answers: fine, would go unmentioned, can't tell. The app decides what "can't tell" means for it.
 
