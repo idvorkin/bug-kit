@@ -4,6 +4,9 @@
 # or a compiler the app gets an empty feed and says "nothing new". A change shown in its commit's own words loses the
 # commit's "feat(chat): " and the bead id at its end (#217). A commit's story comes from its title or message, or from
 # the story that names the commit on its Status line or the commit's bead on its Issues or Status line (#221).
+# Lines are grouped by the merge that brought them, one row per change (story 100). The lines written for each
+# roll-out's readers, <repo>/docs/whats-new/2026-10-06.md with two to five lines in each, stand at the top of their day
+# (story 101); none is fine.
 #
 #   scripts/whats-new.sh <out.json> [--repo <dir>] [--stories <dir>] [--path <git pathspec>]… [--tooling <story file>]…
 #                        [--base-url <url>] [--days N] [--fixed-reports]
@@ -21,7 +24,8 @@
 #   --check     write nothing; say whether the commits of the range, taken as one change, give a line. For a branch's
 #               tests and a deploy recipe, never for a build phase. Exit 0: a line, or nothing to show; 1: a change to
 #               the app that What's new would not mention; 3: it can't tell (no history, no such commit, no compiler).
-#   --each-merge  with --check: judge each merge (or commit made straight on the branch) of the range on its own
+#   --each-merge  with --check: judge each merge (or commit made straight on the branch) of the range on its own; where
+#               main was merged in under git's own title, main's changes one by one too, and not that merge
 #
 # As an Xcode (XcodeGen) build phase, with BugKit checked out by SwiftPM:
 #   script: '"$BUILD_DIR/../../SourcePackages/checkouts/bug-kit/scripts/whats-new.sh" \
@@ -90,7 +94,8 @@ if [ -n "$range" ]; then
     git -C "$repo" rev-parse -q --verify "$end^{commit}" >/dev/null 2>&1 || cannot "no commit $end in $repo"
   done
   if [ -n "$each_merge" ]; then
-    names=$(git -C "$repo" log --first-parent --reverse --format='%h %s' "$from..$to") || cannot "can't read $range"
+    log "$from..$to" >"$work/history.txt" || cannot "can't read $range"
+    names=$("$tool" "${read_stories[@]}" --changes "$work/history.txt") || cannot "can't read $range"
   else
     names=$range
   fi
@@ -108,7 +113,10 @@ if [ -n "$range" ]; then
   exit "$status"
 fi
 
-log --since="$((days + 1)).days" -- ${paths[@]+"${paths[@]}"} >"$work/log.txt" || cannot "no git history"
+# A merge shows on the day it arrived (story 100), and its branch's commits can be weeks older.
+since="$((days + 60)).days"
+log --since="$since" -- ${paths[@]+"${paths[@]}"} >"$work/log.txt" || cannot "no git history"
+log --since="$since" >"$work/history.txt" || cannot "no git history"
 issues=""
 if [ -n "$fixed_reports" ]; then
   # Xcode's PATH has no Homebrew. A hung network call must not hold the build: cap it, then carry on without.
@@ -124,4 +132,4 @@ if [ -n "$fixed_reports" ]; then
     echo "whats-new: no gh; no fixed reports" >&2
   fi
 fi
-"$tool" "${read_stories[@]}" --log "$work/log.txt" --out "$out" --days "$days" --issues "$issues" || cannot "the tool failed"
+"$tool" "${read_stories[@]}" --log "$work/log.txt" --history "$work/history.txt" --notes "$repo/docs/whats-new" --out "$out" --days "$days" --issues "$issues" || cannot "the tool failed"

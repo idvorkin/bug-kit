@@ -33,8 +33,10 @@ The first of these that applies:
    commit's bead: one line, in the commit's own words. A fix to an old story has to say what changed; the Summary
    would only describe the story again.
 
-One line per story per day stays. On the day a story is built its Summary is kept whatever fixes follow. A second
-separate fix that would be folded away goes under another story that names it, when there is one.
+How these lines are grouped, and which are folded together, is in
+[the later design](2026-12-23-whats-new-rows-design.md#the-parts); a merge's own title gives no line there. Within a
+change, the Summary of a story it builds is kept whatever fixes follow. A second separate fix that would be folded away
+goes under another story that names it, when there is one.
 
 Markdown marks around words (`*Other*`) are left out, since the feed is shown as plain text.
 
