@@ -32,6 +32,23 @@ import Foundation
       }
     }
   }
+
+  /// One page for both: the Settings row and the banner's *What's new* open the update first, then About's rows.
+  struct SettingsWithAboutAndUpdates: View {
+    let cockpit: URL?
+    let log: SessionLog
+    private let rows = [BugKitAboutRow(title: "Model", value: "small")]
+
+    var body: some View {
+      NavigationStack {
+        List {
+          BugKitUpdatesLink(cockpit: cockpit, logger: log.logger, about: BugKitAboutInfo(), extraRows: rows)
+          BugKitUpdatesLink(logger: log.logger, about: BugKitAboutInfo())
+        }
+      }
+      .bugKitUpdates(cockpit: cockpit, logger: log.logger, about: BugKitAboutInfo(), extraRows: rows)
+    }
+  }
 #endif
 
 func checkForUpdates(cockpit: URL?) async -> String {

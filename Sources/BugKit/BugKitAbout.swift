@@ -77,34 +77,42 @@ public struct BugKitAboutRow: Equatable, Sendable {
     }
 
     public var body: some View {
-      List {
-        Section {
-          LabeledContent("App", value: info.appName)
-          LabeledContent("Version", value: info.versionAndBuild)
-          if let commit = info.shortCommit {
-            if let url = info.commitURL {
-              LabeledContent("Commit") { Link(commit, destination: url) }
-            } else {
-              LabeledContent("Commit", value: commit)
-            }
+      List { BugKitAboutSections(info: info, extraRows: extraRows) }
+        .navigationTitle("About / version")
+        .accessibilityIdentifier("bugkit-about-version")
+    }
+  }
+
+  /// About's rows, for its own page and for Updates with About merged in.
+  struct BugKitAboutSections: View {
+    let info: BugKitAboutInfo
+    let extraRows: [BugKitAboutRow]
+
+    var body: some View {
+      Section {
+        LabeledContent("App", value: info.appName)
+        LabeledContent("Version", value: info.versionAndBuild)
+        if let commit = info.shortCommit {
+          if let url = info.commitURL {
+            LabeledContent("Commit") { Link(commit, destination: url) }
           } else {
-            LabeledContent("Commit", value: "Unknown")
+            LabeledContent("Commit", value: commit)
           }
-          if let url = info.repositoryURL { Link("Repository on GitHub", destination: url) }
-          if info.commit?.hasSuffix("-dirty") == true {
-            Text("Includes local changes; the link opens the base commit.").font(.caption).foregroundStyle(.secondary)
-          }
+        } else {
+          LabeledContent("Commit", value: "Unknown")
         }
-        if !extraRows.isEmpty {
-          Section {
-            ForEach(extraRows.indices, id: \.self) { index in
-              LabeledContent(extraRows[index].title, value: extraRows[index].value)
-            }
+        if let url = info.repositoryURL { Link("Repository on GitHub", destination: url) }
+        if info.commit?.hasSuffix("-dirty") == true {
+          Text("Includes local changes; the link opens the base commit.").font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      if !extraRows.isEmpty {
+        Section {
+          ForEach(extraRows.indices, id: \.self) { index in
+            LabeledContent(extraRows[index].title, value: extraRows[index].value)
           }
         }
       }
-      .navigationTitle("About / version")
-      .accessibilityIdentifier("bugkit-about-version")
     }
   }
 

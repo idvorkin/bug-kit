@@ -1105,6 +1105,17 @@ An app whose Cockpit address is a runtime setting passes it instead:
 BugKitUpdatesLink(cockpit: cockpitURL, logger: log.logger)  // cockpitURL: the app's own Cockpit address, or nil
 ```
 
+About and Updates can be one page instead of two (opt-in): pass `about:`, and `extraRows:` if the app has any, to the row
+and to the banner below, and leave `BugKitAboutLink()` out. The page is then *About and updates*: an install that didn't
+start, whether a newer build waits with Install, the newer builds, and last About's rows in place of *This build*. A
+settings-only app with no usable `BugKitCockpitURL` keeps a plain About row. Where Updates doesn't exist (macOS,
+watchOS) or doesn't apply (Mac Catalyst), keep `BugKitAboutLink()`.
+
+```swift
+BugKitUpdatesLink(logger: log.logger, about: BugKitAboutInfo(), extraRows: rows)
+ContentView().bugKitUpdates(logger: log.logger, about: BugKitAboutInfo(), extraRows: rows)
+```
+
 What it needs, all of which an app that already has About and What's new has:
 - **This build's commit** in its Info.plist: the first of `BugKitCommit`, `GitSha` and `BUGKIT_COMMIT` that is 4–40
   hex digits with an optional `-dirty` (the same rule `scripts/ota-upload.sh` names builds by).
