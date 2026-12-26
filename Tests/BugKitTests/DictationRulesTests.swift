@@ -103,7 +103,7 @@ import Testing
 // #139: back on the pick needs a pick, the input now on it, and the tap installed on another input.
 @Test func backOnThePickNeedsAPickTheTapLeft() {
   let pick = "Built-In Microphone"
-  let airPods = "20:F4:D4:8F:F7:2B-tsco"
+  let airPods = "02:00:00:AA:BB:CC-tsco"
   #expect(DictationRules.backOnPick(picked: pick, current: pick, tapInput: airPods))
   #expect(!DictationRules.backOnPick(picked: pick, current: pick, tapInput: pick))
   #expect(!DictationRules.backOnPick(picked: pick, current: airPods, tapInput: airPods))
@@ -115,14 +115,14 @@ import Testing
   let fields = DictationRules.routeChangeFields(
     sinceStart: 4.1024, reason: "new_device_available", inputBefore: ["BluetoothHFP"],
     inputAfter: ["MicrophoneBuiltIn"],
-    inputAtStart: "20:F4:D4:8F:F7:2B-tsco", inputNow: "Built-In Microphone", picked: "Built-In Microphone",
+    inputAtStart: "02:00:00:AA:BB:CC-tsco", inputNow: "Built-In Microphone", picked: "Built-In Microphone",
     action: .backOnPick)
   #expect(fields["where"] == .string("route_change"))
   #expect(fields["ms_since_start"] == .int(4102))
   #expect(fields["reason"] == .string("new_device_available"))
   #expect(fields["input_before"] == .string("BluetoothHFP"))
   #expect(fields["input_after"] == .string("MicrophoneBuiltIn"))
-  #expect(fields["input_id_start"] == .string("20:F4:D4:8F:F7:2B-tsco"))
+  #expect(fields["input_id_start"] == .string("02:00:00:AA:BB:CC-tsco"))
   #expect(fields["input_id_now"] == .string("Built-In Microphone"))
   #expect(fields["picked"] == .string("Built-In Microphone"))
   #expect(fields["action"] == .string("back_on_pick"))
@@ -135,7 +135,7 @@ import Testing
   #expect(automatic["action"] == .string("follow"))
 }
 
-// context-grabber #1592: every interruption while dictating is logged with what the system said. The raw values are
+// CG #1592: every interruption while dictating is logged with what the system said. The raw values are
 // Apple's: began = 1, ended = 0, routeDisconnected reason = 4, legacy appWasSuspended reason = 1, shouldResume = 1.
 @Test func anInterruptionCarriesWhatTheSystemSaid() throws {
   let decoder = JSONDecoder()
@@ -209,7 +209,7 @@ import Testing
   }
 }
 
-// bug-vxw (#142, context-grabber #1698's rule): the first change after a start is a real device change and is rebuilt
+// bug-vxw (#142, CG #1698's rule): the first change after a start is a real device change and is rebuilt
 // at once: the headset settling at start (#128, 144 ms in) and CG #1398's USB microphone 1065 ms in.
 @Test func theFirstChangeAfterAStartIsRebuiltAtOnce() {
   var early = DictationSettling()
@@ -380,4 +380,32 @@ import Testing
   #expect(DictationRules.restoresSession(hostBusy: false))
   #expect(!DictationRules.restoresSession(hostBusy: true))
   #expect(DictationRules.restoreSkipped == ["why": "host_busy"])
+}
+
+@Test func eachAudioCallIsLoggedInMillisecondsUnderItsOwnName() {
+  var laps = DictationLaps()
+  laps.add(.category, seconds: 0.0104)
+  laps.add(.restore, seconds: 1.5)
+  #expect(laps.start == ["ms_category": .int(10)])
+  #expect(laps.stop == ["ms_restore": .int(1500)])
+}
+
+@Test func theFirstAudioIsCountedOnceFromTheRunningEngine() {
+  var laps = DictationLaps()
+  laps.firstAudio(at: 9)
+  #expect(laps.stop.isEmpty, "no engine has run yet")
+  laps.opened(at: 10)
+  #expect(laps.stop == ["ms_first_audio": .null], "a dictation that never heard any says so")
+  laps.firstAudio(at: 10.25)
+  laps.firstAudio(at: 12)
+  #expect(laps.stop == ["ms_first_audio": .int(250)])
+}
+
+@Test func aMicrophoneWithNoFormatIsWaitedForAsLongAsTheStartMayTakeUntilItIsHeard() {
+  // bug-11qz: the start's own limit ends it; the two seconds are for a dictation that was already listening.
+  #expect(DictationRules.micWait(heardAudio: true) == 2)
+  #expect(DictationRules.micWait(heardAudio: false) == 15)
+  #expect(DictationRules.micReady(sampleRate: 0, channels: 0, waited: 2, limit: 15) == .wait(0.25))
+  #expect(DictationRules.micReady(sampleRate: 0, channels: 0, waited: 15, limit: 15) == .giveUp)
+  #expect(DictationSettling.firstAudioNotice == 5)
 }

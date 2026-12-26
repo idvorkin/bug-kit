@@ -17,7 +17,7 @@ import Foundation
 public struct CockpitDevice: Codable, Equatable, Sendable {
   /// A random UUID, made once per device and never changed. The Cockpit groups pending requests by it.
   public let deviceID: String
-  /// What the approve card calls the device, as "Igor's iPhone 17 Pro". Igor can rename it.
+  /// What the approve card calls the device, as "Example iPhone". Igor can rename it.
   public var label: String
   /// The Cockpit's address, once one app knows it, so the next app needs nothing typed.
   public var cockpit: URL?
@@ -63,9 +63,9 @@ public enum CockpitPlatform: String, Codable, Sendable {
 
 /// What one app asks the Cockpit for: who it is and the scopes it needs, and nothing else.
 public struct CockpitPairingRequest: Equatable, Sendable {
-  /// A stable short name, as `exercise-analyzer`. The app's key is kept under it.
+  /// A stable short name, as `example-app`. The app's key is kept under it.
   public let app: String
-  /// The app's name as Igor sees it on the card, as `Exercise Analyzer`.
+  /// The app's name as Igor sees it on the card, as `Example App`.
   public let appLabel: String
   /// Only the scopes this app needs, as `ledger:write`.
   public let scopes: [String]
@@ -105,7 +105,8 @@ public struct CockpitPairingStart: Equatable, Sendable, CustomStringConvertible,
 {
   public let code: String
   public let handle: String
-  /// When the request lapses unanswered (5 minutes after the start).
+  /// When the request lapses unanswered (5 minutes after the start). `CockpitPairing.pair` goes by the Cockpit's answers
+  /// instead: an approval keeps the key ready for longer.
   public let expiresAt: Date
   /// How often to poll, in seconds.
   public let pollEvery: TimeInterval
@@ -191,9 +192,10 @@ public struct CockpitKey: Codable, Equatable, Sendable, CustomStringConvertible,
 public enum CockpitPairingError: Error, Equatable, Sendable {
   /// Igor answered Deny (or closed the card).
   case denied
-  /// Nobody answered within the request's 5 minutes.
+  /// The request ran out: nobody answered within its 5 minutes, or the key of an approved one waited too long.
   case expired
-  /// The Cockpit holds no such request: it restarted, or the request was superseded.
+  /// The Cockpit holds no such request: it ran out, was superseded, or its key was already handed over (once, so an
+  /// answer lost on the way is gone). Asking again with the same handle never helps.
   case unknown
   case tooMany
   /// The Cockpit could not file the approve card.
@@ -213,8 +215,12 @@ public enum CockpitPairingError: Error, Equatable, Sendable {
   public var message: String {
     switch self {
     case .denied: return "The pairing was denied on the Cockpit. Tap Pair to ask again."
-    case .expired: return "Nobody approved the pairing within 5 minutes. Tap Pair to ask again."
-    case .unknown: return "The Cockpit no longer has this pairing request. Tap Pair to ask again."
+    case .expired:
+      return
+        "The pairing request ran out. If you approved it, this app didn't get the key in time. Tap Pair to ask again."
+    case .unknown:
+      return
+        "The Cockpit no longer has this pairing request: it ran out, or its key was already handed over. Tap Pair to start again."
     case .tooMany: return "Too many pairing requests are open. Answer them or wait a few minutes, then try again."
     case .inboxDown: return "The Cockpit could not put the approve card in your Inbox. Try again in a minute."
     case .badRequest(let detail): return "The Cockpit refused the pairing request: \(detail)"
@@ -371,6 +377,19 @@ public final class CockpitPairing {
   private let sleep: (TimeInterval) async throws -> Void
   private var refused = false
   private var askedAgain = false
+  private var nap: Task<Void, any Error>?
+  private var askNow = false
+  /// `pair` ends this long after the start whatever the Cockpit says: 5 minutes to approve, 10 more in which the key
+  /// waits, and some to spare.
+  static let longestWait: TimeInterval = 20 * 60
+  /// Says the app is coming back to the front. BugKit knows it on iOS; elsewhere the app calls `checkNow()`.
+  #if canImport(UIKit) && !os(watchOS)
+    var front: (center: NotificationCenter, name: Notification.Name)? = (
+      .default, UIApplication.willEnterForegroundNotification
+    )
+  #else
+    var front: (center: NotificationCenter, name: Notification.Name)?
+  #endif
 
   /// `devices` is the store in the shared access group, `keys` the one in this app's own group. `defaultLabel`
   /// names the device when this app is the first to pair; `now` and `sleep` are for tests.
@@ -395,7 +414,8 @@ public final class CockpitPairing {
 
   /// Asks the Cockpit at `cockpit` (or the address another app shared) for this app's key. `onWaiting` gets the
   /// code to show while Igor approves the card. Returns once the key is kept; throws `CockpitPairingError`, and
-  /// `CancellationError` when the task is cancelled.
+  /// `CancellationError` when the task is cancelled. The Cockpit's answer decides whether the request is still open,
+  /// not this device's clock: an app that was suspended past the request's time asks before it gives up.
   public func pair(cockpit: URL?, onWaiting: (String) -> Void) async throws -> CockpitKey {
     let device: CockpitDevice
     do {
@@ -405,17 +425,29 @@ public final class CockpitPairing {
     }
     guard let cockpit = cockpit ?? device.cockpit else { throw CockpitPairingError.noCockpit }
     let start = try await client.start(request, device: device, at: cockpit)
+    let began = now()
+    askNow = false
+    let watching = front.map { front in
+      front.center.addObserver(forName: front.name, object: nil, queue: nil) { [weak self] _ in
+        Task { @MainActor in self?.checkNow() }
+      }
+    }
+    defer { if let watching { front?.center.removeObserver(watching) } }
     onWaiting(start.code)
     while true {
-      try await sleep(start.pollEvery)
-      if now() >= start.expiresAt { throw CockpitPairingError.expired }
+      try await pause(start.pollEvery)
       let result: CockpitPollResult
       do {
         result = try await client.poll(start.handle, at: cockpit)
       } catch CockpitPairingError.unreachable {
-        continue  // a blip off the tailnet; the request lives on until it lapses
+        // A blip off the tailnet, or the network isn't back yet after a wake: the key may be waiting.
+        if now().timeIntervalSince(began) >= Self.longestWait { throw CockpitPairingError.unreachable }
+        continue
       }
-      guard case .approved(let key) = result else { continue }
+      guard case .approved(let key) = result else {
+        if now().timeIntervalSince(began) >= Self.longestWait { throw CockpitPairingError.expired }
+        continue
+      }
       // The keyring hands the key over once: keep it before saying "Paired".
       do {
         try keys.save(key, app: request.app)
@@ -427,6 +459,33 @@ public final class CockpitPairing {
       askedAgain = false
       return key
     }
+  }
+
+  /// Asks the Cockpit at once instead of at the next interval, while `pair` waits. BugKit calls it when an iOS app comes
+  /// back to the front; other hosts may, whenever an answer is likely. Does nothing when no `pair` is running.
+  public func checkNow() {
+    askNow = true
+    nap?.cancel()
+  }
+
+  /// The wait between two polls, cut short by `checkNow`. One during a poll skips the next wait.
+  private func pause(_ seconds: TimeInterval) async throws {
+    if !askNow {
+      let nap = Task { try await self.sleep(seconds) }
+      self.nap = nap
+      defer { self.nap = nil }
+      do {
+        try await withTaskCancellationHandler {
+          try await nap.value
+        } onCancel: {
+          nap.cancel()
+        }
+      } catch {
+        guard askNow else { throw error }
+      }
+    }
+    askNow = false
+    try Task.checkCancellation()
   }
 
   /// What the app shows. `waiting` is the app's own state while `pair` runs.

@@ -33,7 +33,7 @@ xcrun devicectl device process launch --device <id> <bundle-id>
 - **Never pass `-sdk`.** It breaks the watch target (EA).
 - **Run device builds with the sandbox off.** Provisioning needs it.
 - **Quote product paths.** Some contain spaces (`Magic Monitor.app`).
-- **Bake the commit into the app** with build settings (`BUGKIT_COMMIT=$(git describe --always --dirty --exclude='*')`), so reports and About say which build is running. `--dirty` keeps a build from uncommitted changes from passing for a clean commit (MM). In `deploy-all.sh`'s config that is `"BUGKIT_COMMIT={describe}"`.
+- **Bake the commit into the app** with build settings (`BUGKIT_COMMIT=$(git describe --always --dirty --exclude='*')`), so reports and About say which build is running. `--dirty` keeps a build from uncommitted changes from passing for a clean commit (MM). In `deploy-all.sh`'s config that is `"BUGKIT_COMMIT={describe}"`. It reads the commit once it holds the signing lock (a pull while it waits for the lock is simply what gets built) and exits 65 with nothing installed when the checkout's commit, branch or tracked files change before the build ends (a tracked lockfile the build itself rewrites counts: commit it, or deploy again to install it as `-dirty`).
 
 ## A failed build must not install the old one
 
@@ -124,9 +124,8 @@ What happens on each device:
 
 ## Over the air: the builds folder is never behind the devices
 
-A person installs a development build from a page (Igor's Cockpit `/builds`) when the Mac can't reach the device.
-That page is only useful if it has what the devices run, so every install also publishes the installed bundle there
-(Igor, 2026-11-25: "Why new builds not uploaded", "And any other updated apps").
+A person installs a development build from a page (the Cockpit's `/builds`) when the Mac can't reach the device.
+That page is only useful if it has what the devices run, so every install also publishes the installed bundle there.
 
 `scripts/ota-upload.sh <App.app> --name <prefix> [--repo <checkout>]` zips the bundle into `Payload/` as an ipa and
 copies it to `<prefix>-<sha8>.ipa`. It packages the same bytes the install used, so there is no second build or
@@ -196,7 +195,7 @@ the untracked check explicitly. A caller already holding the standard build lock
 Story 038. One watcher publishes every app's main after its merges, outside the merge (a merge never waits for it):
 
 ```sh
-scripts/ota-watch.sh --thread <cockpit thread> ~/gits/exercise-analyzer ~/gits/magic-monitor-native …   # foreground
+scripts/ota-watch.sh --thread <cockpit thread> ~/gits/example-app ~/gits/other-app …   # foreground
 ```
 
 Each pass (every `OTA_WATCH_POLL`, 60 s) fetches each app's `origin/main`. Once main has been unchanged for

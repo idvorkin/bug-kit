@@ -47,7 +47,7 @@ The inspected checkout still has its own `native/App/BugReport.swift` sheet and 
 2. Replace duplicated reporter/dictation/pruning helpers only after their call sites use BugKit. App-specific errors can use `BugProblem`/`BugProblemView`; keep app-owned failure detection in CG.
 3. Wire the actual failed-call/diagnostics path to `reporter.autoReport(reason: "call_failed", context: ["stage": .string(stage)], files: [callLog])`. Supply a logger flush hook so the file includes the failure. Use a stable reason, not a call ID, or every call bypasses the per-reason window.
 4. Replace the diagnostics gist upload path only after local report creation and listener delivery pass. Remove gist-only credentials and cleanup code only when no other feature uses them. Delivery now waits for the Mac to reach the device; it is not an immediate remote upload or an acknowledgement of issue creation.
-5. Replace the outdated monitor wrapper with `scripts/bugs-monitor.sh context-grabber`; check its `check_failed`/`check_ok` recovery behavior. Move generic simulator plumbing to smoke-lib while keeping CG fixtures and import hooks.
+5. Replace the outdated monitor wrapper with `scripts/bugs-monitor.sh <app>`; check its `check_failed`/`check_ok` recovery behavior. Move generic simulator plumbing to smoke-lib while keeping CG fixtures and import hooks.
 6. Verify one failed-call fixture, a second trigger inside the window, relaunch suppression, a large log, offline-device recovery and one listener-filed automatic report using fake tracker tools. A real failed phone call remains a downstream validation step, not evidence established by merging BugKit.
 
 ### Shared build and tool recipes
@@ -64,7 +64,7 @@ For `deploy-all.sh`, add `"BUGKIT_COMMIT={describe}"` to that app's `build.setti
 "$BUG_KIT/scripts/log-tool.sh" around "$LOG" 15:10:00 10
 "$BUG_KIT/scripts/log-tool.sh" at "$LOG" 84442 10
 "$BUG_KIT/scripts/symbolicate.sh" "$CRASH_JSON" "$DSYM_DIRECTORY"
-"$BUG_KIT/scripts/bugs-monitor.sh" exercise-analyzer
+"$BUG_KIT/scripts/bugs-monitor.sh" example-app
 ```
 
 `BUG_KIT`, `LOG`, `CRASH_JSON` and `DSYM_DIRECTORY` are paths chosen by the app's recipes. Preserve build dSYMs: symbolication deliberately refuses a different binary UUID. Keep the event catalogue and each story's `Issues:`/`Status:` entries updated alongside the app changes.
@@ -116,9 +116,9 @@ The order is EA first (CG's copy came from it), then CG, then MM. Each app keeps
    - `sessionLog`: `("logs/" + log.url.lastPathComponent, ms)`.
 3. Set `launchHookPrefix: "SWING"`, so `SWING_BUG` keeps working (`a|b` included).
 4. Keep `CrashReports.swift`, or swap in BugKit's `CrashReports.shared.install(logger:)`. They are the same design, but BugKit's signal handler does not allocate and writes one file per crash, as CG's does. Swap `pruneOldLogs` for `BugStore().pruneLogs(logger:)`.
-5. Point `just bugs-check` at `scripts/pull-reports.sh --check exercise-analyzer`. Stop hosting screenshots on gists if the repo is public.
+5. Point `just bugs-check` at `scripts/pull-reports.sh --check <app>`. Stop hosting screenshots on gists if the repo is public.
 6. Add What's new: `scripts/whats-new.sh` as a build phase, plus `WhatsNewRow` and `WhatsNewView`.
-7. Wrap `build-device` in the signing lock, or use `scripts/deploy-all.sh exercise-analyzer --watch`.
+7. Wrap `build-device` in the signing lock, or use `scripts/deploy-all.sh <app> --watch`.
 
 **Context Grabber (native)**
 1. Replace `BugReport.swift`, `NoteDictation.swift` and `ShakeMotion` with `BugReporter`, using `another: .recapture`, `dictation: true` and `gentleShake: true`. Set `microphoneBusy` to `{ model.call.snapshot.isActive }`.
@@ -126,7 +126,7 @@ The order is EA first (CG's copy came from it), then CG, then MM. Each app keeps
 3. Switch `scripts/native/whats-new.sh` to BugKit's script with `--path native --base-url <the repo's stories URL>`.
 4. Set `launchHookPrefix: "GRABBER"`.
 5. Fix or retire `scripts/native/bugs-monitor.sh`. It stopped matching after PR #241 changed the check's line format; `pull-reports.sh --check` prints a stable line.
-6. Wrap `native-build-device` in the signing lock, or use `scripts/deploy-all.sh context-grabber`.
+6. Wrap `native-build-device` in the signing lock, or use `scripts/deploy-all.sh <app>`.
 
 **Magic Monitor**
 1. On the iPad, move reports from Application Support to `Documents/bugs.jsonl` and `Documents/bugs/`, so the listener sees them.
@@ -136,6 +136,6 @@ The order is EA first (CG's copy came from it), then CG, then MM. Each app keeps
    - `copySessionLog: true` and `writeReportJSON: true`;
    - `extraFiles` copying `RecentSegments.covering(…, seconds: 90)`.
    Note that BugKit's keys differ from MM's: ⌘Return logs and ⇧⌘Return logs another, because the note field is multi-line.
-3. The Mac app is not iOS. Keep its SwiftUI sheet, and use `BugReportFlow` and `BugReportWriter`, which build on macOS.
+3. The Mac app is not iOS. Keep its SwiftUI sheet, and use `BugReportFlow` and `BugReportWriter`, which build on macOS; save as in [a sheet of your own](integration.md#a-sheet-of-your-own).
 4. Add `CrashReports` and `pruneLogs`. MM has neither.
 5. Set the tracker to `beads` in the listener's config, and keep `just file-bugs` for the Mac's own reports.

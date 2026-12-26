@@ -34,12 +34,20 @@ enum DictationRules {
     times.filter { now - $0 <= rebuildWindow }.count
   }
 
-  /// bug-vxw (context-grabber #1698's rule): a rebuilt microphone that reads no format yet (0 Hz, the phone still
-  /// switching it over) is waited for, up to `DictationSettling.micWait` seconds, looked at every `micPoll`.
-  static func micReady(sampleRate: Double, channels: Int, waited: Double) -> DictationMicReady {
-    if waited >= DictationSettling.micWait { return .giveUp }
+  /// bug-vxw (CG #1698's rule): a rebuilt microphone that reads no format yet (0 Hz, the phone still
+  /// switching it over) is waited for, up to `limit` seconds, looked at every `micPoll`.
+  static func micReady(
+    sampleRate: Double, channels: Int, waited: Double, limit: Double = DictationSettling.micWait
+  ) -> DictationMicReady {
+    if waited >= limit { return .giveUp }
     if sampleRate > 0, channels > 0 { return .arm }
-    return .wait(min(DictationSettling.micPoll, DictationSettling.micWait - waited))
+    return .wait(min(DictationSettling.micPoll, limit - waited))
+  }
+
+  /// bug-11qz: how long a rebuild waits for its microphone. A dictation that has heard nothing yet is still starting, and
+  /// the start's own limit ends it.
+  static func micWait(heardAudio: Bool) -> Double {
+    heardAudio ? DictationSettling.micWait : DictationSettling.firstAudioLimit
   }
 
   /// bug-gpw: a rebuild about to reopen the microphone gives way when the app holds it (`microphoneBusy`: a call
@@ -98,7 +106,7 @@ enum DictationRules {
     ]
   }
 
-  /// The `dictation_interruption` log line (context-grabber #1592): every audio-session interruption notification
+  /// The `dictation_interruption` log line (CG #1592): every audio-session interruption notification
   /// delivered while capturing, with the raw reason and options and the legacy suspension flag when supplied.
   /// On iOS, reason 0 is default, 2 is built-in mic muted, and 4 is route disconnected. The legacy suspension
   /// reason (1) stopped appearing in iOS 16.
@@ -186,7 +194,7 @@ enum DictationMicReady: Equatable, Sendable {
   case giveUp
 }
 
-/// bug-vxw (#142, context-grabber #1698's rule): one device change, one rebuild. A rebuild's own engine start moves
+/// bug-vxw (#142, CG #1698's rule): one device change, one rebuild. A rebuild's own engine start moves
 /// the audio a little itself, so a change in the `ownChange` seconds after it is looked at again once when the window
 /// is up; changes while a rebuild waits for its microphone or a recheck is due start nothing. The first change after
 /// a start is not inside any window, so it is rebuilt at once (#128, CG #1398).
@@ -195,6 +203,9 @@ struct DictationSettling: Sendable {
   static let ownChange = 1.5
   static let micWait = 2.0
   static let micPoll = 0.25
+  /// bug-11qz: with no audio since the microphone began to open, the screen says so, then the start has failed.
+  static let firstAudioNotice = 5.0
+  static let firstAudioLimit = 15.0
 
   /// The uptimes of this recording's rebuilds.
   private(set) var rebuilds: [Double] = []
@@ -271,5 +282,43 @@ struct DictationAudioShape: Equatable, Sendable {
       "output_\(suffix)": .string(outputPorts.joined(separator: ",")),
       "io_buffer_ms_\(suffix)": .double((ioBufferDuration * 1000).rounded()),
     ]
+  }
+}
+
+/// How long each audio call took, for `dictation_start` and `dictation_stop` (#137): with a Bluetooth output, starting
+/// can block the main thread for over a second, and the log has to say which call does.
+struct DictationLaps: Equatable, Sendable {
+  enum Start: String, Sendable {
+    /// The saved session read and the category set; the session activated; the microphone picked; its format read; the
+    /// tap installed and the engine started.
+    case category, activate, input, format, engine
+  }
+  enum Stop: String, Sendable {
+    /// The engine stopped and its tap removed; the app's session put back.
+    case engineStop = "engine_stop"
+    case restore
+  }
+
+  private(set) var start: [String: JSONValue] = [:]
+  private(set) var stop: [String: JSONValue] = [:]
+  private(set) var heardAudio = false
+  private var openedAt: Double?
+
+  mutating func add(_ call: Start, seconds: Double) { Self.add(&start, call.rawValue, seconds) }
+  mutating func add(_ call: Stop, seconds: Double) { Self.add(&stop, call.rawValue, seconds) }
+
+  /// The engine runs, at this uptime. Until audio comes `ms_first_audio` is null, so a dictation that never heard any
+  /// says so.
+  mutating func opened(at uptime: Double) { openedAt = uptime; stop["ms_first_audio"] = .null }
+
+  /// The first audio's arrival, counted from the running engine.
+  mutating func firstAudio(at uptime: Double) {
+    guard let openedAt, !heardAudio else { return }
+    heardAudio = true
+    Self.add(&stop, "first_audio", max(0, uptime - openedAt))
+  }
+
+  private static func add(_ fields: inout [String: JSONValue], _ call: String, _ seconds: Double) {
+    fields["ms_" + call] = .int(Int((seconds * 1000).rounded()))
   }
 }

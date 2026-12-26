@@ -31,7 +31,7 @@ private final class StubBox: @unchecked Sendable {
 
 private let redeemed = Data(
   """
-  {"device_id": "dev_7", "device_key": "dk_s3cret", "name": "Igor's iPhone",
+  {"device_id": "dev_7", "device_key": "dk_s3cret", "name": "Example iPhone",
    "expires_at": "2026-11-17T10:00:00.123456-08:00",
    "services": {"ledger": "https://box.example:8451"}}
   """.utf8)
@@ -41,7 +41,7 @@ private let link = PairingLink(
   box: "box.example")!
 
 private let device = PairedDevice(
-  deviceID: "dev_7", key: "dk_s3cret", name: "Igor's iPhone",
+  deviceID: "dev_7", key: "dk_s3cret", name: "Example iPhone",
   expiresAt: Date(timeIntervalSince1970: 1_795_000_000),
   services: ["ledger": URL(string: "https://box.example:8451")!])
 
@@ -116,7 +116,7 @@ private let device = PairedDevice(
 
     #expect(paired.deviceID == "dev_7")
     #expect(paired.key == "dk_s3cret")
-    #expect(paired.name == "Igor's iPhone")
+    #expect(paired.name == "Example iPhone")
     #expect(paired.services["ledger"] == URL(string: "https://box.example:8451"))
     #expect(
       abs(paired.expiresAt.timeIntervalSince1970 - 1_794_938_400.123) < 0.01,
@@ -166,7 +166,7 @@ private let device = PairedDevice(
     let box = StubBox()
     box.body = Data(
       """
-      {"device_id": "dev_7", "device_key": "dk_s3cret", "name": "Igor's iPhone",
+      {"device_id": "dev_7", "device_key": "dk_s3cret", "name": "Example iPhone",
        "expires_at": "2026-11-17T10:00:00-08:00", "services": {"ledger": "\(service)"}}
       """.utf8)
     await #expect(throws: PairingError.malformed) {
@@ -206,48 +206,48 @@ private let device = PairedDevice(
 
   private func paired(inDays days: Double) -> PairedDevice {
     PairedDevice(
-      deviceID: "d", key: "k", name: "Igor's iPhone",
+      deviceID: "d", key: "k", name: "Example iPhone",
       expiresAt: now.addingTimeInterval(days * 86_400), services: [:])
   }
 
   @Test func pairedSaysUntilWhen() {
     let status = PairingStatus(device: paired(inDays: 20), refused: false, now: now)
-    #expect(status == .paired(name: "Igor's iPhone", until: now.addingTimeInterval(20 * 86_400)))
+    #expect(status == .paired(name: "Example iPhone", until: now.addingTimeInterval(20 * 86_400)))
     #expect(!status.needsPairing)
-    #expect(status.message(locale: en, timeZone: pacific) == "Paired as Igor's iPhone until Dec 8")
+    #expect(status.message(locale: en, timeZone: pacific) == "Paired as Example iPhone until Dec 8")
   }
 
   @Test func withinThreeDaysItSaysHowManyAndThatLarryWillSendALink() {
     let status = PairingStatus(device: paired(inDays: 2.5), refused: false, now: now)
-    #expect(status == .expiring(name: "Igor's iPhone", days: 3))
+    #expect(status == .expiring(name: "Example iPhone", days: 3))
     #expect(!status.needsPairing)
     #expect(
       status.message(locale: en, timeZone: pacific)
-        == "Igor's iPhone's key expires in 3 days. Larry will send a new link.")
+        == "Example iPhone's key expires in 3 days. Larry will send a new link.")
     #expect(
       PairingStatus(device: paired(inDays: 0.5), refused: false, now: now).message(
         locale: en, timeZone: pacific)
-        == "Igor's iPhone's key expires in 1 day. Larry will send a new link.")
+        == "Example iPhone's key expires in 1 day. Larry will send a new link.")
   }
 
   @Test func expiredOrRefusedAsksForANewPairing() {
     let expired = PairingStatus(device: paired(inDays: -1), refused: false, now: now)
-    #expect(expired == .expired(name: "Igor's iPhone"))
+    #expect(expired == .expired(name: "Example iPhone"))
     #expect(expired.needsPairing)
     #expect(
       expired.message(locale: en, timeZone: pacific)
-        == "Igor's iPhone's key has expired. Ask Larry to pair again.")
+        == "Example iPhone's key has expired. Ask Larry to pair again.")
 
     #expect(
-      PairingStatus(device: paired(inDays: -1), refused: true, now: now) == .expired(name: "Igor's iPhone"),
+      PairingStatus(device: paired(inDays: -1), refused: true, now: now) == .expired(name: "Example iPhone"),
       "an expired key the box also refused says expired")
 
     let refused = PairingStatus(device: paired(inDays: 20), refused: true, now: now)
-    #expect(refused == .refused(name: "Igor's iPhone"))
+    #expect(refused == .refused(name: "Example iPhone"))
     #expect(refused.needsPairing)
     #expect(
       refused.message(locale: en, timeZone: pacific)
-        == "The box refused Igor's iPhone's key. Ask Larry to pair again.")
+        == "The box refused Example iPhone's key. Ask Larry to pair again.")
   }
 
   @Test func notPairedAsksLarry() {

@@ -1,7 +1,7 @@
 # Camera
 
-Stories 080–089: the camera feed the Mac apps share. Magic Monitor wrote it; hand-control copied it, and the copies
-had started to drift (295 identical lines, review of 2026-12-14). Igor, 2026-12-14 (Inbox 2222.4): the Mac apps share
+Stories 080–089: the camera feed the Mac apps share. Magic Monitor wrote it; Hand Control copied it, and the copies
+had started to drift (295 identical lines, review of 2026-12-14). The Mac apps share
 one camera package. It is `BugKitCamera`, a library of its own in this package, linking nothing else of BugKit.
 
 ## 080: One camera feed, set the way each app needs
@@ -9,7 +9,7 @@ one camera package. It is `BugKitCamera`, a library of its own in this package, 
 **Summary**: each app opens a camera at a chosen resolution and frame rate through the same code, with its own
 names, callbacks and session log.
 
-**From**: Magic Monitor stories 001, 002, 044, 045, 054 and hand-control stories 001, 031 (both apps' copies of
+**From**: Magic Monitor stories 001, 002, 044, 045, 054 and Hand Control stories 001, 031 (both apps' copies of
 `CameraSource`, `CaptureQuality` and `RateMeter`); bead bug-kfl.
 
 **Status**:
@@ -52,7 +52,7 @@ Scenario: An iPad turns
 
 **Summary**: a video file loops in place of the camera, so each app's self-test runs the whole app without a camera.
 
-**From**: Magic Monitor's `just run-video` and `just selftest`; hand-control's `just selftest`; bead bug-kfl.
+**From**: Magic Monitor's `just run-video` and `just selftest`; Hand Control's `just selftest`; bead bug-kfl.
 
 **Status**:
 - `VideoFileSource`. Host (Mac): `VideoFileSourceTests` (a generated clip loops as BGRA on the host clock; stop ends

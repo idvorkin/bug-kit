@@ -1,9 +1,9 @@
 # Voice
 
-Part of the [BugKit stories](README.md). Igor, 2026-12-02, on Larry's shared-code page (S1, thread
-igor2-88g.1989): *"Do them all."* VoiceKit is the package's second library: speech to words, the same in an app
-and a keyboard extension. BugKit's own dictation moves to it later, in its own change. It has no UI and links nothing from BugKit, so a keyboard can use
-it (bug-kit#26). Design: [../superpowers/specs/2026-12-02-voicekit-design.md](../superpowers/specs/2026-12-02-voicekit-design.md).
+Part of the [BugKit stories](README.md). From the shared-code list (S1). VoiceKit is the package's second library:
+speech to words, the same in an app and a keyboard extension. BugKit's own dictation moves to it later, in its own
+change. It has no UI and links nothing from BugKit, so a keyboard can use it (bug-kit#26). Design:
+[../superpowers/specs/2026-12-02-voicekit-design.md](../superpowers/specs/2026-12-02-voicekit-design.md).
 
 ---
 
@@ -45,12 +45,12 @@ Scenario: A keyboard can use it
 ### User Story 051:
 
 - **Summary:** Choose how fast words become final: the service's final, live, or forced every second
-- **From:** Voice KB's three Deepgram modes (research.md, the Mac race on Igor's voice clone; its issue #14)
+- **From:** Voice KB's three Deepgram modes (research.md, the Mac race on a voice clone; its issue #14)
 - **Status:** `DeepgramSpeechEngine.Finalization` (`.service`, `.live`, `.forced(every:)`), in 8441b53 and 815a1e0.
   - Verified on the host by `LiveCommitterTests` (holdback of one word; a committed word re-timed by the service
     is not written again; nothing committed is taken back; everything commits at the final) and by
     `DeepgramSpeechEngineTests` (forced mode interleaves Finalize with PCM and stops at CloseStream).
-  - Not yet run: the latency numbers on Igor's phone (Voice KB's phase 0).
+  - Not yet run: the latency numbers on a phone (Voice KB's phase 0).
 
 #### Use Case:
 - **As someone** who watches words land while I talk
@@ -88,10 +88,9 @@ Scenario: Forced mode finalizes every second
     - a service `Error` message, an unreadable reply and a dropped socket each end the session once with
       `SpeechEngineError`, whose description names no words, no reply body and no key;
     - every log line carries only counts, durations and modes.
-    - a refused key and no network have errors of their own (bead bug-uhm, Igor's answer on igor2-88g.2017), in the
+    - a refused key and no network have errors of their own (bead bug-uhm), in the
       "refused key and no network" commit: `SpeechSocketFailureTests` refuse a real URLSession WebSocket with HTTP 401
-      and 403 from a local server. Once connected, every later drop is a lost connection, whatever the cause (Larry,
-      2026-12-02, igor2-88g.2014; Igor decided only that the two errors are separate): the same tests drop a real
+      and 403 from a local server. Once connected, every later drop is a lost connection, whatever the cause: the same tests drop a real
       WebSocket that a local server accepted, before and after a message. Not yet run: Deepgram itself refusing a key, and a phone with no network.
 
 #### Use Case:
@@ -180,7 +179,6 @@ Scenario: The list can't be read
   Then the pick is kept
   And recording starts at once, on whatever mic the system is using
   And my mic is asked for when the list can be read: checked for about 3 seconds, then on a later route change
-    (Larry's engineering decision, 2026-12-03)
 
 Scenario: Unplugged and plugged back in while recording
   Given I am recording with my picked mic
@@ -214,7 +212,6 @@ Scenario: It does not loop
   Given a route that will not stay on my pick, or on Automatic
   When route changes keep coming, even if the route follows for a moment each time
   Then requests stop at a strict two, reset only by a change in the mics on offer, a new pick or a new recording
-    (Larry's engineering decision, 2026-12-03)
   And giving up is logged once, with the kind of mic only
 
 Scenario: The list can't be read for a moment
@@ -223,7 +220,6 @@ Scenario: The list can't be read for a moment
   Then nothing is asked and no try is used, and recording uses whatever mic the system is using
   And my mic is asked for as soon as the list can be read, within about 3 seconds
   But if it still can't be read, one line is logged and a later route change asks, within the limit of two
-    (Larry's engineering decision, 2026-12-03)
 
 Scenario: A refused return to Automatic is not hidden
   Given I am recording with my picked mic

@@ -14,7 +14,7 @@ file=${1:?usage: symbolicate.sh <crash.json> <dSYM or folder>}
 where=${2:?usage: symbolicate.sh <crash.json> <dSYM or folder>}
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
 
-# "<UUID> <DWARF binary>" for every dSYM, upper-case UUIDs.
+# "<UUID><tab><DWARF binary>" for every dSYM, upper-case UUIDs. Tabs here and below: a binary's name can hold spaces.
 dsyms=()
 case "$where" in
   *.dSYM | *.dSYM/) dsyms=("${where%/}") ;;
@@ -23,19 +23,19 @@ esac
 [ "${#dsyms[@]}" -gt 0 ] || { echo "no .dSYM in $where: build for the device first" >&2; exit 2; }
 table=$(for d in "${dsyms[@]}"; do
   for bin in "$d"/Contents/Resources/DWARF/*; do
-    dwarfdump --uuid "$bin" | awk -v b="$bin" '{print toupper($2), b}'
+    dwarfdump --uuid "$bin" | awk -v b="$bin" '{print toupper($2) "\t" b}'
   done
 done)
 echo "dSYMs: $(awk '{print $1}' <<<"$table" | tr '\n' ' ')"
 
 jq -r '
   (.crashDiagnostics // []) + (.hangDiagnostics // []) | .[] |
-  "cause: exception \(.diagnosticMetaData.exceptionType // "-") signal \(.diagnosticMetaData.signal // "-") reason \((.diagnosticMetaData.terminationReason // "-" | gsub("[\r\n]+"; " ")))",
+  "cause:\texception \(.diagnosticMetaData.exceptionType // "-") signal \(.diagnosticMetaData.signal // "-") reason \((.diagnosticMetaData.terminationReason // "-" | gsub("[\r\n\t]+"; " ")))",
   (.callStackTree.callStacks[] | select(.threadAttributed == true) | .. | objects | select(has("address")) |
-    "frame \(.binaryName // "?") \(.binaryUUID // "-") \(.offsetIntoBinaryTextSegment // 0)")' "$file" |
-while read -r kind name uuid off rest; do
-  if [ "$kind" = cause: ]; then echo "$kind $name $uuid $off $rest"; continue; fi
-  bin=$(awk -v u="$(tr a-z A-Z <<<"$uuid")" '$1 == u {print $2; exit}' <<<"$table")
+    "frame\t\(.binaryName // "?")\t\(.binaryUUID // "-")\t\(.offsetIntoBinaryTextSegment // 0)")' "$file" |
+while IFS=$'\t' read -r kind name uuid off; do
+  if [ "$kind" = cause: ]; then echo "$kind $name"; continue; fi
+  bin=$(awk -F'\t' -v u="$(tr a-z A-Z <<<"$uuid")" '$1 == u {print $2; exit}' <<<"$table")
   if [ -n "$bin" ]; then
     # The offset is from the binary's __TEXT start. `atos -l 0x0 <offset>` (the older recipe) prints the bare
     # address back, so give atos the real start and start + offset.

@@ -133,8 +133,8 @@ passes its own key (`ota-build.sh`, an app's `ota`/`testflight`) is left as it i
 changes. `BUGKIT_ASC_KEY=0` turns it off for one build, for the case that really needs the account (signing in again,
 then one build first and alone).
 
-**What the key path reads.** Probed 2026-12-14 on Igor's Mac with Xcode's account list empty: an incremental device
-build of Context Grabber for the iPad, carrying the key, went through the guard to `BUILD SUCCEEDED`. Its unified log
+**What the key path reads.** Probed 2026-12-14 on a Mac with Xcode's account list empty: an incremental device
+build of an app for the iPad, carrying the key, went through the guard to `BUILD SUCCEEDED`. Its unified log
 (`/usr/bin/log show --predicate 'processID == <xcodebuild pid>'`, filtered as above) has no line from
 `DVTDeveloperAccountManager`, no `com.apple.dt.Xcode.KeychainService`, no `Xcode-Username` and no `-25308`. Its only
 security traffic is the file-based login keychain (CSSM), where codesign finds its identity. That build's cached

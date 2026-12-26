@@ -65,11 +65,11 @@ public final class MicrophonePicker {
     case refused
   }
 
-  /// Strict two, reset only by a change in the mics on offer, a new pick or a new recording (Larry, 2026-12-03).
+  /// Strict two, reset only by a change in the mics on offer, a new pick or a new recording.
   /// Counts every request, for the pick or for Automatic, even when the route follows it.
   public static let maxAttempts = 2
 
-  /// An unreadable list is read again every `checkInterval`, for about 3 seconds (Larry, 2026-12-03).
+  /// An unreadable list is read again every `checkInterval`, for about 3 seconds.
   static let checkInterval = Duration.milliseconds(250)
   static let maxChecks = 12
 

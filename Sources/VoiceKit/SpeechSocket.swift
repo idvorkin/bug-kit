@@ -97,7 +97,7 @@ private final class ListenSessionDelegate: NSObject, URLSessionWebSocketDelegate
 }
 
 extension SpeechEngineError {
-  /// Why a socket failed. Once it has connected, always `connectionLost` (Larry, 2026-12-02, igor2-88g.2014); before
+  /// Why a socket failed. Once it has connected, always `connectionLost`; before
   /// that, the handshake's HTTP answer, else URLSession's code. Nothing else of the error is kept.
   init(socketFailure error: Error, connected: Bool, httpStatus: Int?) {
     guard !connected else {

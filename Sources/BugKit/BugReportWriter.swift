@@ -110,13 +110,32 @@ public struct BugReportWriter: Sendable {
     ).report
   }
 
-  /// `save`, also saying whether bugs.jsonl took the report (the watch form keeps the note when it did not).
-  func write(
+  /// `save` for a sheet of the app's own, where a person typed the note: it also says whether the report was saved and
+  /// what it lacks. Keep the note until `isSaved`, so the person can log it again; a report that was not saved is not
+  /// uploaded either, or both would be filed (bug-ewd0). `save` says nothing of a failure but in the log, and suits a
+  /// report nobody can log again, such as an automatic one.
+  public func saveChecked(
     note: String, screen: String, context: [String: JSONValue], screenshotPNG: Data?,
     log: (path: String, tMs: Int)?, extraFiles: BugExtraFiles?, date: Date = Date(),
     diagnostics: BugDiagnosticsSnapshot = BugDiagnosticsSnapshot(), source: String? = nil,
     reason: String? = nil, event: String = "bug_report", copySessionLog: Bool? = nil, screenshotDropped: Bool = false
-  ) async -> (report: BugReport, indexWritten: Bool, outcome: BugReportOutcome) {
+  ) async -> BugReportSaveResult {
+    await write(
+      note: note, screen: screen, context: context, screenshotPNG: screenshotPNG, log: log,
+      extraFiles: extraFiles, date: date, diagnostics: diagnostics, source: source, reason: reason,
+      event: event, copySessionLog: copySessionLog, screenshotDropped: screenshotDropped, callerKeepsNote: true)
+  }
+
+  /// What `save` and `saveChecked` do. `callerKeepsNote`: the person can log the note again (the dialog, the watch
+  /// form, an app's own sheet), so a report bugs.jsonl refused is not handed to `delivery`, or both would be filed
+  /// (bug-pqh5). Any other report has no second try, so it is handed over all the same.
+  func write(
+    note: String, screen: String, context: [String: JSONValue], screenshotPNG: Data?,
+    log: (path: String, tMs: Int)?, extraFiles: BugExtraFiles?, date: Date = Date(),
+    diagnostics: BugDiagnosticsSnapshot = BugDiagnosticsSnapshot(), source: String? = nil,
+    reason: String? = nil, event: String = "bug_report", copySessionLog: Bool? = nil, screenshotDropped: Bool = false,
+    callerKeepsNote: Bool = false
+  ) async -> BugReportSaveResult {
     // This must precede all report work, especially append: a launch Task may not have run yet,
     // and termination after append must not classify this report as pre-opt-in on restart.
     if let delivery {
@@ -133,29 +152,37 @@ public struct BugReportWriter: Sendable {
       reportedAt: date, app: info.app, bundle: info.bundle, build: info.build, commit: info.commit,
       device: info.device, screen: screen, note: note, log: log?.path, sessionTMs: log?.tMs, folder: "",
       context: context, source: source, reason: reason)
+    var failures: [BugReportSaveResult.Failure] = []
+    func failed(_ step: String, _ error: any Error, _ more: [String: JSONValue]? = nil) {
+      let message = "\(error)"
+      failures.append(.init(step: step, message: message))
+      logger(
+        "error",
+        (more ?? ["id": .string(report.id.uuidString)]).merging(["where": .string(step), "message": .string(message)]) {
+          $1
+        })
+    }
     var folderURL: URL?
     do {
       let made = try store.makeFolder(for: date)
       report.folder = made.relative
       folderURL = made.url
     } catch {
-      logger("error", ["where": "bug_folder", "id": .string(report.id.uuidString), "message": .string("\(error)")])
+      failed("bug_folder", error)
     }
     if !screenshotDropped, let folderURL, let png = screenshotPNG {
       do {
         try png.write(to: folderURL.appendingPathComponent("screen.png"))
         report.screenshot = "\(report.folder)/screen.png"
       } catch {
-        logger(
-          "error", ["where": "bug_screenshot", "id": .string(report.id.uuidString), "message": .string("\(error)")])
+        failed("bug_screenshot", error)
       }
     }
     if let folderURL, let extraFiles {
       do {
         report.files = try await extraFiles(folderURL).map { "\(report.folder)/\($0)" }
       } catch {
-        logger(
-          "error", ["where": "bug_extra_files", "id": .string(report.id.uuidString), "message": .string("\(error)")])
+        failed("bug_extra_files", error)
       }
     }
     if let folderURL {
@@ -164,7 +191,7 @@ public struct BugReportWriter: Sendable {
           try data.write(to: folderURL.appendingPathComponent(name), options: .atomic)
           report.files.append("\(report.folder)/\(name)")
         } catch {
-          logger("error", ["where": "bug_diagnostics", "file": .string(name), "message": .string("\(error)")])
+          failed("bug_diagnostics", error, ["file": .string(name)])
         }
       }
     }
@@ -174,8 +201,7 @@ public struct BugReportWriter: Sendable {
           at: store.documents.appendingPathComponent(path), to: folderURL.appendingPathComponent("session.jsonl"))
         report.files.append("\(report.folder)/session.jsonl")
       } catch {
-        logger(
-          "error", ["where": "bug_session_log", "id": .string(report.id.uuidString), "message": .string("\(error)")])
+        failed("bug_session_log", error)
       }
     }
     if let folderURL, writeReportJSON {
@@ -184,8 +210,7 @@ public struct BugReportWriter: Sendable {
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try enc.encode(report).write(to: folderURL.appendingPathComponent("report.json"))
       } catch {
-        logger(
-          "error", ["where": "bug_report_json", "id": .string(report.id.uuidString), "message": .string("\(error)")])
+        failed("bug_report_json", error)
       }
     }
     var indexWritten = true
@@ -194,7 +219,7 @@ public struct BugReportWriter: Sendable {
     } catch {
       // The report is still in the session log below; bugs.jsonl is what the listener reads, so say it is missing.
       indexWritten = false
-      logger("error", ["where": "bug_index", "id": .string(report.id.uuidString), "message": .string("\(error)")])
+      failed("bug_index", error)
     }
     var fields: [String: JSONValue] = [
       "id": .string(report.id.uuidString), "note": .string(note), "screen": .string(screen),
@@ -207,7 +232,7 @@ public struct BugReportWriter: Sendable {
     if let reason { fields["reason"] = .string(reason) }
     logger(event, fields)
     var queued = false
-    if let delivery {
+    if indexWritten || !callerKeepsNote, let delivery {
       do {
         try await delivery.enqueue(report, documents: store.documents)
         queued = true
@@ -222,6 +247,8 @@ public struct BugReportWriter: Sendable {
           ])
       }
     }
-    return (report, indexWritten, indexWritten ? .saved(id: report.id, queued: queued) : .failed(id: report.id))
+    return BugReportSaveResult(
+      report: report, outcome: indexWritten ? .saved(id: report.id, queued: queued) : .failed(id: report.id),
+      failures: failures)
   }
 }

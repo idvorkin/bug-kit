@@ -4,9 +4,9 @@
 # for all apps and all devices at once (EA pull-logs, CG scripts/native/pull-logs.sh after CG PR #241).
 #
 #   scripts/pull-reports.sh                 # every app in ~/.config/bug-kit/apps.json, every device
-#   scripts/pull-reports.sh context-grabber # one app
+#   scripts/pull-reports.sh example-app # one app
 #   scripts/pull-reports.sh --check [app]   # bugs.jsonl only; print unfiled reports, exit 1 when there are any
-#   scripts/pull-reports.sh --roles --dest ~/tmp/agent/grabber-logs context-grabber
+#   scripts/pull-reports.sh --roles --dest ~/tmp/agent/example-logs example-app
 #                                           # one app into the folder its own tools read: <dest>/<device>/…
 #
 # --roles names each device by its role, phone or ipad (phone-b for a second iPhone), instead of its model, so an

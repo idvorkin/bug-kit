@@ -1,5 +1,5 @@
 // Story 035 (#151): Updates compares this build with the Cockpit's /builds/index.json. The index below is written by
-// hand in the shape the contract names (posted in Cockpit thread igor2-88g.1620): the expectations come from the
+// hand in the shape the contract names (docs/integration.md): the expectations come from the
 // story's scenarios, not from the code.
 
 import Foundation
@@ -133,19 +133,19 @@ private let index = CockpitBuildIndex(builds: [
 
 @Test func theIndexDecodesTheContractsFieldNames() throws {
   let json = """
-    {"builds": [{"name": "grabber-26c1de6c", "bundle_id": "com.idvorkin.grabbernative", "title": "Grabber",
-      "version": "1.0", "build": "4197", "sha": "26c1de6c", "dirty": false, "built_at": "2026-11-29T20:07:40Z",
-      "install": "itms-services://?action=download-manifest&url=https://c/builds/grabber-26c1de6c.plist",
-      "manifest": "https://c/builds/grabber-26c1de6c.plist",
+    {"builds": [{"name": "app-cccc3333", "bundle_id": "com.example.app", "title": "Example",
+      "version": "1.0", "build": "42", "sha": "cccc3333", "dirty": false, "built_at": "2026-11-29T20:07:40Z",
+      "install": "itms-services://?action=download-manifest&url=https://c/builds/app-cccc3333.plist",
+      "manifest": "https://c/builds/app-cccc3333.plist",
       "changes": {"generated": "2026-11-29", "days": [{"day": "2026-11-29",
-        "items": [{"story": 1703, "text": "Ask-card links", "sha": "26c1de6c"}]}]}},
-      {"name": "ea-1edefb9", "bundle_id": "com.idvorkin.exerciseanalyzer", "changes": null}]}
+        "items": [{"story": 7, "text": "A new card", "sha": "cccc3333"}]}]}},
+      {"name": "other-1234567", "bundle_id": "com.example.other", "changes": null}]}
     """
   let decoded = try BugKitUpdates.decodeIndex(Data(json.utf8))
   #expect(decoded.builds.count == 2)
-  #expect(decoded.builds[0].bundleID == "com.idvorkin.grabbernative")
+  #expect(decoded.builds[0].bundleID == "com.example.app")
   #expect(decoded.builds[0].builtDate != nil)
-  #expect(decoded.builds[0].changes?.days.first?.items.first?.story == 1703)
+  #expect(decoded.builds[0].changes?.days.first?.items.first?.story == 7)
   #expect(decoded.builds[1].changes == nil)
   #expect(decoded.builds[1].installURL == nil)
 }
@@ -184,7 +184,7 @@ private let index = CockpitBuildIndex(builds: [
   if case .success(.behind) = ok {} else { Issue.record("expected behind from a good read") }
 }
 
-// Larry's notes on the live Cockpit side (cockpit 8e0eaf1): a trailing -dirty is stripped from `sha` into
+// The Cockpit's side: a trailing -dirty is stripped from `sha` into
 // `dirty: true`, and `sha` is absent when the ipa names no commit.
 
 @Test func theCockpitsDirtyFlagDecodesBesideACleanSha() throws {
@@ -257,7 +257,7 @@ private let index = CockpitBuildIndex(builds: [
 }
 
 @Test func theCockpitsChannelDecodes() throws {
-  // A row as cockpit 399d18f writes it (bug-e2b): index.json stays newest-file-first, so the client filters and orders.
+  // A row as the Cockpit writes it (bug-e2b): index.json stays newest-file-first, so the client filters and orders.
   let json = """
     {"builds": [{"name": "app-dddd4444", "bundle_id": "com.example.app", "build": "999", "sha": "dddd4444",
       "channel": "branch", "built_at": "2026-12-14T12:00:00Z"},

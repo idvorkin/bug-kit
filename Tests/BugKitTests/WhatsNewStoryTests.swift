@@ -117,6 +117,90 @@ import Testing
         ], from) == ["1 The bell rings once", "2 The bell is louder"])
   }
 
+  @Test func aFixWithWordsOfItsOwnLeavesTheSummaryOfTheStoryBuiltThatDay() {
+    let fix = commit("e1", "A fix (story 012)", body: "Whats-New: Two words match", minutes: 9)
+    let built = commit("aaaaaaa1", "Recipes: an index")
+    #expect(lines([fix, built]) == ["12 Find a recipe by its ingredients"])
+    #expect(
+      lines([commit("bbbbbbb2", "Tweak", minutes: 12), fix, built]) == ["12 Find a recipe by its ingredients"])
+  }
+
+  @Test func wordsOfItsOwnGoUnderAFreeStoryBeforeTheyReplaceANewerFix() {
+    let from = WhatsNew.Sources(evidence: [
+      1: .init(commits: ["9999999", "ccccccc3"]), 2: .init(commits: ["9999999", "ccccccc3"]),
+    ])
+    let older = commit("ccccccc3", "A bell", body: "Whats-New: The bell is louder")
+    let newer = commit("e1", "The bell rings once (story 001)", minutes: 9)
+    #expect(lines([newer, older], from) == ["1 The bell rings once", "2 The bell is louder"])
+    let both = [commit("e2", "The bell stops (story 002)", minutes: 10), newer, older]
+    #expect(lines(both, from) == ["2 The bell stops", "1 The bell is louder"], "with no story free it replaces a fix")
+  }
+
+  @Test func outrankedWordsMoveToAnotherStoryTheirCommitReaches() {
+    let from = WhatsNew.Sources(
+      stories: WhatsNew.stories(fromMarkdown: markdown),
+      evidence: [12: .init(commits: ["aaaaaaa1", "e1111111"]), 13: .init(commits: ["9999999", "e1111111"])])
+    let words = commit("e1111111", "A fix", body: "Whats-New: Two words match", minutes: 9)
+    let built = commit("aaaaaaa1", "Recipes: an index")
+    #expect(lines([words, built], from) == ["13 Two words match", "12 Find a recipe by its ingredients"])
+    let older = commit("e2222222", "Tweak (story 013)", body: "Whats-New: It stays put", minutes: 5)
+    #expect(
+      lines([words, older, built], from) == ["13 Two words match", "12 Find a recipe by its ingredients"],
+      "of two with words of their own the newer stays")
+  }
+
+  @Test func anOutrankedFixMovesToAnotherStoryItsCommitReaches() {
+    let from = WhatsNew.Sources(evidence: [
+      1: .init(commits: ["9999999", "ddddddd4"]), 2: .init(commits: ["9999999", "ddddddd4"]),
+    ])
+    let fix = commit("ddddddd4", "The bell rings once", minutes: 9)
+    let words = commit("e1", "A bell (story 001)", body: "Whats-New: The bell is louder")
+    #expect(lines([fix, words], from) == ["2 The bell rings once", "1 The bell is louder"])
+  }
+
+  private struct Seeded: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+      state &+= 0x9E37_79B9_7F4A_7C15
+      var z = state
+      z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+      z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+      return z ^ (z >> 31)
+    }
+  }
+
+  @Test func noChangeIsFoldedAwayWhileOneOfItsStoriesHasNoLineInAnyInputOrder() {
+    for seed in 0..<50 {
+      var random = Seeded(state: UInt64(seed))
+      var evidence = Dictionary(uniqueKeysWithValues: (1...5).map { ($0, WhatsNew.Evidence(commits: ["9999999"])) })
+      var commits: [WhatsNew.Commit] = []
+      var reach: [String: [Int]] = [:]
+      for n in 0..<5 {
+        let sha = "c000000\(n)"
+        let stories = Array((1...5).shuffled(using: &random).prefix(Int.random(in: 1...3, using: &random)))
+        let said = Bool.random(using: &random)
+        for story in stories { evidence[story]?.commits.append(sha) }
+        reach["Words \(n)"] = stories
+        commits.append(
+          commit(
+            sha, said ? "A title" : "Words \(n)", body: said ? "Whats-New: Words \(n)" : "", minutes: Double(n * 2)))
+      }
+      let builtStory = Int.random(in: 1...5, using: &random)
+      evidence[builtStory]?.commits[0] = "b0000000"
+      commits.append(commit("b0000000", "An index", minutes: Double(Int.random(in: 0...5, using: &random) * 2 - 1)))
+      let from = WhatsNew.Sources(
+        stories: [builtStory: .init(summary: "Built")], evidence: evidence)
+
+      let shown = lines(commits, from)
+      let taken = Set(shown.compactMap { $0.split(separator: " ").first.flatMap { Int($0) } })
+      #expect(shown.contains("\(builtStory) Built"), "seed \(seed)")
+      for (words, stories) in reach where !shown.contains(where: { $0.hasSuffix(words) }) {
+        #expect(taken.isSuperset(of: stories), "seed \(seed): \(words) is lost: \(shown)")
+      }
+      for _ in 0..<3 { #expect(lines(commits.shuffled(using: &random), from) == shown, "seed \(seed)") }
+    }
+  }
+
   @Test func aRepositoryNameInALinkIsNotABead() {
     let linked = """
       ### User Story 014:
@@ -243,6 +327,35 @@ import Testing
         commit("e4", "Story 012 Status names aaaaaaa1"),
       ]) == .nothingToShow)
     #expect(verdict([commit("aaaaaaa1", "Build cache")], tooling: [12, 13]) == .nothingToShow)
+  }
+
+  @Test(arguments: ["refactor: a cache", "A cache (story 012)", "Merge pull request #9 from me/cache"])
+  func wordsThatWouldNeverBeShownAreMissing(subject: String) {
+    let lost = commit("eeeeeee5", subject, body: "Whats-New: Recipes open faster")
+    #expect(verdict([lost], tooling: [12]) == .missing([lost]))
+    let quiet = commit("e1", "test: the cache")
+    #expect(verdict([quiet], all: [lost, quiet], tooling: [12]) == .missing([lost]), "on a commit beside the app's")
+    #expect(verdict([], all: [lost]) == .nothingToShow, "a change that leaves the app alone")
+  }
+
+  @Test func theGatesFixesNeedNoLineEvenWithWords() {
+    let fix = commit("e1", "no-mistakes(review): a cache", body: "Whats-New: Recipes open faster")
+    #expect(verdict([fix]) == .nothingToShow)
+  }
+
+  @Test func aMergeThatNamesNoStoryLeavesTheAnswerToItsCommits() {
+    var merge = commit("eeeeeee5", "Quieter checks (#9)")
+    merge.isMerge = true
+    let quiet = commit("e1", "test: the index"), lost = commit("e2", "Recipes: a bigger picture")
+    #expect(verdict([merge, quiet]) == .nothingToShow)
+    #expect(verdict([merge, lost]) == .missing([lost]))
+  }
+
+  @Test(arguments: ["Steadier tests for story 012", "Part of my-app-k3f9"])
+  func aMergeIsNotAskedForAStoryOnlyItsMessageReaches(body: String) {
+    var merge = commit("eeeeeee5", "Quieter checks (#9)", body: body)
+    merge.isMerge = true
+    #expect(verdict([merge, commit("e1", "test: the index")]) == .nothingToShow)
   }
 
   @Test func whatsNewNoneAnswersForTheChangeEvenOnAnEmptyCommit() {

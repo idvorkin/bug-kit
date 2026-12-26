@@ -47,6 +47,7 @@ INBOX = STATE / "inbox.jsonl"
 # report twice. `--once` waits this long for a poll in flight; the always-on loop skips its tick instead.
 LOCK_WAIT_SECONDS = 600
 LOG_RETENTION_DAYS = 30  # matches BugKit's LogRetention on the device
+COMMENT_TRIES = 10  # a completion comment that keeps failing is given up after this many polls
 ISSUE_LIMIT = 10000  # gh issue list reads at most this many; a full read is treated as a failed lookup
 FIXED = {
     "id", "reported_at", "app", "bundle", "build", "commit", "device", "screen", "note", "log", "screenshot",
@@ -172,15 +173,33 @@ def load_seen() -> dict:
     return recover_deliveries(data)
 
 
+def owed_field(files: Any) -> dict:
+    """bug-b1lc: `not_uploaded` for a receipt or an inbox line: the files a CloudKit copy came without, still owed by
+    the device's own copy. Empty when there are none."""
+    return {"not_uploaded": files} if isinstance(files, dict) and files else {}
+
+
+def comment_field(receipt: Optional[dict]) -> dict:
+    """`comment` of a receipt still owed files: how often its completion comment was tried, or "done"."""
+    return {"comment": receipt["comment"]} if receipt and receipt.get("comment") else {}
+
+
+def left_out(rec: dict) -> dict:
+    """The files the device left out of the upload (path -> bytes), which BugKit names in the uploaded context."""
+    return owed_field((rec.get("context") or {}).get("not_uploaded")).get("not_uploaded", {})
+
+
 def recover_deliveries(seen: dict) -> dict:
     if INBOX.is_file():
+        saved = dict(seen.get("_deliveries", {}))
         by_name = {}  # legacy lines did not persist a bundle identifier
         for line in INBOX.read_text().splitlines():
             try:
                 item = json.loads(line)
                 if item.get("key") and item.get("bundle"):
-                    seen.setdefault("_deliveries", {})[item["bundle"] + ":" + item["key"]] = {
-                        "ref": item.get("ref"), "inbox": True}
+                    receipt, owed = item["bundle"] + ":" + item["key"], owed_field(item.get("not_uploaded"))
+                    seen.setdefault("_deliveries", {})[receipt] = {
+                        "ref": item.get("ref"), "inbox": True, **owed, **(comment_field(saved.get(receipt)) if owed else {})}
                 elif item.get("key") and item.get("app"):
                     by_name[item["app"] + ":" + item["key"]] = {"ref": item.get("ref")}
             except (ValueError, AttributeError, TypeError):
@@ -417,6 +436,14 @@ def tilde(p: Path) -> str:
     return "~/" + str(p.relative_to(HOME)) if p.is_relative_to(HOME) else str(p)
 
 
+def file_size(size: Any) -> str:
+    if not isinstance(size, (int, float)):
+        return "size unknown"
+    if size < 1000:
+        return f"{size} bytes"
+    return f"{int(size // 1000)} kB" if size < 1e6 else f"{size / 1e6:.1f} MB"
+
+
 def issue_body(rec: dict, key: str, dev: dict, a: dict, local: Path) -> str:
     """The issue text. The screenshot is named by its path on the Mac and never uploaded: the repos are public
     and a screenshot can show health, places or a journal (CG story 143)."""
@@ -432,7 +459,14 @@ def issue_body(rec: dict, key: str, dev: dict, a: dict, local: Path) -> str:
         rows.append(("Screenshot", f"`{tilde(local / rec['screenshot'])}` on the Mac, not uploaded"))
     for f in rec.get("files") or []:
         rows.append(("File", f"`{tilde(local / f)}` on the Mac"))
-    context = dict(rec.get("context") or {})
+    for path, was in left_out(rec).items():
+        was = was if isinstance(was, dict) else {}
+        end = f"; the last {file_size(was['kept_end_bytes'])} came" if "kept_end_bytes" in was else ""
+        rows.append(("Not uploaded", f"`{path}` ({file_size(was.get('bytes'))}{end})"))
+    if left_out(rec):
+        rows.append(("Complete", "no: the files not uploaded are missing from this copy and still on the device. They may come later: "
+                     "when the listener next pulls it, over the cable or the network, it comments here. Wait for that, or pull the device."))
+    context = {k: v for k, v in (rec.get("context") or {}).items() if k != "not_uploaded"}
     context.update({k: v for k, v in rec.items() if k not in FIXED})  # older lines keep context at the top level
     rows += [(k, v) for k, v in sorted(context.items())]
     table = "\n".join(f"| {cell(k)} | {cell(v)} |" for k, v in rows if v is not None)
@@ -459,6 +493,14 @@ def filed_from(issue: dict, rec: dict) -> bool:
     return bool(made and opened and made.tzinfo and opened.tzinfo and opened >= made)
 
 
+POSSIBLY_OTHERS = "filed, possibly by someone else"
+
+
+def may_have_made(rc: Optional[int]) -> bool:
+    """Whether a failed create may have made the issue: any failure but a missing tool (127). None: no create ran."""
+    return rc not in (None, 0, 127)
+
+
 class Filer:
     """Files a report through its app's tracker. Returns the issue's url or id, or None on failure (left unseen,
     so the next poll tries again)."""
@@ -467,7 +509,9 @@ class Filer:
         self.filed_markers: dict[str, Optional[set[str]]] = {}
         self.legacy_markers: dict[str, set[str]] = {}
         self.bodies: dict[str, list[str]] = {}
+        self.issue_urls: dict[str, str] = {}  # marker -> the url of the issue that holds it
         self.beads_filed: dict[tuple[str, str], str] = {}  # (repo, report id) -> bead id, filed or found this poll
+        self.create_rc: Optional[int] = None  # exit code of the last `file` call's create; None when it ran none
 
     def github_markers(self, repo: str) -> Optional[set[str]]:
         """The bodies' markers, read once per poll. A failed read stops filing (CG 6fed157): better late than twice."""
@@ -491,6 +535,7 @@ class Filer:
                         body = issue.get("body") or ""
                         markers = set(re.findall(r"<!-- bug(?:-id)?:[^ ]+ -->", body))
                         self.filed_markers[repo].update(markers)
+                        self.issue_urls.update({marker: issue["url"] for marker in markers if issue.get("url")})
                         if not any(marker.startswith("<!-- bug-id:") for marker in markers):
                             self.legacy_markers[repo].update(markers)
                         if not markers:
@@ -518,7 +563,9 @@ class Filer:
         timestamp_markers = self.legacy_markers.get(repo, set()) if rec.get("id") else markers
         if rec.get("kind") == "crash" or is_auto(rec):
             timestamp_markers = set()  # a manual report at this second is a different event
-        if (rec.get("id") and f"<!-- bug-id:{rec['id']} -->" in markers) or (at and f"<!-- bug:{at} -->" in timestamp_markers):
+        if rec.get("id") and (marker := f"<!-- bug-id:{rec['id']} -->") in markers:
+            return "already_filed", self.issue_urls.get(marker) or repo
+        if (at and f"<!-- bug:{at} -->" in timestamp_markers):
             return "already_filed", repo
         match = self.unmarked_match(repo, rec)
         if match and filed_from(match, rec):
@@ -526,6 +573,12 @@ class Filer:
         if match:
             return "seen_again", repo  # not this report's issue: pull its evidence, then `file` comments there
         return None
+
+    def has_own_marker(self, a: dict, rec: dict) -> bool:
+        """Whether an `already_filed` from `check` matched this report's `bug-id:` marker; beads match no other way."""
+        if a["tracker"].get("kind") != "github":
+            return True
+        return f"<!-- bug-id:{rec.get('id')} -->" in (self.filed_markers.get(a["tracker"]["repo"]) or ())
 
     def beads_check(self, a: dict, rec: dict) -> Optional[tuple[str, Optional[str]]]:
         """A bead whose description holds this report's `bug-id:` marker, open or closed, is this report filed
@@ -593,7 +646,25 @@ class Filer:
             markers.add(f"<!-- bug-id:{rec['id']} -->")  # the same report from a second lane is not commented twice
         return "seen_again", ref
 
+    def complete(self, a: dict, ref: Optional[str], files: dict, dev: dict, local: Path) -> int:
+        """Comments on the report's own issue that the files its CloudKit copy came without are now on the Mac.
+        Returns the command's exit code."""
+        kind = a["tracker"].get("kind", "none")
+        rows = "\n".join(f"- `{tilde(local / path)}`" for path in files)
+        body = f"The {dev['type']} was pulled: the files missing from the iCloud copy are now on the Mac.\n\n{rows}"
+        if kind == "github" and (ref or "").startswith("http"):
+            cmd, cwd = ["gh", "issue", "comment", ref, "--body", body], None
+        elif kind == "beads" and ref and a.get("repo"):
+            cmd, cwd = ["bd", "comments", "add", ref, body], Path(a["repo"])
+        else:
+            return 0  # no issue to comment on: the inbox line says it
+        rc, _, err = run(cmd, timeout=90, **({"cwd": cwd} if cwd else {}))
+        if rc != 0:
+            log("tracker_error", tracker=kind, step="complete", ref=ref, rc=rc, stderr=tail(err))
+        return rc
+
     def file(self, a: dict, rec: dict, key: str, dev: dict, local: Path) -> tuple[str, Optional[str]]:
+        self.create_rc = None
         kind = a["tracker"].get("kind", "none")
         title = title_of(rec)
         if kind == "none":
@@ -614,8 +685,11 @@ class Filer:
                 log("tracker_retry", tracker="github", repo=repo, reason=f"no {','.join(labels)} label",
                     stderr=tail(err))
                 rc, out, err = run(cmd, timeout=90)
+            self.create_rc = rc
             if rc != 0:
                 log("tracker_error", tracker="github", repo=repo, step="create", rc=rc, stderr=tail(err))
+                if may_have_made(rc):  # it may have made the issue: the next look reads the list again
+                    self.filed_markers.pop(repo, None)
                 return "error", None
             url = out.strip().splitlines()[-1]
             markers = self.filed_markers.setdefault(repo, set())
@@ -637,6 +711,7 @@ class Filer:
             rc, out, err = run(["bd", "create", beads_title(rec), "-t", "bug", "-p", "2",
                                 "-l", ",".join(["from-app"] + labels_of(rec)[1:]),
                                 "-d", desc, "--json"], timeout=90, cwd=Path(a["repo"]))
+            self.create_rc = rc
             if rc != 0:
                 log("tracker_error", tracker="beads", repo=a["repo"], step="create", rc=rc, stderr=tail(err))
                 return "error", None
@@ -738,14 +813,42 @@ def pending(entry: dict, rec: dict, reason: str, a: dict, dev: dict) -> None:
                         "first_seen": first, "last_attempt": now()}
 
 
+def hand_over(a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Optional[str], extra: dict) -> None:
+    """Appends the report's inbox line with the `extra` fields, and notifies unless it only `completes` an earlier one."""
+    with INBOX.open("a") as f:
+        f.write(json.dumps({"t": now(), "app": a["name"], "bundle": a["bundle"], "repo": a.get("repo"), "device": dev["dir"],
+                            "key": key, "kind": rec.get("kind", "report"), "reported_at": rec.get("reported_at"),
+                            "note": rec.get("note"), "tracker": a["tracker"]["kind"], "ref": ref,
+                            "dir": str(local), **extra}, ensure_ascii=False) + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    log("inbox", key=key, app=a["name"], device=dev["dir"], ref=ref)
+    if not extra.get("completes"):
+        notify(f"{'Seen again' if extra.get('seen_again') else 'Bug'}: {a['name']}",
+               f"{title_of(rec)} ({dev['type']}) {ref or ''}".strip() + (f" ({extra['filing']})" if extra.get("filing") else ""))
+
+
 def deliver(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: dict,
             keys_field: str, seen: dict, summary: dict, key: Optional[str] = None) -> bool:
     key = key or rec["id"]
-    prior = seen.get("_deliveries", {}).get(a["bundle"] + ":" + key)
+    receipt = a["bundle"] + ":" + key
+    prior = seen.get("_deliveries", {}).get(receipt)
+    noted_before = receipt in seen.get("_creating", {})
+    owed = owed_field(left_out(rec))
+    if prior is None and rec.get("id") and not DRY:
+        # bug-xkni: the create can go through although it fails or the listener is stopped. Noted before it, because an
+        # issue somebody else filed wakes nobody, except after our own failed create of the same report.
+        # The files an earlier attempt's copy came without stay in the note: that attempt may have made the issue.
+        noted = seen.setdefault("_creating", {}).get(receipt)
+        seen["_creating"][receipt] = {**owed_field(noted.get("not_uploaded") if isinstance(noted, dict) else None),
+                                      "t": now(), **owed}
+        save_seen(seen)
     outcome, ref = ("already_filed", prior.get("ref")) if prior is not None else filer.file(a, rec, key, dev, local)
     log("file", key=key, outcome=outcome, ref=ref, tracker=a["tracker"]["kind"], app=a["name"], device=dev["dir"])
     if outcome == "error":
         summary["errors"] += 1
+        if not noted_before and not may_have_made(filer.create_rc):
+            seen.get("_creating", {}).pop(receipt, None)
         pending(entry, {**rec, "id": key}, "tracker", a, dev)
         save_seen(seen)
         return False
@@ -757,28 +860,74 @@ def deliver(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: dic
         summary["filed"] += 1
     if outcome == "seen_again":
         summary["seen_again"] += 1
+    filing = {"filing": prior["filing"]} if prior and prior.get("filing") else {}
+    comment = comment_field(prior)
     if not DRY:
         if rec.get("id"):
-            seen.setdefault("_deliveries", {})[a["bundle"] + ":" + key] = {"ref": ref, "inbox": False}
+            seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": False, **filing, **owed, **comment}
+            seen.get("_creating", {}).pop(receipt, None)
             pending(entry, {**rec, "id": key}, "inbox", a, dev)
             save_seen(seen)  # retain tracker acknowledgement even when the inbox append fails
-        with INBOX.open("a") as f:
-            f.write(json.dumps({"t": now(), "app": a["name"], "bundle": a["bundle"], "repo": a.get("repo"), "device": dev["dir"],
-                                "key": key, "kind": rec.get("kind", "report"), "reported_at": rec.get("reported_at"),
-                                "note": rec.get("note"), "tracker": a["tracker"]["kind"], "ref": ref,
-                                "dir": str(local), **({"seen_again": True} if outcome == "seen_again" else {})},
-                               ensure_ascii=False) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
+        hand_over(a, rec, dev, local, key, ref, {**({"seen_again": True} if outcome == "seen_again" else {}), **filing, **owed})
         if rec.get("id"):
-            seen.setdefault("_deliveries", {})[a["bundle"] + ":" + key] = {"ref": ref, "inbox": True}
-        log("inbox", key=key, app=a["name"], device=dev["dir"], ref=ref)
-        notify(f"{'Seen again' if outcome == 'seen_again' else 'Bug'}: {a['name']}",
-               f"{title_of(rec)} ({dev['type']}) {ref or ''}".strip())
+            seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": True, **owed, **comment}
     entry[keys_field].append(key)
     entry.setdefault("pending", {}).pop(key, None)
     save_seen(seen)
     return True
+
+
+def owed_files(seen: dict, a: dict, key: str) -> dict:
+    """The files this report's CloudKit copy came without and no device pull has brought yet."""
+    return (seen.get("_deliveries", {}).get(a["bundle"] + ":" + key) or {}).get("not_uploaded") or {}
+
+
+def complete(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: dict, seen: dict, summary: dict,
+             key: str) -> None:
+    """bug-b1lc: the device's own copy of a report whose CloudKit copy came incomplete is on the Mac. Says so on the
+    same issue and in one inbox line: the report's ordinary one if that was never written, else one with `completes`.
+    Nothing is filed again. Each try to comment is saved before it is made, so a failing inbox or a full disk can't
+    repeat the comment on every poll."""
+    receipt = a["bundle"] + ":" + key
+    prior, files = seen["_deliveries"][receipt], owed_files(seen, a, key)
+    ref = prior.get("ref")
+    if DRY:
+        print(f"  WOULD COMPLETE {a['name']} / {dev['dir']} {key} on {ref}", flush=True)
+        return
+    filing = {"filing": prior["filing"]} if prior.get("filing") else {}
+    tries = prior.get("comment", 0)
+    try:
+        INBOX.open("a").close()
+        if tries != "done" and tries < COMMENT_TRIES:
+            tries += 1
+            prior["comment"] = tries
+            save_seen(seen)
+            if filer.complete(a, ref, files, dev, local) in (0, 124):  # after a timeout it may be posted
+                prior["comment"] = "done"
+                save_seen(seen)
+            elif tries < COMMENT_TRIES:
+                summary["errors"] += 1
+                pending(entry, {**rec, "id": key}, "tracker", a, dev)
+                save_seen(seen)
+                return
+            else:
+                log("tracker_error", tracker=a["tracker"]["kind"], step="complete", ref=ref,
+                    message=f"no comment after {tries} tries; completed without it")
+        hand_over(a, rec, dev, local, key, ref, {"completes": True} if prior.get("inbox") else filing)
+    except OSError as error:
+        summary["errors"] += 1
+        pending(entry, {**rec, "id": key}, "inbox", a, dev)
+        log("complete_error", key=key, app=a["name"], device=dev["dir"], message=str(error))
+        with contextlib.suppress(OSError):
+            save_seen(seen)
+        return
+    seen["_deliveries"][receipt] = {"ref": ref, "inbox": True}
+    summary["completed"] += 1
+    if key not in entry["keys"]:
+        entry["keys"].append(key)
+    entry.setdefault("pending", {}).pop(key, None)
+    log("completed", key=key, app=a["name"], device=dev["dir"], ref=ref, files=len(files))
+    save_seen(seen)
 
 
 def already_filed(filer: Filer, a: dict, rec: dict, dev: dict, entry: dict, keys_field: str,
@@ -792,6 +941,17 @@ def already_filed(filer: Filer, a: dict, rec: dict, dev: dict, entry: dict, keys
     stop = ("already_filed", prior.get("ref")) if prior is not None else filer.check(a, rec)
     if stop is None or stop[0] == "seen_again":
         return False  # new, or a repeat of a hand-filed issue: either way pull the evidence and deliver
+    receipt = a["bundle"] + ":" + key
+    if (prior is None and stop[0] == "already_filed" and receipt in seen.get("_creating", {})
+            and filer.has_own_marker(a, rec)):
+        # bug-xkni: an issue somebody else filed wakes nobody, except after our own failed create of the same report:
+        # that create may have made it. Keep its receipt; deliver writes the inbox line, which says so.
+        noted = seen["_creating"].pop(receipt)  # a plain time in notes from before bug-b1lc
+        owed = noted.get("not_uploaded") if isinstance(noted, dict) else left_out(rec)
+        seen.setdefault("_deliveries", {})[receipt] = {
+            "ref": stop[1], "inbox": False, "filing": POSSIBLY_OTHERS, **owed_field(owed)}
+        save_seen(seen)
+        return False
     if stop[0] == "error":
         summary["errors"] += 1
         pending(entry, {**rec, "id": key}, "tracker_lookup", a, dev)
@@ -856,7 +1016,7 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
     entry = seen.setdefault(pair, {"since": now()})
     first = "keys" not in entry
     known = set(entry.get("keys", []))
-    fresh = dict((k, r) for k, r in reports if k not in known)
+    fresh = dict((k, r) for k, r in reports if k not in known or owed_files(seen, a, k))
     log("index", reports=len(reports), new=len(fresh), first_contact=first, **ctx)
     if first and not backfill:
         # Baseline only what is already filed (#65): a report the app's own filer never filed is filed now, the
@@ -864,6 +1024,9 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
         unfiled = set()
         app_refs = {}
         for key, rec in reports:
+            if owed_files(seen, a, key):
+                unfiled.add(key)  # filed from an incomplete CloudKit copy: this device has the rest
+                continue
             ref = app_filed_ref(a, rec) if dev.get("type") == "Mac" else None
             if ref:
                 app_refs[key] = (rec, ref)
@@ -891,9 +1054,10 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
     for key, rec in fresh.items():
         summary["new"] += 1
         log("report", key=key, reported_at=rec.get("reported_at"), title=title_of(rec), **ctx)
-        if dev.get("type") == "Mac" and filed_by_app(a, rec, dev, entry, seen, summary, key):
+        owed = owed_files(seen, a, key)
+        if not owed and dev.get("type") == "Mac" and filed_by_app(a, rec, dev, entry, seen, summary, key):
             continue
-        if already_filed(filer, a, rec, dev, entry, "keys", seen, summary, key):
+        if not owed and already_filed(filer, a, rec, dev, entry, "keys", seen, summary, key):
             continue
         folder = folder_of(rec)
         evidence_ok = not folder or copy(dev, a, under_documents(folder), local / folder, locked)
@@ -907,7 +1071,10 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
             log("evidence_pending", key=key, **ctx)
             save_seen(seen)
             continue
-        deliver(filer, a, rec, dev, local, entry, "keys", seen, summary, key)
+        if owed_files(seen, a, key):
+            complete(filer, a, rec, dev, local, entry, seen, summary, key)
+        else:
+            deliver(filer, a, rec, dev, local, entry, "keys", seen, summary, key)
 
 
 def poll_crashes(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer: Filer,
@@ -1274,7 +1441,7 @@ def poll(cfg: dict, backfill: bool) -> dict:
     save_status(health)
     log("poll_start", apps=[a["name"] for a in cfg["apps"]])
     summary = {"devices": 0, "reachable": 0, "new": 0, "crashes": 0, "filed": 0, "seen_again": 0, "would_file": 0,
-               "skipped": 0, "baselined": 0, "errors": 0}
+               "completed": 0, "skipped": 0, "baselined": 0, "errors": 0}
     try:
         seen = load_seen()
         filer = Filer()

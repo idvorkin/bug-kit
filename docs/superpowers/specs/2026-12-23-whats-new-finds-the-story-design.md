@@ -33,8 +33,16 @@ The first of these that applies:
    commit's bead: one line, in the commit's own words. A fix to an old story has to say what changed; the Summary
    would only describe the story again.
 
-One line per story per day stays. On the day a story is built its Summary is kept whatever fixes follow. A second
-separate fix that would be folded away goes under another story that names it, when there is one.
+How these lines are grouped, and which are folded together, is in
+[the later design](2026-12-23-whats-new-rows-design.md#the-parts); a merge's own title gives no line there. Within a
+change, the Summary of a story it builds is kept whatever fixes follow, also over a fix's `Whats-New:` words, which the
+change's row says (bug-qnld).
+
+When changes share a story's one line, a Summary has it before `Whats-New:` words, and those before a commit's own
+title; of two alike, the newer. The other change, whichever came first, goes under another story that names it and has
+no line; with none free it takes the line of a change it comes before in that order, which moves by the same rule, else
+it is folded into the line that is there. A limit: a line is not moved to make room for a change that does not come
+before it, even when that change reaches only that story.
 
 Markdown marks around words (`*Other*`) are left out, since the feed is shown as plain text.
 
@@ -52,7 +60,11 @@ change is then found through its title, message, issue or bead, and the check na
 - It fails when a commit that changes the app needs a line and no commit of the change gives one. The commits left out
   above need none, with two exceptions: a revert, since taking something away can be seen too, and a title about tests
   that only a bead ties to a story, since the title may be wrong. Merges, the gate's `no-mistakes(...)` commits and
-  Status notes need none either.
+  Status notes need none either, but a merge with a story number in its own title does when nothing it brought gives a
+  line.
+- When no commit of a change to the app gives a line, a commit with words in a `Whats-New:` line fails the check too,
+  whatever its type or story, a merge or an empty commit as well (bug-f3uz). Only the gate's own commits are left out of
+  this.
 - `Whats-New: none` in any commit of the change answers for it. An empty commit can say it, so nothing is rewritten.
 - It has three answers: fine, would go unmentioned, can't tell. The app decides what "can't tell" means for it.
 

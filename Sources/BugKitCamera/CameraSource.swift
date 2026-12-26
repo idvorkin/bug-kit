@@ -1,4 +1,4 @@
-// The camera feed both Mac apps had copied (story 080): Magic Monitor wrote it, hand-control copied it. What differs
+// The camera feed both Mac apps had copied (story 080): Magic Monitor wrote it, Hand Control copied it. What differs
 // between them is a parameter: the session queue's name, the callbacks, the session log and the os_log category, and
 // which cameras the list hides.
 
@@ -301,7 +301,7 @@
         "frameRateRanges": format.videoSupportedFrameRateRanges.map { [$0.minFrameRate, $0.maxFrameRate] },
       ]
       #if os(macOS)
-        // A MacBook's camera with the lid closed is suspended and delivers nothing (hand-control's story 031).
+        // A MacBook's camera with the lid closed is suspended and delivers nothing (Hand Control's story 031).
         fields["suspended"] = device.isSuspended
       #endif
       options.event("camera.format", fields)

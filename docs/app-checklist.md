@@ -7,7 +7,7 @@ stays short and the detail lives in one place. Link this page from each app's AG
 
 | Item | Done when | How |
 |---|---|---|
-| Report a problem | iOS: a shake (also over sheets and alerts), ⌘I on a hardware keyboard and a 🐞 button each open the report dialog. macOS: the app's own report action saves through `BugReportWriter` | iOS: [Quick start](../README.md#quick-start), `.bugReporting(reporter)` on the root view and `BugReportButton` in a toolbar. macOS: [macOS storage](integration.md#macos-storage-and-command-line-tools) |
+| Report a problem | iOS: a shake (also over sheets and alerts), ⌘I on a hardware keyboard and a 🐞 button each open the report dialog. macOS: the app's own report action saves through `BugReportWriter.saveChecked` | iOS: [Quick start](../README.md#quick-start), `.bugReporting(reporter)` on the root view and `BugReportButton` in a toolbar. macOS: [a sheet of your own](integration.md#a-sheet-of-your-own), [macOS storage](integration.md#macos-storage-and-command-line-tools) |
 | Rich diagnostics | iOS: reports carry interaction breadcrumbs and the accessibility snapshot, and the main controls have stable `.accessibilityIdentifier`s. macOS and watchOS have no reporter UI to capture from | [UI diagnostics](integration.md#interaction-and-accessibility-diagnostics) |
 | Private text | An app showing transcripts or other private text turns off screenshots, rich diagnostics and dictation | [Private-text apps](integration.md#private-text-apps) |
 | Session log | One `SessionLog` per launch; the report names its position; old logs pruned at launch | [Integration](integration.md), [logging conventions](ops/logging.md) |
@@ -16,7 +16,8 @@ stays short and the detail lives in one place. Link this page from each app's AG
 | About and version | A Settings row opens `BugKitAboutLink`: version, build and the commit linked to GitHub | [About / version in Settings](integration.md#about--version-in-settings) |
 | CloudKit delivery | Opt-in, the shared container entitled, `prepare(documents:)` before showing the reporter, `start()` at launch and foreground | [Private CloudKit delivery](integration.md#private-cloudkit-delivery) |
 | Watch | A watch app saves reports with `WatchBugReportView` and has its own `apps.json` entry | [watchOS reporting](integration.md#watchos-reporting) |
-| BugKit pin | An exact BugKit tag, never `main`, bumped once per train | [Each app's agent](integration.md#each-apps-agent); trains are in mac-driver's `docs/rollout-trains.md` |
+| Data survives a reinstall | On by default: deleting the app, installing it again and opening it brings back everything that existed only on the device, without a tap | [Keeping people's data](principles.md#keeping-peoples-data) |
+| BugKit pin | An exact BugKit tag, never `main`, bumped once per train | [Each app's agent](integration.md#each-apps-agent) |
 
 ## Around the app
 

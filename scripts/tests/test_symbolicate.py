@@ -9,15 +9,15 @@ SCRIPT = Path(__file__).resolve().parents[1] / "symbolicate.sh"
 SOURCE = "#include <stdlib.h>\nvoid boom_here(void) { abort(); }\nint main(void) { boom_here(); return 0; }\n"
 
 
-def build(tmp: Path):
+def build(tmp: Path, name="Crashy"):
     (tmp / "crashy.c").write_text(SOURCE)
     subprocess.run(["clang", "-g", "-arch", "arm64", "-c", "crashy.c", "-o", "crashy.o"], cwd=tmp, check=True)
-    subprocess.run(["clang", "-arch", "arm64", "crashy.o", "-o", "Crashy"], cwd=tmp, check=True)
-    subprocess.run(["dsymutil", "Crashy", "-o", "Crashy.dSYM"], cwd=tmp, check=True, capture_output=True)
+    subprocess.run(["clang", "-arch", "arm64", "crashy.o", "-o", name], cwd=tmp, check=True)
+    subprocess.run(["dsymutil", name, "-o", f"{name}.dSYM"], cwd=tmp, check=True, capture_output=True)
     uuid = re.search(r"UUID: (\S+)", subprocess.run(
-        ["dwarfdump", "--uuid", "Crashy.dSYM"], cwd=tmp, capture_output=True, text=True).stdout).group(1)
+        ["dwarfdump", "--uuid", f"{name}.dSYM"], cwd=tmp, capture_output=True, text=True).stdout).group(1)
     addr = next(int(line.split()[0], 16) for line in subprocess.run(
-        ["nm", "Crashy"], cwd=tmp, capture_output=True, text=True).stdout.splitlines() if line.endswith("_boom_here"))
+        ["nm", name], cwd=tmp, capture_output=True, text=True).stdout.splitlines() if line.endswith("_boom_here"))
     return uuid, addr - 0x100000000
 
 
@@ -41,6 +41,18 @@ def test_app_frames_get_symbols_and_system_frames_say_so(tmp_path):
     assert "cause: exception 10 signal 6 reason abort" in out.stdout
     assert re.search(r"Crashy\s+boom_here", out.stdout), out.stdout
     assert "libsystem_c.dylib  +123 (system)" in out.stdout
+
+
+def test_an_app_name_with_a_space_still_gets_symbols(tmp_path):
+    uuid, offset = build(tmp_path, "My App")
+    frame = {"binaryName": "My App", "binaryUUID": uuid.lower(), "address": 1, "offsetIntoBinaryTextSegment": offset + 4,
+             "subFrames": [{"binaryName": "My App", "binaryUUID": "OTHER-BUILD", "address": 2,
+                            "offsetIntoBinaryTextSegment": 7}]}
+    out = subprocess.run([str(SCRIPT), str(payload(tmp_path, frame)), str(tmp_path)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert "cause: exception 10 signal 6 reason abort" in out.stdout
+    assert re.search(r"My App\s+boom_here", out.stdout), out.stdout
+    assert "My App  +7 (no dSYM for this build: OTHER-BUILD)" in out.stdout
 
 
 def test_a_dsym_from_another_build_is_not_used(tmp_path):
