@@ -55,6 +55,12 @@ Part of the [BugKit stories](README.md).
   - bug-s5l: for a beads tracker, the `bug-id:` marker is looked up (`bd list --all --desc-contains`) before
     `bd create`, and a bead filed this poll is remembered. Verified on the host by the `test_beads_*` pytest tests
     (fake `bd`); a real beads repo has not run it yet.
+  - bug-xkni: a report whose create went through without answering still reaches the inbox, once. Verified on the host
+    by `test_a_create_that_times_out_after_making_the_issue_still_reaches_the_inbox_once` and the tests after it (fake
+    `gh` and `bd`); not yet seen with a real tracker.
+  - bug-b1lc: the device pull after an incomplete iCloud copy completes the same issue; see "a report too big for
+    iCloud goes without its biggest files" below, with its tests.
+- **Issues:** bug-b1lc
 
 #### Use Case:
 - **As a** developer with devices near the Mac
@@ -95,6 +101,13 @@ Part of the [BugKit stories](README.md).
 - **When:** the listener polls
 - **Then:** no second bead is created, the report is marked filed with that bead's id, and a failed lookup files
   nothing (`tracker_error`) and leaves the report for the next poll
+
+- **Scenario:** The create went through, but the listener never heard (an error, a timeout, or it was stopped while filing)
+- **Given:** the issue or bead exists with the report's `bug-id:` marker, and no inbox line was written for it
+- **When:** the listener polls again
+- **Then:** nothing is created again, and the report gets its one inbox line and notification, naming that issue
+  and saying "filed, possibly by someone else"; an issue somebody else filed wakes nobody, except after our own failed
+  create of the same report
 
 ---
 
@@ -155,7 +168,7 @@ Part of the [BugKit stories](README.md).
 ### User Story 023:
 
 - **Summary:** The listener's own log answers "did it run, and what did it see" (technical)
-- **From:** the log-before-theorizing feedback (2026-10-09, "logs on everything")
+- **From:** the log-before-theorizing feedback
 - **Status:** `listener.log` JSON Lines. Verified on the host by `test_index_tolerates_broken_lines_and_keeps_u2028`, and in the dry runs.
 
 #### Use Case:
@@ -253,7 +266,7 @@ Part of the [BugKit stories](README.md).
 ### User Story 028:
 
 - **Summary:** A build that signs with an App Store Connect key goes ahead on a locked Mac
-- **From:** Igor, 2026-11-30/12-01 ("Let's figure out how to get lock screen signing working"), after builds for the Cockpit's /builds page waited all day on a locked Mac; bug-kit #53 for why locked builds were stopped
+- **From:** builds for the Cockpit's /builds page waited on a locked Mac; bug-kit #53 for why locked builds were stopped
 - **Status:** Host tests (`scripts/tests/test_signing_guard.py`, fake ioreg and build) cover a keyed build on a locked Mac, an incomplete or unreadable key, and a keyed build that still loses the account. Proved on the real Mac 2026-12-01: a keyed development export succeeded with the screen locked, and Xcode's account was still there after the unlock.
 
 **As** the person who leaves the Mac locked while agents keep building, **I want** a build that signs with an App Store Connect key to go ahead while the screen is locked, **so that** new builds reach my devices without me unlocking the Mac.
@@ -279,11 +292,11 @@ Part of the [BugKit stories](README.md).
 ### User Story 029:
 
 - **Summary:** Every signing build uses the App Store Connect key when the Mac has one, so no device build depends on Xcode's Apple ID
-- **From:** Igor, 2026-12-14 ("just use the OTA path and be done"): on his Mac, Xcode's account kept being wiped, by
-  locked-screen provisioning builds (#50, #53) and because the Mac stopped saving app preferences on 12-02. Only
+- **From:** on one Mac, Xcode's account kept being wiped, by
+  locked-screen provisioning builds (#50, #53) and because the Mac stopped saving app preferences. Only
   `ota` and `testflight` carried the key, so cable and network installs still needed the account. Bead bug-cna.
 - **Status:** Host tests (`scripts/tests/test_signing_guard.py`, `scripts/tests/test_deploy_all.py`, fake ioreg,
-  caffeinate, build and guard). Probed on the real Mac before the change, 2026-12-14: an incremental Context Grabber
+  caffeinate, build and guard). Probed on the real Mac before the change, 2026-12-14: an incremental app
   build for the iPad, carrying the key and run through the guard, succeeded with Xcode's account list empty. Its
   cached profiles already covered the iPad, so it signed without contacting the portal, and the unified log showed
   no read of Xcode's account or the data-protection keychain.
@@ -322,7 +335,7 @@ never stops on a missing account.
 ### User Story 048:
 
 - **Summary:** One copy of the release scripts publishes any app over the air, with a build number every build carries
-- **From:** Igor, 2026-12-02 ("Do them all", recommendation S3 on Larry's shared-code page: the apps each had their own
+- **From:** recommendation S3 of the shared-code list (the apps each had their own
   asc-key, stamp-build-number, check-build-numbers and ota scripts; Magic Monitor and Audio Debugger were stuck at
   build 1); the gotchas that hit on 2026-12-01: a stale SwiftPM checkout's signing guard (EA bead ea-d72), a copy hung
   on a Tailscale SSH check, macOS's bash 3.2 silently loading no key
@@ -333,6 +346,9 @@ never stops on a missing account.
     launches, each have a time limit (`scripts/bounded.sh`), because they run while the Mac-wide build or signing lock
     is held. Verified on the host by `test_ota_build_a_hanging_*` and `Tests/scripts/test_deploy_all.py`'s
     `test_*_that_hangs_*` (fakes that sleep). Not yet seen on a real stalled device.
+  - bug-px4n: `deploy-all.sh` installs nothing when the checkout changed after it read the commit. Verified on the
+    host by `Tests/scripts/test_deploy_all.py`'s `test_a_checkout_that_changes_*` (a real git checkout, fake build tools).
+    Not yet run against a real app.
 
 **As** the person who installs every app from the builds page, **I want** each app's `just ota` to be the same
 shared script and every build to carry the commit count as its build number, **so that** any app publishes the same
@@ -350,6 +366,13 @@ way, on a locked Mac, and a newer build always shows a bigger number.
   another commit
 - **When:** `ota-build.sh` runs
 - **Then:** it stops before copying anything and says why (65, 78 or 1)
+
+- **Given:** `deploy-all.sh` holds the signing lock and has read the commit, and before its build ends the
+  app's checkout is pulled, switched to another branch, or a tracked file in it is edited
+- **When:** it is about to build, or the build has ended
+- **Then:** it installs nothing, says the checkout changed and to deploy again, and exits 65, so the app on a device is
+  always the commit it names. Edits made before that are built as before and marked `-dirty`; a new untracked file
+  and a project file `xcodegen` rewrites do not count as a change
 
 - **Given:** the copy to the builds host hangs (a pending Tailscale SSH check)
 - **When:** the time limit passes
@@ -378,7 +401,7 @@ way, on a locked Mac, and a newer build always shows a bigger number.
 ### User Story 049:
 
 - **Summary:** Each app's pull-logs and bugs monitor are one line calling BugKit's shared scripts
-- **From:** Igor, 2026-12-02 ("Do them all", recommendation S7 on Larry's shared-code page): Context Grabber, Exercise
+- **From:** recommendation S7 of the shared-code list: Context Grabber, Exercise
   Analyzer, the voice keyboard and Think a Card each pulled logs with their own script, and only Exercise Analyzer
   had the listener-era monitor
 - **Status:** Host tests (`scripts/tests/test_pull_reports.py` for `--roles` and `--dest`,
@@ -420,7 +443,7 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Given:** the inbox file is shortened, replaced or rewritten, while the monitor runs or between two runs (bug-5mh)
 - **When:** the monitor next looks at it
 - **Then:** every report whose id it does not remember is shown once, wherever its line is in the file, and remembered
-  ids are not shown again (Larry, 2026-12-03). The id is the bundle (or the app, when there is no bundle) and the key,
+  ids are not shown again. The id is the bundle (or the app, when there is no bundle) and the key,
   as in the listener's delivery index; a line with no key is known by its content. Two reports with the same text
   and different ids are both shown. It remembers the last 500 lines read, of any app, so a report older than that can
   be shown again after the file is rewritten; missing one is worse than repeating one
@@ -485,12 +508,73 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 
 ---
 
+### Cloud delivery: a report too big for iCloud goes without its biggest files
+
+- **Summary:** A report over the upload limit still reaches the Mac by itself, says what is missing, and the next
+  device pull completes the same issue
+- **From:** the bug-kit review of 2026-12-23 (a report over 20 MB waited for a cable, and nothing said so); decided the
+  same day
+- **Issues:** bug-b1lc, bug-3b23
+- **Status:** `CloudReportPayload.capture` and the listener's `complete`, verified on the host by
+  `CloudDeliveryTrimTests` and by the listener tests from
+  `test_an_incomplete_cloud_report_names_what_is_missing` on. A real upload and a real device pull have not been seen
+  yet.
+
+#### Use Case:
+- **As the** person who reports a problem away from the Mac
+- **I want** a report with a long video or log to arrive anyway, without the biggest files
+- **so that** the fix can start, and nothing is lost when the device is next in reach
+
+#### Acceptance Criteria:
+- **Scenario:** Too big
+- **Given:** a saved report with more than 20 MB of evidence, or more than 100 files
+- **When:** it is uploaded
+- **Then:**
+  - it goes without its biggest files, as few as bring it under the limit;
+  - it names each file left out and how big it is, and so do the issue and the inbox line;
+  - the issue says these files are still on the device and may come with a later pull, so a fixer can wait or pull;
+  - the note, the context and the state files (`report.json`, `state.json`, `interactions.jsonl`,
+    `accessibility.json`) always go;
+  - the report on the device is unchanged and complete, and is not pruned after 30 days as a whole uploaded one is.
+
+- **Scenario:** The session log is the problem
+- **Given:** leaving out every other file is not enough, or the log is over the limit with only the state files
+- **When:** the report is uploaded
+- **Then:** the end of the log goes, from the start of a line, as much as fits beside the small files; the report says
+  how big the whole log is and how much of its end came.
+
+- **Scenario:** The device is in reach again
+- **Given:** the listener filed the incomplete copy from iCloud
+- **When:** it next pulls that device, over the cable or the network, even if it never met the device before, or met it
+  before the iCloud copy came
+- **Then:**
+  - the whole report is copied to the Mac;
+  - the same issue gets one comment naming the files that came, and the inbox one line with `completes: true`;
+  - when the report's ordinary inbox line was never written (the create timed out, or the inbox or the iCloud copy
+    failed), that line and its notification come instead;
+  - no second issue is filed, and later polls do nothing more;
+  - when a file can't be copied, the comment fails or the inbox can't be written, the next poll tries again; a comment
+    is tried at most 10 times, and one that was posted is not posted again because the inbox failed.
+
+- **Scenario:** What can't be left out is too big
+- **Given:** a report whose state files alone are over the limit
+- **Then:** it is skipped as `too_large` and waits on the device for a pull.
+
+- **Scenario:** Given up on before uploads left files out (bug-3b23)
+- **Given:** a report an older build skipped as `too_large`, still on the device
+- **When:** the app next sends its reports
+- **Then:** it is tried once more, without its biggest files, and filed like any other; a report the Mac already has is
+  not filed twice
+- **And:** when that try fails, for whatever reason, it is the last one: later launches don't ask iCloud for it
+
+---
+
 ### Fewer releases, and one move for every app
 
 - **Summary:** Scripts run from one place, tags come at most daily and only for library changes, and one command moves
   every app onto a release (technical)
 - **From:** the bug-kit review of 2026-12-14, finding 7 (fifteen tags in nine days, four with no library change;
-  seven apps on five pins), approved by Igor the same day. Spec:
+  seven apps on five pins). Spec:
   [2026-12-14-release-churn-design.md](../superpowers/specs/2026-12-14-release-churn-design.md); the policy is in
   [docs/ops/releasing.md](../ops/releasing.md).
 - **Issues:** bug-unc

@@ -61,6 +61,14 @@ private struct CloudFixture {
       screen: "home", note: "fixture note", screenshot: "bugs/sample/screen.png",
       folder: "bugs/sample", files: ["bugs/sample/interactions.jsonl"])
   }
+  /// A report whose state file, never left out of an upload, is over the byte limit by itself.
+  func unstageable() throws -> BugReport {
+    var report = try report(); report.files = ["bugs/sample/state.json"]
+    let url = documents.appendingPathComponent("bugs/sample/state.json")
+    FileManager.default.createFile(atPath: url.path, contents: nil)
+    let handle = try FileHandle(forWritingTo: url); try handle.truncate(atOffset: 21_000_000); try handle.close()
+    return report
+  }
   func clean() { try? FileManager.default.removeItem(at: root) }
 }
 
@@ -493,7 +501,7 @@ private extension CloudFixture {
   let events = CloudEvents()
   let queue = CloudReportOutbox(store: f.store, root: f.outboxRoot, transport: transport, logger: events.logger)
   #expect(try await queue.flush() == 0)  // opted in before the report
-  var huge = try f.report(); huge.files = (0...100).map { "bugs/sample/part-\($0).bin" }  // 101 > 100 attachments
+  let huge = try f.unstageable()
   try f.store.append(huge)
   #expect(try await queue.flush() == 0)
   let marker = f.outboxRoot.appendingPathComponent("skipped/\(huge.id.uuidString).json")
@@ -529,16 +537,13 @@ private extension CloudFixture {
   #expect(!events.all.contains { $0.0 == "bug_delivery_pending" })
 }
 
-@Test func evidenceOverTheByteBudgetIsSkippedAsTooLarge() async throws {
+@Test func evidenceOverTheByteBudgetThatIsNeverLeftOutIsSkippedAsTooLarge() async throws {
   // docs/integration.md: at most 20 MB of evidence per report. A sparse file keeps the test cheap.
   let f = CloudFixture(); defer { f.clean() }
   let transport = FakeCloudTransport()
   let queue = f.outbox(transport)
   #expect(try await queue.flush() == 0)
-  var big = try f.report(); big.files = ["bugs/sample/big.bin"]
-  let url = f.documents.appendingPathComponent("bugs/sample/big.bin")
-  FileManager.default.createFile(atPath: url.path, contents: nil)
-  let handle = try FileHandle(forWritingTo: url); try handle.truncate(atOffset: 21_000_000); try handle.close()
+  let big = try f.unstageable()
   try f.store.append(big)
   #expect(try await queue.flush() == 0)
   let marker = f.outboxRoot.appendingPathComponent("skipped/\(big.id.uuidString).json")
@@ -560,9 +565,10 @@ private extension CloudFixture {
   let huge = await writer.save(
     note: "huge", screen: "home", context: [:], screenshotPNG: nil, log: nil,
     extraFiles: { folder in
-      try (0...100).map { i in
-        let name = "part-\(i).bin"; try Data("x".utf8).write(to: folder.appendingPathComponent(name)); return name
-      }
+      let url = folder.appendingPathComponent("state.json")  // never left out, so the report can never go
+      FileManager.default.createFile(atPath: url.path, contents: nil)
+      let handle = try FileHandle(forWritingTo: url); try handle.truncate(atOffset: 21_000_000); try handle.close()
+      return ["state.json"]
     })
   let missing = await writer.save(
     note: "missing", screen: "home", context: [:], screenshotPNG: nil, log: nil,

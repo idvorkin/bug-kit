@@ -185,12 +185,14 @@ Part of the [BugKit stories](README.md).
 
 - **Summary:** A crash comes back with the logs (technical)
 - **From:** EA story 036, #87; CG story 144, 509da33
-- **Issues:** #131
+- **Issues:** #131, bug-kn75
 - **Status:**
   - `CrashReports`. The announce-once is verified on the host by `crashFilesAreAnnouncedOnceThenRenamed`.
   - The MetricKit subscriber and the signal and exception handlers are verified by typecheck and build.
   - `scripts/symbolicate.sh` (EA's, generalized). It is verified on the host by `scripts/tests/test_symbolicate.py`
     against a real arm64 binary and its dSYM. That test found that the older `atos -l 0x0` recipe never resolved.
+  - bug-kn75: an app whose binary name has a space gets its symbols too, verified on the host by
+    `test_an_app_name_with_a_space_still_gets_symbols`.
   - A real crash in a BugKit app is still to come.
   - On the simulator a crash ends at its file, with no system report and so no Mac "quit unexpectedly" dialog (#131).
     The host keeps the system report, verified by `aHostCrashStillReachesTheSystemReport`; the simulator side is
@@ -264,7 +266,7 @@ Part of the [BugKit stories](README.md).
 
 - **Summary:** The app reports by itself when its own check says something went wrong (technical)
 - **From:** CG's diagnostics gist (`docs/DEBUGGING.md:12,21-22`: a call that went wrong uploads its log as a secret
-  gist). Igor decided on 2026-10-10 to replace gist delivery with an automatic report that the listener picks up.
+  gist). An automatic report that the listener picks up replaces gist delivery.
 - **Status:**
   - `BugAutoReporter`, with `BugReporter.autoReport` on iOS. On the host, `AutoReportTests` (5) verify:
     - the report's line, folder, files and event;
@@ -304,8 +306,7 @@ Part of the [BugKit stories](README.md).
 ### User Story 019:
 
 - **Summary:** An error shown to the person files a report by itself
-- **From:** context-grabber#876: Igor had to copy a share sheet's dictation error and file it by hand ("Failures
-  anywhere should auto log bugs"). Igor decided on 2026-11-14 (#119): every error shown on screen files a report by
+- **From:** CG #876: a share sheet's dictation error had to be copied and filed by hand. Since #119, every error shown on screen files a report by
   itself, at most once per context every 10 minutes, and an app can opt a context out.
 - **Issues:** #119; bug-e83 (the take moved the extension's index aside without the index lock, so a report the
   extension was appending at that moment could be lost)
@@ -366,7 +367,7 @@ Given a MetricKit hang whose termination reason contains LF or CRLF, symbolicati
 
 - **Summary:** A report goes from the device 30 days after iCloud confirmed it; the Mac lists only new uploads (technical)
 - **From:** the bug-kit review of 2026-12-14, finding 9 (nothing but unreferenced logs was ever pruned, and the Mac's
-  reader listed every record ever uploaded every five minutes), approved by Igor the same day. Spec:
+  reader listed every record ever uploaded every five minutes). Spec:
   [2026-12-14-report-retention-design.md](../superpowers/specs/2026-12-14-report-retention-design.md).
 - **Issues:** bug-4w0; bug-3zg (the prune's rewrite of the index locked against its own process only, so an
   extension's report appended meanwhile could be lost)

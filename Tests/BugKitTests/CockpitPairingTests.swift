@@ -41,13 +41,13 @@ private let started = """
   """
 private let pending = #"{"state": "pending", "code": "MZQP", "expires_at": "2026-11-24T18:05:00.000000+00:00"}"#
 private let approved = """
-  {"state": "approved", "key_id": "app_0123", "key": "ak_s3cret-key", "app": "exercise-analyzer",
+  {"state": "approved", "key_id": "app_0123", "key": "ak_s3cret-key", "app": "example-app",
    "name": "iPhone18,1 7F3A", "scopes": ["ledger:write"], "expires_at": "2026-12-01T18:00:00.000000+00:00",
    "hard_expires_at": "2027-02-22T18:00:00.000000+00:00", "services": {"ledger": "https://box.example:8451"}}
   """
 
 private let request = CockpitPairingRequest(
-  app: "exercise-analyzer", appLabel: "Exercise Analyzer", scopes: ["ledger:write"], appVersion: "2.0.0 (3675)",
+  app: "example-app", appLabel: "Example App", scopes: ["ledger:write"], appVersion: "2.0.0 (3675)",
   platform: .iOS)
 
 /// When the request starts; it lapses five minutes later, at 18:05.
@@ -56,16 +56,37 @@ private let morning = Date(timeIntervalSince1970: 1_795_543_200)  // 2026-11-24T
 @MainActor
 private func pairing(
   _ stub: StubCockpit, devices: MemoryCockpitDeviceStore = MemoryCockpitDeviceStore(),
-  keys: MemoryCockpitKeyStore = MemoryCockpitKeyStore(), clock: Clock = Clock()
+  keys: MemoryCockpitKeyStore = MemoryCockpitKeyStore(), clock: Clock = Clock(),
+  sleep: ((TimeInterval) async throws -> Void)? = nil
 ) -> CockpitPairing {
   CockpitPairing(
     request: request, devices: devices, keys: keys, client: CockpitPairingClient(transport: stub.transport),
-    defaultLabel: { "iPhone18,1" }, now: { clock.now }, sleep: { clock.now += $0 })
+    defaultLabel: { "iPhone18,1" }, now: { clock.now }, sleep: sleep ?? { clock.now += $0 })
 }
 
 /// A clock the flow's sleeps move forward, so a test never waits.
 private final class Clock: @unchecked Sendable {
   var now = morning
+}
+
+/// A real sleep of ten seconds, to see whether it is cut short.
+@MainActor private final class Nap {
+  private(set) var cutShort = false
+  private var asleep = false
+
+  func sleep(_: TimeInterval) async throws {
+    asleep = true
+    do {
+      try await Task.sleep(nanoseconds: 10_000_000_000)
+    } catch {
+      cutShort = true
+      throw error
+    }
+  }
+
+  func begun() async {
+    while !asleep { await Task.yield() }
+  }
 }
 
 @Suite struct CockpitDeviceTests {
@@ -83,7 +104,7 @@ private final class Clock: @unchecked Sendable {
     // The other app's add lands between this one's read and its add: the add refuses, and this app reads the
     // winner instead of writing over it.
     let shared = MemoryCockpitDeviceStore()
-    let winner = CockpitDevice(deviceID: UUID().uuidString, label: "Igor's iPhone", cockpit: nil)
+    let winner = CockpitDevice(deviceID: UUID().uuidString, label: "Example iPhone", cockpit: nil)
     shared.beforeNextInsert = { shared.stored = winner }
     #expect(try shared.identity(defaultLabel: { "iPhone18,1" }) == winner)
     #expect(shared.stored == winner)
@@ -92,9 +113,9 @@ private final class Clock: @unchecked Sendable {
   @Test func renamingKeepsTheID() throws {
     let shared = MemoryCockpitDeviceStore()
     let made = try shared.identity(defaultLabel: { "iPhone18,1" })
-    let renamed = try shared.rename(to: "  Igor's iPhone 17 Pro ")
+    let renamed = try shared.rename(to: "  Example iPhone 2 ")
     #expect(renamed.deviceID == made.deviceID)
-    #expect(renamed.label == "Igor's iPhone 17 Pro")
+    #expect(renamed.label == "Example iPhone 2")
     #expect(shared.stored == renamed)
   }
 
@@ -113,10 +134,10 @@ private final class Clock: @unchecked Sendable {
   }
 
   @Test func itRoundTripsWithTheAgreedNames() throws {
-    let device = CockpitDevice(deviceID: "D1", label: "Igor's iPad", cockpit: cockpit)
+    let device = CockpitDevice(deviceID: "D1", label: "Example iPad", cockpit: cockpit)
     let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(device)) as? [String: Any])
     #expect(json["device_id"] as? String == "D1")
-    #expect(json["label"] as? String == "Igor's iPad")
+    #expect(json["label"] as? String == "Example iPad")
     #expect(try JSONDecoder().decode(CockpitDevice.self, from: JSONEncoder().encode(device)) == device)
   }
 }
@@ -125,7 +146,7 @@ private final class Clock: @unchecked Sendable {
   @Test func startSendsEveryAgreedField() async throws {
     let stub = StubCockpit()
     stub.replies = [(201, started)]
-    let device = CockpitDevice(deviceID: "D1", label: "Igor's iPhone 17 Pro", cockpit: nil)
+    let device = CockpitDevice(deviceID: "D1", label: "Example iPhone 2", cockpit: nil)
     let start = try await CockpitPairingClient(transport: stub.transport).start(request, device: device, at: cockpit)
 
     let sent = stub.requests[0]
@@ -133,10 +154,10 @@ private final class Clock: @unchecked Sendable {
     #expect(sent.url == URL(string: "https://box.example:8456/pair/start"))
     #expect(sent.value(forHTTPHeaderField: "Content-Type") == "application/json")
     let body = try stub.sent(0)
-    #expect(body["app"] as? String == "exercise-analyzer")
-    #expect(body["app_label"] as? String == "Exercise Analyzer")
+    #expect(body["app"] as? String == "example-app")
+    #expect(body["app_label"] as? String == "Example App")
     #expect(body["device_id"] as? String == "D1")
-    #expect(body["device"] as? String == "Igor's iPhone 17 Pro")
+    #expect(body["device"] as? String == "Example iPhone 2")
     #expect(body["platform"] as? String == "iOS")
     #expect(body["scopes"] as? [String] == ["ledger:write"])
     #expect(body["app_version"] as? String == "2.0.0 (3675)")
@@ -245,7 +266,7 @@ private func dumped(_ value: some Any) -> String {
     let key = try await flow.pair(cockpit: cockpit) { codes.append($0) }
 
     #expect(codes == ["MZQP"])
-    #expect(keys.load(app: "exercise-analyzer") == key)
+    #expect(keys.load(app: "example-app") == key)
     #expect(devices.load()?.cockpit == cockpit, "the next app needs nothing typed")
     #expect(stub.requests.count == 4)
     #expect(flow.status(now: morning) == .paired(until: key.hardExpiresAt))
@@ -255,11 +276,11 @@ private func dumped(_ value: some Any) -> String {
     let stub = StubCockpit()
     stub.replies = [(201, started), (200, approved)]
     let devices = MemoryCockpitDeviceStore(
-      CockpitDevice(deviceID: "D1", label: "Igor's iPhone", cockpit: cockpit))
+      CockpitDevice(deviceID: "D1", label: "Example iPhone", cockpit: cockpit))
     _ = try await pairing(stub, devices: devices).pair(cockpit: nil) { _ in }
     #expect(stub.requests[0].url == URL(string: "https://box.example:8456/pair/start"))
     #expect(try stub.sent(0)["device_id"] as? String == "D1")
-    #expect(try stub.sent(0)["device"] as? String == "Igor's iPhone")
+    #expect(try stub.sent(0)["device"] as? String == "Example iPhone")
   }
 
   @Test func noAddressAnywhereSaysSo() async {
@@ -281,7 +302,7 @@ private func dumped(_ value: some Any) -> String {
     #expect(devices.load()?.cockpit == nil)
 
     let shared = StubCockpit()
-    let sharedHTTP = MemoryCockpitDeviceStore(CockpitDevice(deviceID: "D1", label: "Igor's iPhone", cockpit: http))
+    let sharedHTTP = MemoryCockpitDeviceStore(CockpitDevice(deviceID: "D1", label: "Example iPhone", cockpit: http))
     await #expect(throws: CockpitPairingError.notHTTPS) {
       _ = try await pairing(shared, devices: sharedHTTP).pair(cockpit: nil) { _ in }
     }
@@ -304,17 +325,146 @@ private func dumped(_ value: some Any) -> String {
     await #expect(throws: CockpitPairingError.denied) {
       _ = try await pairing(stub, keys: keys).pair(cockpit: cockpit) { _ in }
     }
-    #expect(keys.load(app: "exercise-analyzer") == nil)
+    #expect(keys.load(app: "example-app") == nil)
   }
 
-  @Test func itStopsPollingWhenTheRequestLapses() async {
+  /// Approved at 18:04 while iOS had the app suspended; it wakes at 18:09. The Cockpit keeps an approved key ready for
+  /// ten minutes, so the first poll after the wake gets it.
+  @Test func aKeyApprovedWhileTheAppSleptIsFetchedOnTheWayBack() async throws {
     let stub = StubCockpit()
-    stub.replies = [(201, started), (202, pending)]
+    stub.replies = [(201, started), (200, approved)]
+    let keys = MemoryCockpitKeyStore()
+    let clock = Clock()
+    let key = try await pairing(stub, keys: keys, clock: clock, sleep: { _ in clock.now += 9 * 60 })
+      .pair(cockpit: cockpit) { _ in }
+    #expect(keys.load(app: request.app) == key)
+    #expect(stub.requests.count == 2)
+  }
+
+  @Test func theFirstPollAfterTheWakeMayFail() async throws {
+    // The network comes back a moment after the app does.
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (200, approved)]
+    let clock = Clock()
+    var naps = 0
+    let flow = pairing(
+      stub, clock: clock,
+      sleep: { _ in
+        naps += 1
+        clock.now += naps == 1 ? 9 * 60 : 2
+        stub.failure = naps == 1 ? URLError(.networkConnectionLost) : nil
+      })
+    #expect(try await flow.pair(cockpit: cockpit) { _ in }.keyID == "app_0123")
+  }
+
+  @Test func aRequestTheCockpitStillHoldsOpenIsWaitedFor() async throws {
+    // 18:06, past the start's time: the answer carries a new one, so the request is open.
+    let stub = StubCockpit()
+    let later = pending.replacingOccurrences(of: "18:05", with: "18:14")
+    stub.replies = [(201, started), (202, later), (202, later), (200, approved)]
+    let clock = Clock()
+    let flow = pairing(stub, clock: clock, sleep: { _ in clock.now += 6 * 60 })
+    #expect(try await flow.pair(cockpit: cockpit) { _ in }.keyID == "app_0123")
+  }
+
+  @Test func theCockpitsExpiredEndsIt() async {
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (202, pending), (410, #"{"error": "expired"}"#)]
     await #expect(throws: CockpitPairingError.expired) {
       _ = try await pairing(stub).pair(cockpit: cockpit) { _ in }
     }
-    // 5 minutes at one poll every 2 seconds: about 150 polls, never more.
-    #expect(stub.requests.count <= 152)
+    #expect(stub.requests.count == 3)
+  }
+
+  @Test func aRequestTheCockpitNoLongerHasEndsTheWait() async {
+    // The poll that carried the key was cut off by the suspension. The Cockpit hands a key over once, so the next poll
+    // gets a 404, and the app has to start again.
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (404, #"{"error": "unknown"}"#)]
+    let clock = Clock()
+    var naps = 0
+    let flow = pairing(
+      stub, clock: clock,
+      sleep: {
+        naps += 1
+        clock.now += $0
+        stub.failure = naps == 1 ? URLError(.networkConnectionLost) : nil
+      })
+    await #expect(throws: CockpitPairingError.unknown) { _ = try await flow.pair(cockpit: cockpit) { _ in } }
+    #expect(stub.requests.count == 3, "start, the lost poll, the 404, and no more")
+    let words = CockpitPairingError.unknown.message
+    #expect(words.contains("already handed over"))
+    #expect(words.contains("start again"))
+  }
+
+  @Test func aCockpitThatNeverSaysExpiredIsNotAskedForever() async {
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (202, pending)]
+    let clock = Clock()
+    await #expect(throws: CockpitPairingError.expired) {
+      _ = try await pairing(stub, clock: clock).pair(cockpit: cockpit) { _ in }
+    }
+    #expect(clock.now.timeIntervalSince(morning) == 20 * 60)
+  }
+
+  @Test func offlineForGoodSaysTheCockpitWasOutOfReach() async {
+    // Nobody can know here whether it was approved, so it doesn't say the request ran out.
+    let stub = StubCockpit()
+    stub.replies = [(201, started)]
+    let clock = Clock()
+    let flow = pairing(
+      stub, clock: clock,
+      sleep: {
+        clock.now += $0
+        stub.failure = URLError(.notConnectedToInternet)
+      })
+    await #expect(throws: CockpitPairingError.unreachable) { _ = try await flow.pair(cockpit: cockpit) { _ in } }
+    #expect(clock.now.timeIntervalSince(morning) == 20 * 60)
+  }
+
+  @Test func theWordsForExpiredAreTrueAfterAnApprovalToo() {
+    let words = CockpitPairingError.expired.message
+    #expect(!words.contains("Nobody approved"))
+    #expect(words.contains("If you approved it"))
+  }
+
+  @Test func checkNowAsksAtOnce() async throws {
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (200, approved)]
+    let nap = Nap()
+    let flow = pairing(stub, sleep: nap.sleep)
+    async let key = flow.pair(cockpit: cockpit) { _ in }
+    await nap.begun()
+    flow.checkNow()
+    #expect(try await key.keyID == "app_0123")
+    #expect(nap.cutShort)
+  }
+
+  @Test func comingBackToTheFrontAsksAtOnce() async throws {
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (200, approved)]
+    let nap = Nap()
+    let flow = pairing(stub, sleep: nap.sleep)
+    let center = NotificationCenter()
+    let front = Notification.Name("front")
+    flow.front = (center, front)
+    async let key = flow.pair(cockpit: cockpit) { _ in }
+    await nap.begun()
+    center.post(name: front, object: nil)
+    #expect(try await key.keyID == "app_0123")
+    #expect(nap.cutShort)
+  }
+
+  @Test func cancellingEndsItAsCancelled() async {
+    let stub = StubCockpit()
+    stub.replies = [(201, started), (200, approved)]
+    let nap = Nap()
+    let flow = pairing(stub, sleep: nap.sleep)
+    let task = Task { try await flow.pair(cockpit: cockpit) { _ in } }
+    await nap.begun()
+    task.cancel()
+    await #expect(throws: CancellationError.self) { _ = try await task.value }
+    #expect(stub.requests.count == 1, "nothing is asked after the cancel")
   }
 
   @Test func aBlipOffTheTailnetKeepsWaiting() async throws {
@@ -353,7 +503,7 @@ private func dumped(_ value: some Any) -> String {
     let flow = pairing(stub, devices: devices, keys: keys)
     _ = try await flow.pair(cockpit: cockpit) { _ in }
     flow.forget()
-    #expect(keys.load(app: "exercise-analyzer") == nil)
+    #expect(keys.load(app: "example-app") == nil)
     #expect(devices.load() != nil, "the shared identity stays for the other apps")
     #expect(flow.status() == .unpaired)
   }

@@ -130,10 +130,19 @@ NavigationStack { WhatsNewView(feed: whatsNew, logger: log.logger) }
 - BugKit hears iOS's shake at `UIWindow`, so a shake over a sheet, an alert or a focused text field still opens
   the report. Only the shaken window's scene opens it, so each scene can have its own `.bugReporting`. Remove any
   app-owned `ShakeDetector` or `UIWindow.motionEnded` override: two overrides collide.
-- `reporter.lastStatus` says "Problem logged. Thanks." after a save, for a status line.
+- `reporter.lastStatus` says "Problem logged. Thanks." after a save, for a status line, "Problem logged, without its
+  picture or files" when only its folder could not be made, and "The report was not saved" when bugs.jsonl did not
+  take it. The dialog closes or empties only once the report is saved: until then it says
+  "Saving…", and when the save fails it stays open with the note and the reason, so the person can try again, or take
+  the words with *Copy note* (bug-pqh5). The note and the picture can't be changed while it saves. A custom
+  sheet calls `await reporter.save(another:)`, which returns the outcome, or `reporter.log(another:)`, which does not
+  wait for it; it shows `reporter.flow.isSaving` and `reporter.saveProblem` itself.
 - `reporter.onOutcome = { outcome in ... }` (and the published `reporter.lastOutcome`) says what became of the report
   (#120): `.saved(id:queued:)` once bugs.jsonl holds it (`queued` when the CloudKit delivery took it to upload; the
-  upload itself is later and not reported), `.failed(id:)` when bugs.jsonl did not take it, `.cancelled` when the
+  upload itself is later and not reported), `.failed(id:)` when bugs.jsonl did not take it (it is not uploaded then, so
+  logging the kept note again files it once; reports nobody can log again, such as automatic ones and those from
+  `writer.save`, are still handed to the delivery; for a sheet of your own that calls the writer, see
+  [a sheet of your own](#a-sheet-of-your-own)), `.cancelled` when the
   dialog closed without saving or could not be shown. Show "Sent ✓" on `.saved`, not when the dialog closes. "Log it
   and another" gives one `.saved` per report. Outcomes arrive as they finish: a save is asynchronous, so a report's
   `.saved` or `.failed` can arrive after a later `.cancelled` (for example "Log it and another" then Cancel), and
@@ -166,8 +175,19 @@ For Apple dictation, add `NSSpeechRecognitionUsageDescription` and `NSMicrophone
      message, or names an issue that a story's Issues line lists.
      Issue-first brackets also work: `Add the panel (#12; story 007)` and
      `Fix two things (#12, #13; stories 007, 004)`. The first named story and first issue are used;
-     each story still appears at most once per day.
-   - It also counts when a story's Status line names the commit, or a story's Issues or Status line lists the bead in
+     each story still appears at most once per change. A merge's own title is not read for this.
+   - Lines for the reader go in `docs/whats-new/2026-10-06.md`, one file per roll-out, named by its
+     day, a second that day `2026-10-06-2.md`: two to five plain lines on what they can now do, merged before the build.
+     They stand at the top of their day, on the home row, and in Updates (story 101). With no file, a day has its rows.
+   - Under them is one row per change (story 100): a merged pull request, or a commit made straight on the branch, on the
+     day it was merged. A row with several stories says how many parts it has and opens to them. Its words are a
+     `Whats-New: <words>` line, the merge's own or one of its commits', else the line for the story the merge names, else
+     its first line. Put a `Whats-New:` line in a change that holds several stories: `--check` warns when it is missing.
+   - A change that built no story and has no `Whats-New:` line is a small fix. A day's small fixes share one row, Fixes
+     (story 102).
+   - Tests can find a row that opens as `whats-new-change-<sha>` (`whats-new-change-fixes`), and a part or a plain row as
+     `whats-new-story-<n>`.
+   - A commit also counts when a story's Status line names it, or a story's Issues or Status line lists the bead in
      the commit's title or message (#221); beads are known only when `.beads/metadata.json` names the prefix. The first
      commit a Status names built the story, so it shows the story's Summary, unless its title names a story; a later one
      shows its own words. A Status commit that is no longer in history is passed over.
@@ -309,7 +329,7 @@ reporter.recordInteraction("open_settings", fields: ["source": "keyboard"])
 
 Add stable `.accessibilityIdentifier("settings-button")` values to views wherever possible. Automatic interaction events record identifiers and view classes, not entered text or accessibility labels. App-supplied semantic fields go through the app's logger as provided.
 
-`accessibility.json` is a bounded traversal of UIKit subviews and [public accessibility containers](https://developer.apple.com/documentation/uikit/uiaccessibilitycontainer), with parent IDs, classes, frames, identifiers, labels, hints and traits. It marks truncation after 500 nodes or depth 30. It omits accessibility values and skips text-field/text-view subtrees. Other visible labels and hints can contain app content, just as the screenshot can. This is not the private VoiceOver/XCTest AX tree; some virtual SwiftUI elements may be absent. The file describes its scope and redaction explicitly.
+`accessibility.json` is a bounded traversal of UIKit subviews and [public accessibility containers](https://developer.apple.com/documentation/uikit/uiaccessibilitycontainer), with parent IDs, classes, frames, identifiers, labels, hints and traits. It marks truncation after 500 nodes or depth 30. It omits accessibility values and skips text-field/text-view subtrees. Other visible labels and hints can contain app content, just as the screenshot can. This is not the private VoiceOver/XCTest AX tree; some virtual SwiftUI elements may be absent. The file describes its scope and redaction explicitly. A window with a screen that [keeps itself out](#keep-one-screen-out) gives no nodes.
 
 For a custom UIKit flow, `AccessibilitySnapshot.capture(view)` exposes the same JSON snapshot. The lower-level writer accepts `BugDiagnosticsSnapshot` to attach pre-captured data.
 
@@ -335,13 +355,19 @@ Enable `options.dictation = true` for the microphone button and microphone menu.
 
 Explicit Refresh temporarily activates a mixing audio session to discover inputs, then restores the app's category, mode, category options and preferred input. Before restoring a non-mixing category or options that duck or interrupt other audio, it releases the temporary session with `.notifyOthersOnDeactivation`; a busy deactivation error does not discard the listed inputs. Plain ambient or `.mixWithOthers` hosts keep their session active. Refresh can change audio routes or stop host playback, so apps should also return `true` from `microphoneBusy` during playback that must not be interrupted. After actual dictation capture, ambient sessions are deactivated as before.
 
-Hosts with active recording should return `true` from `microphoneBusy`. BugKit checks it again after permission and provider startup, before touching the audio session, and skips discovery or capture if the host has become busy. A dictation that rebuilds its microphone after a route change asks it again just before reopening the microphone, and stops with "The microphone is in use by this app" (`where: mic_busy`) rather than take it from the host (bead bug-gpw); that stop leaves the app's audio session as the app has it, without restoring or deactivating it (`restore_skipped: true`). The same holds for every stop (a failure, Stop, closing the report): while `microphoneBusy` returns `true` dictation leaves the session as the host has it rather than restoring its saved category, mode, options and preferred input or deactivating it, and logs `dictation_restore_skipped` (bead bug-tk1). So a host's `microphoneBusy` should describe its own audio, never this dictation's own listening. `microphoneBusy` is only a look: BugKit asks it when the dialog draws its mic button, while dictation starts, before a rebuild reopens the microphone and before a stop hands the audio back, so it must never take anything. An app that keeps its own microphone floor also passes `acquireMicrophone`: BugKit calls it once per dictation, just before opening the microphone and after its last `microphoneBusy` check; return `true` once the app has given the floor to the dictation, `false` to refuse (dictation then stops with "The microphone is in use by this app", `stage: acquire`). Leaving it `nil` keeps the old behaviour (bead bug-0pg). To hear when the dictation gives the floor back, also pass `releaseMicrophone`: BugKit calls it once for each dictation whose `acquireMicrophone` returned `true`, when that dictation ends by any path (finish, a failure, Stop, closing the report, another app taking the microphone, a microphone that fails to open right after the take, or the `NoteDictation` being dropped mid-dictation), after it has put the audio session back and `NoteDictation.busy` is `false`; never for a refused take or a dictation that failed before taking (bead bug-9s9). Without `releaseMicrophone`, the dictation holds the floor only while `NoteDictation.busy` is `true`, so an app's floor should drop a holder that is no longer busy at its next request. Direct `NoteDictation` users can supply the same live check through its `hostMicrophoneBusy` initializer argument. `NoteDictation` takes the acquisition as `hostAcquireMicrophone` and the release as `hostReleaseMicrophone`.
+Hosts with active recording should return `true` from `microphoneBusy`. BugKit checks it again after permission and provider startup, before each step of opening the microphone or listing the inputs, and once more when the microphone is open, and gives way if the host has become busy (bead bug-11qz). A dictation that rebuilds its microphone after a route change asks it again just before reopening the microphone, and stops with "The microphone is in use by this app" (`where: mic_busy`) rather than take it from the host (bead bug-gpw); that stop leaves the app's audio session as the app has it, without restoring or deactivating it (`restore_skipped: true`). The same holds for every stop (a failure, Stop, closing the report): while `microphoneBusy` returns `true` dictation leaves the session as the host has it rather than restoring its saved category, mode, options and preferred input or deactivating it, and logs `dictation_restore_skipped` (bead bug-tk1). So a host's `microphoneBusy` should describe its own audio, never this dictation's own listening or the floor it was granted. `microphoneBusy` is only a look: BugKit asks it when the dialog draws its mic button, while dictation starts and its microphone opens, before a rebuild reopens the microphone and before a stop hands the audio back, so it must never take anything. An app that keeps its own microphone floor also passes `acquireMicrophone`: BugKit calls it once per dictation, just before opening the microphone, when `microphoneBusy` has just answered `false`; return `true` once the app has given the floor to the dictation, `false` to refuse (dictation then stops with "The microphone is in use by this app", `stage: acquire`). Leaving it `nil` keeps the old behaviour (bead bug-0pg). To hear when the dictation gives the floor back, also pass `releaseMicrophone`: BugKit calls it once for each dictation whose `acquireMicrophone` returned `true`, when that dictation ends by any path (finish, a failure, Stop, closing the report, another app taking the microphone, a microphone that fails to open right after the take, or the `NoteDictation` being dropped mid-dictation), after it has put the audio session back and `NoteDictation.busy` is `false` (after an `abandon(why:)`, or a `stop(why:)` that gave up waiting, an audio call may still be under way); never for a refused take or a dictation that failed before taking (bead bug-9s9). Without `releaseMicrophone`, the dictation holds the floor only while `NoteDictation.busy` is `true`, so an app's floor should drop a holder that is no longer busy at its next request. Direct `NoteDictation` users can supply the same live check through its `hostMicrophoneBusy` initializer argument. `NoteDictation` takes the acquisition as `hostAcquireMicrophone` and the release as `hostReleaseMicrophone`.
 
-The input is a preference: iOS decides the actual route, and headset selection may also change playback routing. A selected mic that disappears is cleared from the picker on refresh or at the next dictation start. A route change does not stop dictation (#142): when the audio engine is reconfigured, early or late (a headset settling at start, a USB microphone or headset taking the input mid-dictation, the input going back to the pick), BugKit rebuilds the input at its new format and keeps listening, the words so far kept; dictation allows up to three counted rebuilds in ten seconds before a flapping route stops it with `engine_config`. A change in the 1.5 s after a rebuild starts is logged as `recheck` and checked once at the end of that window (bead bug-vxw, context-grabber #1698). If the engine is still stopped, the replacement checks the input when its format is ready. A confirmed input change counts toward the flapping limit and renews the recovery allowance. The same input or an unavailable input identity gets one uncounted recovery rebuild per counted change. Changes while a rebuild or recheck is pending are logged as `settling`. Each rebuild waits up to 2 s for a microphone with no audio format yet (0 Hz). The first change after a start is rebuilt at once, as before. Every engine reconfiguration is logged as `dictation_engine_config`, and every route change while capturing as `dictation_route_change` (reason, input port types before and after, the start input, the current input, the pick, and the action: `keep`, `follow` or `back_on_pick`); the copied error's `where` says what stopped the microphone (`engine_config`, `mic_busy`, `interruption` or `audio_overflow`). Switching inputs from the picker during a dictation is still disabled; the route itself is followed. Actual USB/Bluetooth hardware routing needs verification on a device.
+The input is a preference: iOS decides the actual route, and headset selection may also change playback routing. A selected mic that disappears is cleared from the picker on refresh or at the next dictation start. A route change does not stop dictation (#142): when the audio engine is reconfigured, early or late (a headset settling at start, a USB microphone or headset taking the input mid-dictation, the input going back to the pick), BugKit rebuilds the input at its new format and keeps listening, the words so far kept; dictation allows up to three counted rebuilds in ten seconds before a flapping route stops it with `engine_config`. A change in the 1.5 s after a rebuild starts is logged as `recheck` and checked once at the end of that window (bead bug-vxw, CG #1698). If the engine is still stopped, the replacement checks the input when its format is ready. A confirmed input change counts toward the flapping limit and renews the recovery allowance. The same input or an unavailable input identity gets one uncounted recovery rebuild per counted change. Changes while a rebuild or recheck is pending are logged as `settling`. Each rebuild waits up to 2 s for a microphone with no audio format yet (0 Hz), or up to the start's 15 s while no audio has come yet. The first change after a start is rebuilt at once, as before. Every engine reconfiguration is logged as `dictation_engine_config`, and every route change while capturing as `dictation_route_change` (reason, input port types before and after, the start input, the current input, the pick, and the action: `keep`, `follow` or `back_on_pick`); the copied error's `where` says what stopped the microphone (`engine_config`, `mic_busy`, `interruption` or `audio_overflow`). Switching inputs from the picker during a dictation is still disabled; the route itself is followed. Actual USB/Bluetooth hardware routing needs verification on a device.
 
-When an audio-session interruption begins during capture, dictation stops and shows “The microphone was interrupted. Your note is still here.” Typed and spoken text stay in the note. When the interruption is another app taking the microphone (the default reason, not after a suspension: a dictation keyboard such as Wispr Flow, a call), it is not an error: `problem` stays nil, so nothing is auto-filed, and `NoteDictation.notice` is set to “Mic taken by another app, tap to resume” (`NoteDictation.micTakenNotice`) until the next dictation starts, `stop(why:)` is called, or the sheet begins a fresh report. Later failures in that dictation, and a resume that cannot start, are logged as `dictation_error` and keep the notice without setting `problem`. The report sheet shows it as a button that dictates again; an app with its own dictation UI should show `notice` the same way, since it never reaches its `BugProblem`. An ended notification or one with a missing or unrecognized phase leaves dictation running. See [dictation interruption records](report-format.md#dictation-interruption-records) for the session log fields.
+When an audio-session interruption begins during capture, dictation stops and shows “The microphone was interrupted. Your note is still here.” Typed and spoken text stay in the note. When the interruption is another app taking the microphone (the default reason, not after a suspension: a dictation keyboard such as Wispr Flow, a call), it is not an error: `problem` stays nil, so nothing is auto-filed, and `NoteDictation.notice` is set to “Mic taken by another app, tap to resume” (`NoteDictation.micTakenNotice`) until the next dictation starts, `stop(why:)` or `abandon(why:)` is called, or the sheet begins a fresh report. Later failures in that dictation, and a resume that cannot start, are logged as `dictation_error` and keep the notice without setting `problem`. The report sheet shows it as a button that dictates again; an app with its own dictation UI should show `notice` the same way, since it never reaches its `BugProblem`. An ended notification or one with a missing or unrecognized phase leaves dictation running. See [dictation interruption records](report-format.md#dictation-interruption-records) for the session log fields.
 
 When a dictation fails (bead bug-gabe), the first failure sets `problem` and `problemState` at once. Later failures in the same dictation are logged as `dictation_error`. The dictation stops sending microphone audio and stays busy (`processing`) for up to a second while words the provider had already handed over reach the note. A clean stop still sends the audio already captured and returns true from `finish(why:)`, including when capture was interrupted and the problem is shown. Even if a custom provider's finish, cancel or stream hangs, every waiting `finish(why:)` returns false when the failed dictation ends, and the old provider cannot affect a new dictation.
+
+### What the microphone's states mean
+
+With a Bluetooth output, starting can block for over a second, so BugKit opens and closes the microphone off the main thread (bead bug-11qz). `NoteDictation.starting` is true from the tap until the first audio arrives, and only then is `listening`. With no audio after 5 seconds `noSoundYet` becomes true: show `NoteDictation.noSoundNotice`, as the report sheet does, in place of your "starting" words. After 15 seconds the start ends with a `problem`. `processing` stays true until the microphone is closed and your audio session is back.
+
+`toggle` stops a dictation that is starting as well as one that is listening, so leave your mic button enabled while `starting`. `finish(why:)` never holds the main thread. `stop(why:)` returns with the microphone closed and your audio session put back, so call it, and not `finish`, on the line before your own call or recording starts. For that it waits for audio work still under way, for 3 seconds at most; past that it returns anyway, and that dictation then leaves your audio session as it is. When your call shouldn't hold the main thread at all, `finish` the dictation, wait asynchronously until it is no longer `busy`, for as long as you like, and then call `abandon(why:)` if it still is: it returns at once, keeps the words so far, and nothing that dictation still does touches your audio session, except an audio call the system hasn't returned from yet. Observe `AVAudioSession` and `AVAudioEngine` notifications with `queue: nil` and hop to the main actor yourself: an observer with `queue: .main` holds the poster until the main thread is free, which can cost such a `stop` its full 3 seconds.
 
 ### The microphone picker and input level on every voice input
 
@@ -361,7 +387,7 @@ struct MessageField: View {
     HStack {
       TextField("Message", text: $text)
       Button { dictation.toggle(note: text) { text = $0 } } label: {
-        Image(systemName: dictation.listening ? "stop.circle.fill" : "mic.circle.fill")
+        Image(systemName: dictation.listening || dictation.starting ? "stop.circle.fill" : "mic.circle.fill")
       }
       BugVoiceInputControls(dictation: dictation)
     }
@@ -373,7 +399,7 @@ struct MessageField: View {
 
 Stop the dictation yourself when its view goes away, as above: the sheet does the same. A `NoteDictation` that is dropped while it is still busy (its view or model goes away, and nothing called `stop(why:)`) ends anyway: it stops capture, puts the audio session back, cancels the provider, logs `dictation_stop` with `why: deinit` and calls `releaseMicrophone` once if it had taken the floor (bead bug-28f). That is the safety net, not the way to end one.
 
-Two `NoteDictation`s in one app (the app's and the reporter's) must not record at once. Either fold the app's into the reporter's check, `microphoneBusy: { model.inCall || appDictation.listening }`, keeping the app's `NoteDictation` somewhere both can reach, such as the model; or have the app's mic button use the reporter's own, `BugVoiceInputControls(dictation: reporter.dictation)`, so there is only one. Either way the saved microphone (`bugkit.dictation_microphone`) is shared.
+Two `NoteDictation`s in one app (the app's and the reporter's) must not record at once. Either fold the app's into the reporter's check, `microphoneBusy: { model.inCall || appDictation.busy }`, keeping the app's `NoteDictation` somewhere both can reach, such as the model; or have the app's mic button use the reporter's own, `BugVoiceInputControls(dictation: reporter.dictation)`, so there is only one. Either way the saved microphone (`bugkit.dictation_microphone`) is shared.
 
 The pieces are public too: `BugMicrophonePicker(dictation:)` is the menu, and `BugInputLevelMeter(level:)` draws `NoteDictation.level`, a `DictationInputLevel` whose `value` is the RMS of each captured buffer in dBFS mapped linearly from -60 dB (0) to full scale (1), rising at once and falling smoothly, published about 20 times a second on the main actor, and 0 whenever dictation is not listening. The level is its own observable object so only the meter redraws that often, not every view observing the dictation. An app with its own capture (not `NoteDictation`) can draw its level with `BugInputLevelMeter(value:)`. Each view takes an accessibility identifier (`accessibilityIdentifier:`, or `identifierPrefix:` on the combined view; defaults `voice-input-microphone-picker` and `voice-input-level`). These views are iOS only, like the report sheet.
 
@@ -542,8 +568,7 @@ try await reader.value
 - Call `SpeechTranscript.update(segment)` for each segment to get the whole note.
 - Session failures use `SpeechEngineError` and carry no words, reply body, address or key. A refused key is
   `credentialRejected` and a device with no network is `noNetwork`, each only when the session never connected. Any
-  other failure to connect is `connectionLost`, and so is every connection lost after it was made, whatever the cause
-  (Larry, 2026-12-02, igor2-88g.2014). Cancellation uses `CancellationError`.
+  other failure to connect is `connectionLost`, and so is every connection lost after it was made, whatever the cause. Cancellation uses `CancellationError`.
 - `MicrophonePicker` (stories 054–056) lists microphones, remembers a pick and keeps it while recording. Make one
   with `SystemMicrophoneSession()` and `MicrophoneStore.defaults()` (pass your own `UserDefaults` in an extension).
   Set your category and activate first, then call `start()`; call `routeChanged()` on
@@ -553,8 +578,7 @@ try await reader.value
   The exception is a `start()` that forgets a missing pick: it returns `.forgotten` and only logs the failure.
   If the list of mics can't be read or is empty and the pick isn't in use, it returns `.unreadable` at once: recording
   uses whatever mic the system is using, and no try is used. It reads the list again for about 3 seconds and asks for
-  the pick when it can; after that it logs `microphone_unreadable` once, and a later `routeChanged()` asks (Larry's
-  engineering decision, 2026-12-03).
+  the pick when it can; after that it logs `microphone_unreadable` once, and a later `routeChanged()` asks.
   Re-arm your own tap when the input's format changes. Each app still
   feeds the engine audio itself; `SpeechInput` is the seam for sharing that.
 
@@ -613,7 +637,38 @@ options.richDiagnostics = false
 let reporter = BugReporter(hooks: hooks, options: options, store: store)
 ```
 
-`captureScreenshots` defaults to `true`. Turning it off skips the renderer for the sheet, “Log it and another” recapture, and launch-hook reports. No screenshot is displayed or written by those paths. Automatic reports already have no screenshot. Rich diagnostics default to `true`, so a private-text app must turn them off as shown: breadcrumbs and the accessibility snapshot can name what is on screen. Dictation defaults to `false`; it is set here so the configuration is easy to audit. These options do not redact the user's note, app-provided context, session logs or `extraFiles`: the app must keep dictated text out of those hooks and logs. Apps calling `BugReportWriter.save` directly own their `screenshotPNG` argument.
+`captureScreenshots` defaults to `true`. Turning it off skips the renderer for the sheet, “Log it and another” recapture, and launch-hook reports. No screenshot is displayed or written by those paths. Automatic reports already have no screenshot. Rich diagnostics default to `true`, so a private-text app must turn them off as shown: breadcrumbs and the accessibility snapshot can name what is on screen. Dictation defaults to `false`; it is set here so the configuration is easy to audit. These options do not redact the user's note, app-provided context, session logs or `extraFiles`: the app must keep dictated text out of those hooks and logs. Apps calling `BugReportWriter` directly (`save` or `saveChecked`) own their `screenshotPNG` argument.
+
+## A sheet of your own
+
+An app that takes the note in its own sheet, a Mac app say, saves it with `saveChecked` (bug-ewd0). It says whether the
+report was saved and what it lacks, and does not upload a report that was not saved, so the note can be logged again
+and is filed once:
+
+```swift
+let saved = await writer.saveChecked(
+  note: note, screen: "main", context: [:], screenshotPNG: nil, log: log.position, extraFiles: nil)
+guard saved.isSaved else { return saved.failures.last?.message }  // keep the note and say why
+```
+
+- Clear the note only when `isSaved`.
+- `failures` names each step that failed as the log does: `bug_index` when the report is lost, else what a saved report
+  lacks (`bug_folder`, `bug_screenshot`, `bug_extra_files`, `bug_diagnostics`, `bug_session_log`, `bug_report_json`).
+  There is no need to listen to the writer's logger for them.
+- `writer.save` returns the report whether or not it was saved, and hands it to the delivery either way. Use it only
+  for a report nobody can log again.
+
+CI compiles this from `Tests/Adoption/OwnSheetAdoption.swift`.
+
+### Keep one screen out
+
+To keep a single screen out, and only while it shows, mark it:
+
+```swift
+PrivateScreen().keptOutOfBugReports()  // or .keptOutOfBugReports(isPrivate)
+```
+
+While it is in its window, and for a second after it closed, reports from that window have no picture and an empty accessibility tree. A report opened by a person or saved by a launch hook says why in its context; an automatic report never has a picture, so only its tree file says why ([report fields](report-format.md)). The whole window is left out, so a sheet over the marked screen is too. The interaction breadcrumbs stay (touch positions, view classes and accessibility identifiers), as do the session log and whatever the app's own hooks attach: keep private words out of those.
 
 ## Private CloudKit delivery
 
@@ -670,9 +725,12 @@ For a watch or Foundation-only caller:
 ```swift
 try await delivery.prepare(documents: store.documents) // before exposing a writer
 let writer = BugReportWriter(store: store, info: info, logger: log.logger, delivery: delivery)
-let report = await writer.save(note: note, screen: "watch", context: [:], screenshotPNG: nil,
-                               log: log.position, extraFiles: nil)
+let saved = await writer.saveChecked(
+  note: note, screen: "watch", context: [:], screenshotPNG: nil, log: log.position, extraFiles: nil)
+guard saved.isSaved else { return saved.failures.last?.message }  // keep the note and say why
 ```
+
+[A sheet of your own](#a-sheet-of-your-own) says when to clear the note and what a saved report can lack.
 
 CI compiles both snippets against the iOS and watchOS SDKs from `Tests/Adoption/CloudKitAdoption.swift`; keep
 them identical when editing either.
@@ -714,13 +772,15 @@ a local success message.
 Reports iCloud confirmed are pruned on the device after 30 days: `BugKit.start` does it at launch, after delivery
 starts; a hand-wired app calls `await delivery.pruneDelivered()` at launch (`olderThanDays:` changes the age). Each one's folder, index line and `sent/` marker go, and the launch logs one
 `bug_reports_pruned` line (count, bytes), also when nothing went. A report not confirmed (pending, failed, skipped,
-saved before opt-in) is kept at any age; the log retention then frees the session logs no remaining report names
+saved before opt-in, or uploaded without some files) is kept at any age; the log retention then frees the session logs no remaining report names
 (bead bug-4w0).
 
 Missing evidence stays local and logs `bug_delivery_pending`, without keeping retries alive; the next `start()`
-or save tries again. Evidence that can never be staged (over the limits below, or a path outside the store) is
+or save tries again. Evidence that can never be staged (still over the limits below without its biggest files, or a path outside the store) is
 given up on once: the outbox writes `skipped/<id>.json` with the reason, logs `bug_delivery_skipped`, and no
-later launch contacts CloudKit for it. The report stays local for the device pull. A report CloudKit refuses for
+later launch contacts CloudKit for it. The report stays local for the device pull. One exception: a `too_large`
+marker with no `trimmed` field is from a build that did not yet leave files out, so that report gets exactly one more
+try. The marker is renewed with `trimmed` before the try and removed once the report is queued (bug-3b23). A report CloudKit refuses for
 good at upload with an error CloudKit names as about that record (`assetFileNotFound`, `assetFileModified`,
 `limitExceeded`, `constraintViolation`, `serverRecordChanged`, or a `partialFailure` whose item errors are all in
 that list) is skipped the same way with `reason: rejected` and the error's `code`, and the outbox goes on with the
@@ -728,8 +788,10 @@ next report, so one refused report never holds the queue (bead bug-5mr). Every o
 account, its quota, the entitlement, the container's configuration, a schema mismatch (`invalidArguments`) and any
 error not in that list. A corrupt queued payload or one of those permanent errors logs `bug_delivery_stopped` and
 needs attention; once it is fixed, every queued report is sent. Limits: 100 attachments, 20 MB total unencoded evidence, 30 MB
-encoded asset. Large video reports use the local/device fallback; trim evidence before saving if cloud delivery
-is required. Account bindings prevent silently delivering an old outbox into a different iCloud account.
+encoded asset. A report over them is uploaded without its biggest files, as few as that takes (`bug_delivery_trimmed`
+with `not_uploaded`); a session log gives up its beginning last, and `report.json`, `state.json`, `interactions.jsonl`
+and `accessibility.json` always go. The device keeps the whole report until the app is removed, and the listener's next
+pull completes the same issue (bug-b1lc). Account bindings prevent silently delivering an old outbox into a different iCloud account.
 Do not erase them casually; finish the original account's queue or explicitly archive its store first.
 
 ### Mac reader and listener
@@ -947,9 +1009,11 @@ WatchBugReportView(session: WatchBugReportSession(writer: writer, screen: "card"
 ```
 
 - **The note** comes from the watch's system text input (`TextFieldLink`). The form refuses a blank note, closes
-  only once the report is in `bugs.jsonl`, and keeps the note when the save fails so the person can retry.
+  only once the report is in `bugs.jsonl`, and keeps the note when the save fails so the person can retry;
+  the failed report is not uploaded, so the retry files it once.
 - **An app with its own input** calls `try await session.save(note:)` directly. It throws `emptyNote` or
-  `indexNotWritten`, never reporting success for a report the listener cannot read.
+  `indexNotWritten`, never reporting success for a report the listener cannot read. Keep the note on
+  `indexNotWritten`: that report is not uploaded.
 - **The report** has the phone's format: UUID, context, the copied session log, and no screenshot.
 - **Delivery without the phone:** authorize the watch app's own App ID for the same private container as the Mac
   reader, and add the iCloud/CloudKit capability to the watch target. Keep the watch and Mac on one iCloud account.
@@ -997,7 +1061,6 @@ After that metadata setup, each app's Settings adoption is one line:
 
 | App | Settings row | `BugKitRepositoryURL` |
 | --- | --- | --- |
-| Context Grabber (#303) | `BugKitAboutLink()` | `https://github.com/idvorkin/context-grabber` |
 | An app with model rows | `BugKitAboutLink(extraRows: [.init(title: "Model", value: modelName), .init(title: "Model version", value: modelVersion)])` | `https://github.com/OWNER/REPO` |
 | Any other app | `BugKitAboutLink()` | `https://github.com/OWNER/REPO` |
 
@@ -1046,7 +1109,8 @@ What it needs, all of which an app that already has About and What's new has:
 - **This build's commit** in its Info.plist: the first of `BugKitCommit`, `GitSha` and `BUGKIT_COMMIT` that is 4–40
   hex digits with an optional `-dirty` (the same rule `scripts/ota-upload.sh` names builds by).
 - **Its What's new feed** (`whats-new.json`, scripts/whats-new.sh): each newer build's changes are the stories in its
-  own bundled feed that are in neither this build's feed nor the next older listed build's.
+  own bundled feed that are in neither this build's feed nor the next older listed build's, one row per change, under
+  the lines written for its readers that neither has.
 - **The Cockpit's build list**, `GET <cockpit>/builds/index.json?bundle=<bundle id>`:
   `{"builds": [{name, bundle_id, title, version, build, sha, dirty, built_at, install, manifest, changes}]}`, where
   `sha` is the commit from the ipa's Info.plist (same rule) with any `-dirty` moved to `dirty: true`, absent when
@@ -1165,7 +1229,7 @@ The build fills it in; an unsigned build leaves the bare name, which means nil (
 let group = (Bundle.main.object(forInfoDictionaryKey: "PairedDeviceAccessGroup") as? String)
   .flatMap { $0 == "com.idvorkin.paired-device" ? nil : $0 }
 let pairing = CockpitPairing(
-  request: .current(app: "exercise-analyzer", appLabel: "Exercise Analyzer", scopes: ["ledger:write"]),
+  request: .current(app: "example-app", appLabel: "Example App", scopes: ["ledger:write"]),
   devices: KeychainCockpitDeviceStore(accessGroup: group),
   keys: KeychainCockpitKeyStore())  // nil group: the app's own, the first in its entitlement
 
@@ -1188,8 +1252,14 @@ service refused the key or its 90 days have passed. `forget()` drops this app's 
 app with `KeychainCockpitDeviceStore(accessGroup:).rename(to:)`. The first app to pair names the device after its
 hardware model and the first four characters of its id (`iPhone18,1 7F3A`). The request sends `app`, `app_label`,
 `device_id`, `device`, `platform`, `scopes` and `app_version` to `POST /pair/start`, then polls `POST /pair/poll`
-every 2 seconds (or the interval the start returns) until Igor answers or the request lapses after 5 minutes. A
-short loss of the network while it polls doesn't end the wait. The Cockpit's address must be https: any other
+every 2 seconds (or the interval the start returns) until Igor answers or the Cockpit says the request has run out. He
+has 5 minutes to approve; after that the key waits another 10 for the app to fetch it. So `pair` goes by the
+Cockpit's answer, not by the device's clock: an app that was in the background past the 5 minutes asks before it gives
+up, and an iOS app asks at once when it comes back to the front. `pairing.checkNow()` does the same whenever the app
+has a reason to ask early. Losing the network while it polls doesn't end the wait. After 20 minutes `pair` ends in any
+case, with `.expired`, or with `.unreachable` when the last poll didn't get through. `.unknown` (a 404) ends it at once:
+the request is gone, because it ran out or its key was already handed over. Show the words next to your *Pair* button,
+since the only way on is to start again. The Cockpit's address must be https: any other
 scheme fails with `CockpitPairingError.notHTTPS` before anything is sent, and is never shared with the other apps.
 The key comes back once, and it is saved before `pair` returns. Neither the handle nor the key is printed or logged.
 
@@ -1206,7 +1276,7 @@ one process per outbox file: an extension that sends has its own file. The addre
 ```swift
 let cockpit = CockpitClient(
   base: cockpitURL,
-  key: { KeychainCockpitKeyStore().load(app: "exercise-analyzer")?.key },  // nil: Origin only, as before pairing
+  key: { KeychainCockpitKeyStore().load(app: "example-app")?.key },  // nil: Origin only, as before pairing
   store: FileCockpitOutboxStore(url: supportDir.appendingPathComponent("cockpit-outbox.json")),
   log: { sessionLog.event("cockpit_send", ["line": .string($0)]) })
 try await cockpit.enqueue(path: "workout", json: body)

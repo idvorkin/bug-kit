@@ -3,7 +3,7 @@ import Foundation
 /// Delivery that `BugKit.start` prepares at launch and starts again on every foreground (CloudKit's).
 protocol BugKitStartableDelivery: BugReportDelivery {
   func start() async
-  /// bug-4w0: delete what the service confirmed more than `days` ago; returns the count.
+  /// bug-4w0: delete what the service confirmed whole and was saved more than `days` ago; returns the count.
   func pruneDelivered(olderThanDays days: Double) async -> Int
 }
 

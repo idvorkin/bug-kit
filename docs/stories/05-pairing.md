@@ -1,11 +1,9 @@
 # Pairing
 
-Part of the [BugKit stories](README.md). Igor, 2026-10-18: *"Then I can put pairing code everywhere and have
-background authentication"*, then *"drop the key after 1 month; re-auth is easy if it's just a link from Larry on
-Telegram"* and *one key per device for every service*. A device pairs once from a link Larry sends; every app of
-Igor's on that device then uses the same key for every service on his box, until it expires 30 days later. The
-contract with Larry's side (the codes, the redeem, the device registry) is in the design,
-`~/tmp/agent/notes/2026-10-18-pairing-and-background-auth.md` §7. BugKit holds the client half: the link, the
+Part of the [BugKit stories](README.md). A key lasts one month, and pairing again is one link. A device pairs once
+from a link Larry sends; every app of Igor's on that device then uses the same key for every service on his box, until
+it expires 30 days later. The contract with Larry's side (the codes, the redeem, the device registry) is in the
+design, `~/tmp/agent/notes/2026-10-18-pairing-and-background-auth.md` §7. BugKit holds the client half: the link, the
 redeem, the stored device and the words an app shows. No UI.
 
 ---
@@ -13,7 +11,7 @@ redeem, the stored device and the words an app shows. No UI.
 ### User Story 040:
 
 - **Summary:** Pair this device from a link Larry sends
-- **From:** think-a-card-trainer's practice ledger (its story 070), the first app to use it
+- **From:** Think a Card's practice ledger, the first app to use it
 - **Status:** the client half is implemented in 64c0a7e (`PairingLink`, `PairingClient`, `PairedDevice`,
   `KeychainPairedDeviceStore`, `MemoryPairedDeviceStore`).
   - Verified on the host by `PairingTests`:
@@ -55,7 +53,7 @@ redeem, the stored device and the words an app shows. No UI.
 ### User Story 041:
 
 - **Summary:** When the key runs out, ask Larry to pair again
-- **From:** Igor's answer 2, 2026-10-18 (keys expire after one month)
+- **From:** keys expire after one month
 - **Status:** `PairingStatus` is implemented in 64c0a7e. It is verified on the host by `PairingStatusTests`, which
   check each of the four scenarios' words and that expired, refused and unpaired need pairing. Each app owns what it
   stops sending and what it keeps in the meantime.
@@ -68,7 +66,7 @@ redeem, the stored device and the words an app shows. No UI.
 #### Acceptance Criteria:
 - **Scenario:** Paired
 - **Given:** the device is paired and its key expires in more than 3 days
-- **Then:** the app shows *Paired as Igor's iPhone until Nov 17*.
+- **Then:** the app shows *Paired as Example iPhone until Nov 17*.
 
 - **Scenario:** About to expire
 - **Given:** the key expires within 3 days
@@ -86,12 +84,10 @@ redeem, the stored device and the words an app shows. No UI.
 
 ## Pairing with the Cockpit by approving a card (bug-kit #144)
 
-Igor, 2026-11-24: *"do we have some kind of shared component so we can share our login key across all of the apps
-we have installed?"* He then picked option C: one key per app, plus a device identity every app shares, so that a
-new device needs one approval. The design is
-[the shared pairing spec](../superpowers/specs/2026-11-24-shared-cockpit-pairing-design.md). The keyring's side,
-approving every pending request from one device and revoking a device, is Larry's. The link flow above stays as the
-fallback.
+The apps installed on a device share a component for their login keys. Option C was picked: one key per app, plus a
+device identity every app shares, so that a new device needs one approval. The design is [the shared pairing
+spec](../superpowers/specs/2026-11-24-shared-cockpit-pairing-design.md). The keyring's side, approving every pending
+request from one device and revoking a device, is Larry's. The link flow above stays as the fallback.
 
 ---
 
@@ -136,14 +132,19 @@ fallback.
 ### User Story 043:
 
 - **Summary:** Pair an app by approving a card in my Inbox
-- **From:** bug-kit #144; the request fields agreed with Larry on 2026-11-24
-- **Issues:** #144
+- **From:** bug-kit #144; the request fields agreed with the keyring's side
+- **Issues:** #144, bug-10o6
 - **Status:** implemented in 3ed63fa (`CockpitPairingRequest`, `CockpitPairingClient`, `CockpitPairing.pair`).
   - Verified on the host by `CockpitPairingClientTests` and `CockpitPairingFlowTests`. The start sends exactly
     `app`, `app_label`, `device_id`, `device`, `platform`, `scopes` and `app_version`. The code reaches the app, and
     the poll runs until approved. Deny, lapse, unknown, too many, Inbox down, a bad request, unreachable and malformed
     each get their own words. A service off the Cockpit's host is refused. A short loss of the network keeps the
-    wait going, and the wait stops when the request lapses. Neither the handle nor the key is printed.
+    wait going, and the wait stops when the Cockpit says the request has run out. Neither the handle nor the key is
+    printed.
+  - The scenarios for an approval in the background and for the 20 minutes: verified on the host by
+    `CockpitPairingFlowTests` (the approval during a suspension, the failed first poll, the newer time, a request
+    that is gone, the end after 20 minutes, `checkNow`, the return to the front, a cancel). Not yet run: a real
+    suspension on a device.
   - Not yet run: a pairing against the live keyring, which needs an app to adopt it.
 
 #### Use Case:
@@ -160,7 +161,23 @@ fallback.
 
 - **Scenario:** Deny or no answer
 - **Given:** I denied the card, or nobody answered within 5 minutes
-- **Then:** the app says so in plain words, offers to ask again, and keeps nothing; the error can be copied.
+- **Then:** the app says so in plain words, offers to ask again, and keeps nothing; the error can be copied. When the
+  request ran out, the words hold also if I had approved it and the app didn't get the key in time.
+
+- **Scenario:** I approve while the app is in the background
+- **Given:** the app was suspended while it waited, and I approved within the 5 minutes
+- **When:** I come back to the app within the 10 minutes the key waits, also past the request's 5 minutes
+- **Then:** it asks the Cockpit at once and shows *Paired*; it never says the request ran out before it has asked;
+- **And** a first ask that fails because the network isn't back yet is repeated.
+
+- **Scenario:** The request is gone
+- **Given:** the Cockpit answers that it no longer has the request, because it ran out or handed its key over already
+- **Then:** the app stops asking and says so, and that I have to start again.
+
+- **Scenario:** The Cockpit never says it is over
+- **Given:** 20 minutes have passed since the start
+- **Then:** the app stops asking: the request ran out, or the Cockpit is out of reach if the last ask didn't get
+  through.
 
 - **Scenario:** Off the tailnet
 - **Given:** the phone can't reach the Cockpit
@@ -171,7 +188,7 @@ fallback.
 ### User Story 044:
 
 - **Summary:** Each app keeps its own key
-- **From:** Igor, 2026-11-22: "One key per app"; kept in option C
+- **From:** one key per app; kept in option C
 - **Issues:** #144
 - **Status:** implemented in 3ed63fa (`CockpitKey`, `CockpitKeyStore`, `KeychainCockpitKeyStore`,
   `MemoryCockpitKeyStore`, `CockpitPairing.forget`).
@@ -227,7 +244,7 @@ fallback.
 ### User Story 046:
 
 - **Summary:** Every app keeps its keys in the Keychain the same way, and a keyboard can read its shared key
-- **From:** Larry's shared-code review, S4 (Igor, 2026-12-02: "Do them all")
+- **From:** recommendation S4 of the shared-code list
 - **Issues:** bead bug-s6t
 - **Status:** implemented on branch `s4-keychain-item` (`KeychainItem` in the new `BugKitKeychain` product;
   `KeychainCockpitDeviceStore`, `KeychainCockpitKeyStore` and `KeychainPairedDeviceStore` now use it).

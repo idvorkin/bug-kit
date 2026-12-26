@@ -192,12 +192,12 @@ private final class CheckingKeychain: KeychainBackend {
   @Test func cockpitKeyStoreReadsAndRemovesTheLegacyKey() throws {
     let group = "T.com.example.app"
     let memory = MemoryKeychain(defaultAccessGroup: group)
-    let query = legacyQuery(service: "com.idvorkin.cockpit-key", account: "grabber", group: group)
+    let query = legacyQuery(service: "com.idvorkin.cockpit-key", account: "example", group: group)
     try seedLegacyItem(
       memory, query: query,
       json: #"{"key_id":"k1","key":"old","expires_at":"2026-12-02T00:00:00Z"}"#)
     let keys = KeychainCockpitKeyStore(backend: memory)
-    let key = try #require(keys.load(app: "grabber"))
+    let key = try #require(keys.load(app: "example"))
     #expect(key.keyID == "k1")
     #expect(key.key == "old")
     memory.refuse("update", with: -25308)
@@ -206,10 +206,10 @@ private final class CheckingKeychain: KeychainBackend {
         CockpitKey(
           keyID: "k2", key: "new", scopes: [], expiresAt: key.expiresAt, hardExpiresAt: key.hardExpiresAt, services: [:]
         ),
-        app: "grabber")
+        app: "example")
     }
-    #expect(keys.load(app: "grabber") == key)
-    keys.remove(app: "grabber")
+    #expect(keys.load(app: "example") == key)
+    keys.remove(app: "example")
     #expect(memory.copyData(query).status == errSecItemNotFound)
   }
 

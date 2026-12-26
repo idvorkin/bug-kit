@@ -34,5 +34,4 @@ Pulling and deployment use `~/.config/bug-kit/apps.json`, the listener's file. W
 The rules come from these places:
 - the apps' justfiles, `scripts/`, DEBUGGING.md, TESTING.md and AGENTS.md;
 - chop-conventions `deployment/ios-device-signing.md` (PR #238) and `dev-inner-loop/` (PR #239);
-- the mac-driver README;
 - the agents' session notes from 2026-09 and 2026-10.

@@ -2,7 +2,7 @@ import Testing
 
 @testable import BugKitCameraCore
 
-// Story 080, from Magic Monitor's story 045 (hand-control's 031 copied it). The OBSBOT Tiny 2's formats as
+// Story 080, from Magic Monitor's story 045 (Hand Control's 031 copied it). The OBSBOT Tiny 2's formats as
 // AVFoundation lists them (2026-09-27), in its order. `preferred` is the 420v copy; yuvs and 2vuy are the same sizes in
 // other pixel formats.
 private let tiny2: [FormatOffer] = [

@@ -4,7 +4,7 @@
 # to file, which is cheaper than a /loop that runs the model every few minutes to look (EA scripts/bugs-monitor.sh).
 #
 #   scripts/bugs-monitor.sh [app] [--every 60]
-#   Monitor(command: "<bug-kit>/scripts/bugs-monitor.sh exercise-analyzer", persistent: true)
+#   Monitor(command: "<bug-kit>/scripts/bugs-monitor.sh example-app", persistent: true)
 #
 # Lines:
 #   new <app> <device> <reported_at> <note>   a report with no issue yet, printed once per app and reported_at

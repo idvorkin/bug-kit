@@ -1,6 +1,6 @@
 # Fewer BugKit releases, and one move for every app
 
-Bead bug-unc. From the bug-kit review of 2026-12-14, finding 7, approved by Igor the same day.
+Bead bug-unc. From the bug-kit review of 2026-12-14, finding 7.
 
 ## Summary
 

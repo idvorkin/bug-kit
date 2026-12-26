@@ -2,8 +2,8 @@
 
 [Back to BugKit](../README.md).
 
-These come from months of fixing bugs on devices the agent cannot see. Sources: EA and CG issue numbers link to
-their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. "device-debug-loop" is
+These come from months of fixing bugs on devices the agent cannot see. Sources: EA and CG issue numbers, MM ids
+(`mmn-…`) and story numbers refer to those apps' own trackers. "device-debug-loop" is
 `dev-inner-loop/device-debug-loop.md` in chop-conventions.
 
 ### Logging
@@ -11,13 +11,11 @@ their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. 
 1. **Instrument before theorizing: logs, not guesses.** A symptom that only shows on a device gets a log event, a
    deploy and a pull before it gets a fix. If there is no instrumentation, there is no fix attempt yet: add the
    event and wait for the next report. Never ship a second guessed fix.
-   - EA's HDR washout (2026-09-12) took two theory-based fixes before anyone added logging. Then the author said
-     "add whatever extra logs you need".
-   - The iPad sync (EA #231, 2026-10-09) prompted: "I don't want guessing. I want logs. Make sure there are logs
-     on everything."
-   - Instrumentation that settled bugs: EA's `clock` event ([#23]), the `photos_fetch` timing ([#35]),
-     `watch_scene` showing the preview gate never opened ([#38]), and CG's mic-arm log that turned a silent first
-     call into evidence (CG [#102]).
+   - EA's HDR washout took two theory-based fixes before anyone added logging.
+   - The iPad sync (EA #231) led to a log line on every step.
+   - Instrumentation that settled bugs: EA's `clock` event (#23), the `photos_fetch` timing (#35),
+     `watch_scene` showing the preview gate never opened (#38), and CG's mic-arm log that turned a silent first
+     call into evidence (CG #102).
    - When you report a cause, give only what the logs show. Label everything else unknown.
 
 2. **One JSON Lines session log per launch.** Use `Documents/logs/<app>-<yyyyMMdd-HHmmss>.jsonl`, with one event
@@ -28,21 +26,21 @@ their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. 
    - The first line names the device, the system and the build.
    - Delete logs older than 30 days at launch, except a log that a report in `bugs.jsonl` names. Log one
      `logs_pruned` line even when nothing was deleted.
-   - Sources: EA DEBUGGING.md, EA [#72], CG story 141 and story 145.
+   - Sources: EA DEBUGGING.md, EA #72, CG story 141 and story 145.
 
 3. **A periodic status line.** For anything that can go quiet or get stuck, log a status line every few seconds
    with inputs, outputs, counters and state.
    - An event logged once misses the moment a problem started. A status line shows the minutes before every
      report.
-   - Examples: EA's `clock` every 5 s ([#23]), `watch_heartbeat` once a second with `gap_ms` ([#122]),
-     `offline_progress` with the memory footprint, and `sync_status` every 30 s while in front ([#231]).
+   - Examples: EA's `clock` every 5 s (#23), `watch_heartbeat` once a second with `gap_ms` (#122),
+     `offline_progress` with the memory footprint, and `sync_status` every 30 s while in front (#231).
    - Source: device-debug-loop.
 
 4. **Log the scene phase and interruptions.** That means foreground and background, camera and audio
    interruptions, and protected data while the device is locked.
    - A log that stops mid-stream with no crash report means iOS suspended the app. Without these lines, nobody
      can tell a suspension from a crash.
-   - Examples: CG's `timer_interruption` (a phone call), EA's `sync_app` foreground/background ([#231]), and
+   - Examples: CG's `timer_interruption` (a phone call), EA's `sync_app` foreground/background (#231), and
      `watch_reachable` with `app_state` and `protected_data`.
    - Source: device-debug-loop.
 
@@ -51,24 +49,24 @@ their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. 
    - A retry that worked logs that it worked.
    - "No line" must never be the signal, because it cannot be told apart from "never ran".
    - Examples: EA's sync logs every step on every pass, including `sync_read` when nothing changed, and one line
-     per file written (EA [#231], commit f2963ca). `logs_pruned` logs even at zero ([#72]).
+     per file written (EA #231, commit f2963ca). `logs_pruned` logs even at zero (#72).
    - Log a failure once per spell, not once per retry. Put the deciding numbers in fields, not in prose.
    - BugKit's own dialog follows this rule:
      - it logs `bug_report_open` (source, screen, whether a screenshot was taken, which controller it opened
        over), `bug_report`, and `bug_report_cancel`;
      - a dialog UIKit refuses to show is an `error` where `bug_report_open`, and the report is cancelled, not left
        open (`aDialogUIKitRefusesToShowLeavesNoReportOpen`, simulator);
-     - each step that fails is its own `error` event (`bug_folder`, `bug_screenshot`, `bug_extra_files`,
-       `bug_index`), and the report is still saved;
+     - each step that fails is its own `error` event. After `bug_folder`, `bug_screenshot` or `bug_extra_files` the
+       report is still saved; after `bug_index` it is not, and the dialog keeps the note and says so;
      - `bug_report` carries `index_written`.
 
 6. **Verify the fix with a log line, not by asking the user.** For example `watch_inbox stuck 14 recovered 2`
-   (EA [#197]). Name the rung where you verified it ("host tests", "simulator", "on the phone"). An unnamed rung
+   (EA #197). Name the rung where you verified it ("host tests", "simulator", "on the phone"). An unnamed rung
    makes the next session verify it again. Source: device-debug-loop, ios-test-ladder.
 
 7. **Keep the events after the fix.** They are regression guards: the next time the symptom appears, the evidence
    is already in the log, and the cost of an event that stays is near zero. Source: the log-before-theorizing
-   feedback, 2026-09-12.
+   rule.
 
 ### Reports
 
@@ -84,7 +82,7 @@ their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. 
 9. **Capture the screenshot before the dialog appears, and present the dialog from the topmost view controller.**
    - A screenshot taken after the sheet is up shows the sheet.
    - Presenting from the root replaced a sheet that was already up: a shake from EA's Workouts sheet closed that
-     sheet ([#41]).
+     sheet (#41).
    - `BugReporter.open` snapshots the shaken window (the key window for other opens), then walks
      `presentedViewController` to the top and presents there.
    - A second shake while the dialog is up does nothing, so it cannot wipe a half-typed note.
@@ -93,7 +91,7 @@ their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. 
     - It saves the report exactly as "Log it" does, then opens a fresh, empty report.
     - The next report keeps the same moment and screenshot, because the dialog now covers the screen.
     - Several problems seen at once take one shake, not one shake each.
-    - Sources: EA [#212] (story 022), MM story 061 (mmn-2jn).
+    - Sources: EA #212 (story 022), MM story 061 (mmn-2jn).
 
 11. **A locked index append.**
     - Two reports saved together (Log it and another, with the first save still writing) each opened
@@ -116,7 +114,7 @@ their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. 
 13. **Never upload screenshots to a public repo.**
     - A screenshot can show health data, places or a journal. The issue names the screenshot's path on the Mac
       and uploads nothing: CG story 143, commit 509da33.
-    - EA's older `file-bugs` hosted images on a gist ([#24]). BugKit's listener does not.
+    - EA's older `file-bugs` hosted images on a gist (#24). BugKit's listener does not.
 
 14. **One report = one issue = one commit.**
     - Every report becomes one issue, filed once: a marker `<!-- bug:<reported_at> -->` / `<!-- bug-id:<id> -->`
@@ -128,7 +126,7 @@ their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. 
       gets an entry on its story's `**Issues:**` line before the fix, so What's new can link the fix to its story.
     - If looking up the existing issues fails, stop filing rather than file everything again (CG 6fed157).
     - **The marker dedupe has holes.** An issue filed by hand, or by an older script, without the marker is
-      invisible to it. CG's report of 2026-10-08T04:00:59Z still shows as unfiled although an issue was said to
+      invisible to it. One CG report still shows as unfiled although an issue was said to
       cover it (#233). So the listener also matches a note whose first 60 characters already appear in a marker-free issue. That
       may be the same bug reported again, the evidence that its fix did not work, so the report is not dropped:
       the listener pulls its evidence, comments "Seen again" on that issue (reopening it if closed as completed,
@@ -148,15 +146,15 @@ their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. 
       uncaught exception's `exception-<epoch>.txt`. Each is announced once.
     - A log that just stops, with no crash file at all, is a kill from outside the process, most often the memory
       limit.
-    - Sources: EA story 036 (42b50ff), EA [#87], CG story 144.
+    - Sources: EA story 036 (42b50ff), EA #87, CG story 144.
 
 16. **The main thread is on a watchdog: never make synchronous system calls there in bulk.**
     - On the iPad, iOS killed EA with `0x8BADF00D` (scene-update, 10 s). The iCloud sync had asked for downloads
       file by file on the main thread at every `NSMetadataQuery` update. That was thousands of synchronous
       FileProvider XPC calls.
-    - The fix: download requests left the main thread and are asked once per file (EA [#231], f2963ca).
+    - The fix: download requests left the main thread and are asked once per file (EA #231, f2963ca).
     - An earlier `0x8BADF00D`: a camera session released on the main thread waited on its busy capture queue
-      (EA [#86], d4afadd).
+      (EA #86, d4afadd).
     - What to do:
       - When MetricKit reports a hang, read the main thread's stack first.
       - Keep FileProvider, `NSFileCoordinator` and AVFoundation teardown off the main thread.
@@ -208,17 +206,3 @@ their public repos. MM ids (`mmn-…`) and story numbers refer to its own repo. 
       first. On a real device, only after its data has been copied off.
     - Source: CG, December 2026. An Install button did nothing, the app was deleted and installed again, and what
       it had kept only on the phone was gone.
-
-[#23]: https://github.com/idvorkin/exercise-analyzer/issues/23
-[#24]: https://github.com/idvorkin/exercise-analyzer/issues/24
-[#35]: https://github.com/idvorkin/exercise-analyzer/issues/35
-[#38]: https://github.com/idvorkin/exercise-analyzer/issues/38
-[#41]: https://github.com/idvorkin/exercise-analyzer/issues/41
-[#72]: https://github.com/idvorkin/exercise-analyzer/issues/72
-[#86]: https://github.com/idvorkin/exercise-analyzer/issues/86
-[#87]: https://github.com/idvorkin/exercise-analyzer/issues/87
-[#122]: https://github.com/idvorkin/exercise-analyzer/issues/122
-[#197]: https://github.com/idvorkin/exercise-analyzer/issues/197
-[#212]: https://github.com/idvorkin/exercise-analyzer/issues/212
-[#231]: https://github.com/idvorkin/exercise-analyzer/issues/231
-[#102]: https://github.com/idvorkin/context-grabber/issues/102

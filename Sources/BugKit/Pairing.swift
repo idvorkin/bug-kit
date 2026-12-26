@@ -58,7 +58,7 @@ public struct PairedDevice: Codable, Equatable, Sendable, CustomStringConvertibl
 {
   public let deviceID: String
   public let key: String
-  /// The name Larry gave it, as "Igor's iPhone".
+  /// The name Larry gave it, as "Example iPhone".
   public let name: String
   public let expiresAt: Date
   /// Each service's base URL by name, as `ledger`.

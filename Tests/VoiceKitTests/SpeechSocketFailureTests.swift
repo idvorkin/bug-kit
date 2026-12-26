@@ -47,7 +47,7 @@
       }
     }
 
-    // Larry's rule, 2026-12-02 (igor2-88g.2014): once connected, every later failure is a lost connection.
+    // Once connected, every later failure is a lost connection.
     func testAnyFailureAfterConnectingIsALostConnection() {
       let codes: [URLError.Code] = [
         .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive, .networkConnectionLost,

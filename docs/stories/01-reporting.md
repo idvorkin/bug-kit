@@ -12,6 +12,14 @@ Part of the [BugKit stories](README.md).
   - The writer is verified on the host by `writerSavesTheScreenshotTheExtraFilesTheLineAndTellsTheLogger`.
   - The sheet is verified by typecheck.
   - The dialog on a device waits for the first app to migrate.
+  - bug-pqh5: a report that could not be saved keeps its dialog and words, and is not called logged. Verified on the
+    host by `ReportSavingFlowTests`, `aReportBugsJsonlDidNotTakeIsNotUploadedWhenItsNoteIsKept` and
+    `anAutomaticReportBugsJsonlDidNotTakeIsStillUploaded`, and in the simulator by
+    `aReportThatWasNotSavedKeepsItsWordsInTheDialogUntilItIs`. Not yet seen on a device with full storage.
+  - bug-ewd0: `BugReportWriter.saveChecked` tells an app's own sheet whether the report was saved and what it lacks.
+    Verified on the host by `anAppsOwnSheetIsToldWhenTheReportWasNotSavedAndWhenItIs`,
+    `anAppsOwnSheetIsToldWhatASavedReportLacks` and `aReportWithNoFolderIsSavedWithoutItsFiles`. No app uses it yet.
+- **Issues:** bug-pqh5, bug-ewd0
 
 #### Use Case:
 - **As someone** who just saw the app do something wrong
@@ -26,6 +34,24 @@ Part of the [BugKit stories](README.md).
   - the report is stored as one line in `Documents/bugs.jsonl`, with my note, a picture of the screen as it was at the shake, the screen's name, the build and commit, and the session log's path with the moment in it;
   - the session log has `bug_report_open` and `bug_report`;
   - the app can show "Problem logged. Thanks."
+
+- **Scenario:** The report can't be saved (the device's storage is full, say)
+- **Given:** the dialog is open with my note
+- **When:** I tap *Log it* or *Log it and another*
+- **Then:**
+  - the dialog stays open with my words and the picture, and says the report could not be saved;
+  - *Copy note* beside that message copies my words as they are now, and *Copy error* copies the error without them;
+  - the app's status line says "The report was not saved", never that it was logged;
+  - nothing is uploaded for it, so when I tap *Log it* again and it saves, it is filed once (an automatic report, which
+    nobody can log again, is still handed to the upload);
+  - while a save is under way the dialog says "Saving…", a second tap does nothing and the picture can't be removed;
+    Cancel still closes it.
+
+- **Scenario:** The report can't be saved, in an app with a report sheet of its own (bug-ewd0)
+- **Given:** the app saves my note through BugKit's writer
+- **When:** the report can't be saved, or is saved without its picture or files
+- **Then:** the app is told which, with the reason, so it can keep my note and say so; a report that was not saved is not
+  uploaded, and logging the note again files it once
 
 - **Scenario:** Changing my mind
 - **Given:** the dialog is open with a note typed
@@ -108,7 +134,7 @@ Part of the [BugKit stories](README.md).
   - once it is off screen, the screen underneath is captured again;
   - a fresh, empty dialog opens with `source` "another".
 
-- **Scenario:** Still dictating (#121, Igor via CG #341: *"If I'm recording with my microphone and I said log another start logging with the microphone again"*)
+- **Scenario:** Still dictating (#121, CG #341)
 - **Given:** I am speaking the note, the microphone recording
 - **When:** I tap *Log it and another* (or press ⇧⌘Return)
 - **Then:**
@@ -200,9 +226,9 @@ Part of the [BugKit stories](README.md).
 - **Issues:** #7, #1 (voice-input clarification), #113 (a transcript doubled with no space), #128 (dictation on an
   AirPods HFP input stopped about 150 ms after it started; CG #1090, CG beads ofed and uwn1), #133 (log why the
   microphone changed), #139 (the input coming back to the picked microphone stopped dictation; CG #1264); beads
-  bug-9j5, bug-ig8, bug-14f, bug-akc; context-grabber #1592 (a dictation stopped "interrupted" seconds after the app
+  bug-9j5, bug-ig8, bug-14f, bug-akc; CG #1592 (a dictation stopped "interrupted" seconds after the app
   came back to the front, with no reason logged); bug-vxw (#142: a device change settles with one rebuild, as
-  context-grabber's call does since its #1698); bug-gpw (a rebuild took the microphone while the app held it); bug-tk1 (a stop put dictation's session back over
+  CG's call does since its #1698); bug-gpw (a rebuild took the microphone while the app held it); bug-tk1 (a stop put dictation's session back over
   the app's call); bug-7pv (a dictation resumed as the last one ended got the old one's finish back from Log it, and
   never stopped or handed the floor back); bug-gabe (words the speech service had already sent were dropped when the
   dictation failed just after them)
@@ -233,6 +259,33 @@ Part of the [BugKit stories](README.md).
     verified by `aMicrophoneWithNoFormatYetIsWaitedForUpToTwoSeconds`. The capture's wait, recheck and stop guard
     compile for iOS and as an app extension (Mac, Swift 6); AirPods to a USB microphone mid-dictation is a device
     check, still to do.
+  - How long each audio call took (#137, bug-11qz): the fields by `DictationLaps`, verified on the host by
+    `eachAudioCallIsLoggedInMillisecondsUnderItsOwnName` and `theFirstAudioIsCountedOnceFromTheRunningEngine`; both
+    events carrying them by `dictationLogsHowLongEachAudioCallTook`, and only the dictation's own by
+    `aDictationThatNeverOpenedTheMicrophoneLogsNoAudioTimes`; `ms_first_audio` left out, not null, when audio came
+    but its time can't be read by `audioNotYetHandledIsNotLoggedAsNone`. The capture timing its calls is verified only by
+    compiling for iOS and as an app extension; the numbers are a device check, still to do.
+  - The audio calls off the main thread (#137, bug-11qz), verified on the host with a capture that blocks: the main
+    thread free while the microphone opens and closes (`openingAndClosingTheMicrophoneLeaveTheMainThreadFree`,
+    `aFinishWhileTheMicrophoneOpensNeverHoldsTheMainThread`); a stop or an app's call during the opening or a late restore
+    (`aStopWhileTheMicrophoneOpensLeavesNoneOpen`, `anAppThatTakesTheMicrophoneWhileItOpensKeepsItsSession`,
+    `aStopWaitsForARestoreStillUnderWay`); the 3-second limit (`aStopGivesUpOnAnAudioCallThatNeverReturns`,
+    `aRestoreThatFinishesAfterTheStopGaveUpTouchesNothing`, `anAppsObserverOnTheMainQueueCannotHangAStop`); an
+    app that drops it without waiting (`abandoningAnOpeningThatHangsWaitsForNothing`,
+    `abandoningAClosingThatHangsKeepsTheWordsAndTheCallsSession`); no opening step once the turn ended while the app
+    was being asked (`anAnswerThatComesAfterTheEndOpensNothing`), nor the engine started
+    when it ended during the engine's preparing (`anEngineStillPreparingAtTheEndIsNeverStarted`); the microphone listing under the same rules
+    (`aRefreshPutsTheSessionBack`, `aListingThatComesBackAfterAnAbandonTouchesNothing`,
+    `aListingThatGetsItsTurnAfterAnAbandonTouchesNothing`, `aListingLeavesTheSessionToAnAppThatTookTheMicrophone`);
+    a `finish` while the microphone closes (`aFinishDuringTheClosingSaysWhetherTheWordsAreIn`); a silent dictation
+    dropped after the notice (`aDictationDroppedAfterTheNoSoundNoticeEndsAtOnce`); quick
+    stops and starts (`stoppingAndStartingQuicklyEndsInOneOpenMicrophone`); listening only from the first audio, the
+    notice and the failed start (`listeningIsSaidOnlyOnceAudioArrives`,
+    `everythingHeardWhileTheScreenStillSaidStartingIsSent`, `aSilentMicrophoneIsSaidThenEndsAsAFailedStart`,
+    `soundAfterTheNoticeIsSimplyListening`, `anOpeningThatNeverReturnsAlsoEndsAsAFailedStart`); the tap that stops a start
+    (`aTapWhileStartingStopsIt`); "starting" on screen first (`theScreenShowsStartingBeforeTheMicrophoneOpens`). The
+    capture and the dialog compile for iOS and as an app extension; a real Bluetooth route is a device check, still to
+    do.
   - A rebuild giving way when the app holds the microphone (bug-gpw): decided by `DictationRules.recovery`, verified
     on the host by `aRebuildGivesWayWhenTheAppHoldsTheMicrophone`; the stop's message and copied state (`where:
     mic_busy`, `action: host_busy`, `mic_wait_ms`, `restore_skipped`, the engine change's fields kept) by
@@ -311,6 +364,34 @@ Part of the [BugKit stories](README.md).
   - music that was playing keeps playing;
   - the log has `dictation_start` and `dictation_stop`.
 
+- **Scenario:** The microphone takes long to open (#137, bead bug-11qz)
+- **Given:** a Bluetooth output, with which starting can take over a second
+- **When:** I tap the microphone, and later tap it again
+- **Then:**
+  - the app keeps moving the whole time; the dialog says "Starting voice input…" before the audio work begins, and
+    "Finishing voice input…" until the microphone is closed;
+  - it shows as listening only once audio really arrives, so I never speak to a microphone that isn't there yet; what it
+    hears from then on is all kept;
+  - with no audio 5 seconds after it began to open, the dialog says "No sound from the microphone yet" and goes on trying;
+    when audio comes it is simply listening;
+  - with none after 15 seconds the start has failed: "No sound came from the microphone. Your note is still here.",
+    copyable, with how far it got, the audio route and how long it waited;
+  - I can stop it at any of these moments by tapping the microphone again, and then no microphone stays open and no
+    error shows.
+
+- **Scenario:** A call starts while the microphone opens or closes (bead bug-11qz)
+- **Given:** a tap has the microphone opening, or a stop has it closing
+- **When:** the app starts a call, stopping dictation first
+- **Then:**
+  - once that stop is over the microphone is closed and the app's audio settings are its own again, so nothing dictation
+    does later changes the call's;
+  - the stop waits for the audio work under way, for at most 3 seconds, and the log says how long it waited;
+  - if the audio work has not come back by then, the stop goes on without it: when it does come back, dictation opens
+    nothing more and leaves the audio settings alone;
+  - an app that waits in its own way first asks dictation to finish, and drops it if it is still not done: that takes no
+    time at all, keeps the words so far, and dictation then leaves the audio settings alone;
+  - an app that only says it is busy, without stopping dictation, keeps its audio settings too.
+
 - **Scenario:** The microphone is busy or refused
 - **Given:** a call holds the microphone (`microphoneBusy`), or speech recognition is off
 - **Then:**
@@ -336,7 +417,7 @@ Part of the [BugKit stories](README.md).
   after a headset change, or stops and decides whether to hand the audio back
 - **Then:**
   - each of those only asks; none of them takes the microphone, even while dictation is starting;
-  - dictation takes the microphone once, just before it opens it, after its last check; if the app says no there,
+  - dictation takes the microphone once, just before it opens it, after a check that found it free; if the app says no there,
     dictation does not start and says the microphone is in use by this app, as a busy check would, with no audio
     state from an earlier failed start;
   - an app that also gives a way to take it back hears, once, when that dictation ends by any stop, failure, closing
@@ -374,7 +455,7 @@ Part of the [BugKit stories](README.md).
   - only a route flapping, three rebuilds inside ten seconds, stops dictation with "The microphone stopped. Your note
     is still here.", the copied error carrying the engine change's fields.
 
-- **Scenario:** A device change settles with one rebuild (#142, bead bug-vxw; context-grabber #1698's rule)
+- **Scenario:** A device change settles with one rebuild (#142, bead bug-vxw; CG #1698's rule)
 - **Given:** I am dictating, and the input moves to another microphone (AirPods connecting, a USB microphone plugged in)
 - **When:** the audio engine is rebuilt for that change
 - **Then:**
@@ -385,7 +466,8 @@ Part of the [BugKit stories](README.md).
     counted change;
   - more changes while a rebuild or a recheck is pending are logged as `settling` and start nothing;
   - if the new microphone reads no audio yet (0 Hz, the phone still switching it over), dictation waits for it, up to
-    two seconds, looking about four times a second, and listens on it if a poll finds a valid format before the
+    two seconds (while it has heard nothing yet, as long as a start may take: 15 seconds, bead bug-11qz), looking
+    about four times a second, and listens on it if a poll finds a valid format before the
     deadline, the words so far kept;
   - if the deadline expires first, dictation stops with "The microphone stopped. Your note is still
     here.", the copied error saying it waited and found no audio format;
@@ -424,6 +506,14 @@ Part of the [BugKit stories](README.md).
   - the log has `dictation_route_change` with the reason the system gave, the input port types before and after, the
     input dictation started on, the one it is on now, the picked one (or none for Automatic), the milliseconds since
     start, and what was done (`keep`, `follow` or `back_on_pick`); a route change never stops dictation (#142).
+
+- **Scenario:** The log says which audio call was slow (#137)
+- **Given:** I dictate, then stop
+- **When:** the microphone opens and closes
+- **Then:**
+  - `dictation_start` has how long each call took that opened it, and `dictation_stop` how long the first audio took to
+    come, or that none came, and each call that closed it
+    ([the fields](../report-format.md#how-long-dictations-audio-calls-took)).
 
 - **Scenario:** The system interrupts the microphone (CG #1592)
 - **Given:** I am dictating a note
@@ -546,7 +636,7 @@ Given `<PREFIX>_BUG` notes and `<PREFIX>_BUG_AFTER=10`, reports capture evidence
 
 ### Choose the microphone and transcription service
 
-**Issues:** #1, #48, #163 (exercise-analyzer#429); beads bug-9j5, bug-ig8, bug-c7k
+**Issues:** #1, #48, #163 (EA #429); beads bug-9j5, bug-ig8, bug-c7k
 
 With dictation enabled, the report offers Automatic and an explicit “Refresh microphones” action to load iOS inputs. Opening a report does not reconfigure audio. The saved input preference applies to a fresh dictation and shows as “Saved microphone” until refreshed. Missing inputs are cleared on refresh, and a fresh dictation whose saved microphone is no longer connected (an unplugged USB receiver, say) listens on Automatic instead of failing, clears the saved choice and logs `dictation_input_unavailable` with the missing input (#163); an interruption during capture stops dictation without erasing text, and a route change is followed (#142). Apple Speech is the default, while a host factory can choose Deepgram or another streaming provider. Cloud providers skip Apple Speech authorization. Typed words and finalized speech survive interim revisions; save waits for final words, and canceled permission/network callbacks cannot alter another report.
 
@@ -554,8 +644,7 @@ Host coverage (Foundation, `swift test`): `DictationProviderTests.swift` verifie
 
 ### See the input level, and choose the microphone, on every voice input
 
-**From:** Igor, 2026-10-26: "When we're doing voice input can we make sure to be able to have a mic selector and
-then see the audio input levels? This should probably be on every voice input."
+**From:** Every voice input should have a mic selector and show the audio input level.
 **Issues:** beads bug-0b9
 **Status:** PR #99 (1d88f6b, 7e737a6, fb02ef1). The level arithmetic (silence, full scale, the dB mapping,
 smoothing, about 20 updates a second, a peak between updates) is verified on the host by `DictationLevelTests`. The
@@ -595,6 +684,22 @@ typecheck. A real voice moving the meter, and the controls on screen, are device
 
 With `captureScreenshots = false`, opening a report and launch-hook saving skip the renderer. The issue note and app-provided state still save; automatic screen images are neither displayed nor written. The default remains capture enabled. `ScreenshotPrivacyTests` verifies the lazy capture gate and persisted metadata on the host; its iOS-only case drives the real sheet and launch hook. Dictation, accessibility and interaction recording remain separately configurable.
 
+### Keep one screen out of a report
+
+- **Issues:** bug-d7ej
+- **Status:** the `keptOutOfBugReports()` modifier. The rule is host-tested (`aScreenKeepsOutWhileItShowsAndForAMomentAfter`); `ReportKeepOutUITests` runs the shake, the button, the launch hook, an automatic report and a closing screen on the simulator. A device check in an app is still to do.
+
+- **Given:** a screen that keeps itself out is showing
+- **When:** a report is opened by a shake or the button, or saved by a launch hook
+- **Then:** it has no picture, its accessibility tree is empty, and its context says "no screenshot: this screen keeps itself out", in the dialog and in the filed issue, so nobody takes it for a fault
+- **And:** the note, the app's context and files, the session log and the interaction breadcrumbs are attached as always
+
+- **Given:** the app files an automatic report meanwhile
+- **Then:** its accessibility tree is empty too and says that the screen keeps itself out (an automatic report never has a picture)
+
+- **Given:** a report opened just as that screen closes
+- **Then:** it still has no picture or tree, because a picture is the last frame drawn; one second later reports have both again
+
 ### Pull evidence from an App Group
 
 An app can give its store, log and crash capture the App Group's `Documents` directory. A listener entry with `app_group` reads that group's report index, report folders, logs and crashes using `appGroupDataContainer`. An entry without it retains `appDataContainer`. `scripts/pull-reports.sh` and its `--check` use the same domain for every copy, including `pull_extra`. Fake-tool listener and pull-reports tests verify the actual command arguments, identifier validation and that `--check` lists the group's unfiled reports. Paired-device entitlement/access checks remain a separate device verification.
@@ -603,7 +708,7 @@ An app can give its store, log and crash capture the App Group's `Documents` dir
 
 - **Summary:** An iOS app sets BugKit up with one call and one view modifier, the same way in every app (technical)
 - **From:** the bug-kit review of 2026-12-14, finding 10 (every app hand-wired eight steps and they drifted: two never
-  pruned logs, none prepared delivery before the dialog), approved by Igor the same day. Spec:
+  pruned logs, none prepared delivery before the dialog). Spec:
   [2026-12-14-bugkit-start-design.md](../superpowers/specs/2026-12-14-bugkit-start-design.md).
 - **Issues:** bug-buu, bug-fcm
 - **Status:** `BugKit.start` and `BugKitSession`; verified on the host by `BugKitStartTests` (the log, crash capture,

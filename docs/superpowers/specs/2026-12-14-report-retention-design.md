@@ -1,6 +1,6 @@
 # Reports do not pile up forever
 
-Bead bug-4w0. From the bug-kit review of 2026-12-14, finding 9, approved by Igor the same day.
+Bead bug-4w0. From the bug-kit review of 2026-12-14, finding 9.
 
 ## Summary
 

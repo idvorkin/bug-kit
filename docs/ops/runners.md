@@ -31,7 +31,7 @@ bug_kit() {
   done
   echo "no BugKit checkout: build once, or clone it to ~/gits/bug-kit" >&2; return 2
 }
-"$(bug_kit)/scripts/bugs-monitor.sh" exercise-analyzer
+"$(bug_kit)/scripts/bugs-monitor.sh" example-app
 ```
 
 The SwiftPM path depends on `-derivedDataPath`: EA's is `Build/`, CG's is `native/Build/`.

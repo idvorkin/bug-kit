@@ -1,6 +1,6 @@
 # VoiceKit: one speech engine API every app and keyboard can use
 
-Igor, 2026-12-02, on Larry's shared-code page (S1, thread igor2-88g.1989): *"Do them all."* Speech-to-text exists
+S1 of the shared-code list. Speech-to-text exists
 three times today: Voice KB's host engine, Voice KB's keyboard (since it records inside the keyboard, Voice KB
 PR #88), and BugKit's dictation for the report dialog. Each speaks Deepgram's streaming API its own way, and only
 one of them can run inside a keyboard, because a keyboard extension cannot link BugKit (bug-kit#26). VoiceKit is
@@ -10,7 +10,7 @@ the one copy.
 
 - One way to turn 16 kHz mono speech into words, the same in an app, a keyboard and the report dialog.
 - It runs inside an app extension: nothing in it needs the containing app, and nothing in it shows UI.
-- Deepgram's three ways of making words final that Voice KB measured (research.md, the Mac race on Igor's voice
+- Deepgram's three ways of making words final that Voice KB measured (research.md, the Mac race on a voice
   clone) are all available: wait for the service's final (exact, slowest), commit each word once the next has
   started ("live", about 1.1 s at p90 with no extra errors), and force a final every second ("fast", about 0.9 s,
   a few more errors).
@@ -46,9 +46,9 @@ Nothing new by itself. Once an app adopts it:
 - A service error, an unreadable reply and a dropped socket each end the session with an error that names no
   words, no reply body and no key.
 - A key the service refuses, and a device with no network, each end the session with an error of their own, apart
-  from a lost connection (Igor, 2026-12-02, Cockpit ask igor2-88g.2017). Only which one it was is reported: no key,
+  from a lost connection. Only which one it was is reported: no key,
   address, reply body or words.
 - Those two errors are only for a session that never connected. Once it has connected, every lost connection is
-  reported as a lost connection, whatever the cause (Larry, 2026-12-02, igor2-88g.2014).
+  reported as a lost connection, whatever the cause.
 - The session's log lines carry only counts, durations and modes.
 - The library builds for an iOS app extension, with the app-extension restriction on, and for macOS host tests.

@@ -1,6 +1,6 @@
 # One call at launch: `BugKit.start`
 
-Bead bug-buu. From the bug-kit review of 2026-12-14, finding 10, approved by Igor the same day.
+Bead bug-buu. From the bug-kit review of 2026-12-14, finding 10.
 
 ## Summary
 

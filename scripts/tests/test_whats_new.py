@@ -1,5 +1,6 @@
 """whats-new.sh end to end on a throwaway repository: the feed, and --check in both directions (#221)."""
 
+import datetime
 import json
 import os
 from pathlib import Path
@@ -80,6 +81,55 @@ def test_a_change_that_names_only_its_bead_is_listed(repo):
     assert repo.feed() == ["Recipes: search as I type"]
 
 
+def test_the_feed_groups_a_merges_lines_even_when_the_merge_is_not_among_the_apps_commits(repo):
+    repo.story(13, "Star a recipe")
+    repo.commit("Story 13 written", None)
+    repo.git("checkout", "-q", "-b", "me/story-99-index")
+    repo.commit("Search as I type (story 012)", "app/search.swift")
+    repo.commit("A star on each recipe (story 013)", "app/star.swift")
+    repo.merge("me/story-99-index")
+    merge = repo.git("rev-parse", "HEAD")
+    repo.commit("Bigger type (story 012)", "app/type.swift")
+    repo.feed()
+    days = json.loads((repo.root.parent / "feed.json").read_text())["days"]
+    items = [item for day in days for item in day["items"]]
+    assert [(i["text"], i["changeText"]) for i in items] == [
+        ("Bigger type", "Bigger type"),
+        ("Search as I type", "Search as I type"),
+        ("A star on each recipe", "Search as I type"),
+    ]
+    assert merge.startswith(items[1]["change"]) and items[1]["change"] == items[2]["change"]
+
+
+def test_the_lines_written_for_a_roll_out_are_in_the_feed_and_a_bad_file_is_named(repo):
+    today = datetime.date.today().isoformat()
+    notes = repo.root / "docs" / "whats-new"
+    notes.mkdir()
+    (notes / f"{today}.md").write_text("- Find a recipe by what is in it.\n- Star the ones I like.\n")
+    (notes / "soon.md").write_text("- Later.\n")
+    out = repo.root.parent / "feed.json"
+    result = repo.run(str(out))
+    assert result.returncode == 0 and "soon.md is not shown" in result.stderr
+    days = json.loads(out.read_text())["days"]
+    assert [(d["day"], d["notes"]) for d in days] == [
+        (today, [{"id": today, "lines": ["Find a recipe by what is in it", "Star the ones I like"]}])]
+
+
+def test_check_warns_and_passes_when_a_change_of_several_parts_has_no_words_of_its_own(repo):
+    repo.story(13, "Star a recipe")
+    base = repo.commit("Story 13 written", None)
+    repo.commit("Search as I type (story 012)", "app/search.swift")
+    alone = repo.run("--check", f"{base}..HEAD")
+    assert alone.returncode == 0 and "warn" not in alone.stdout and "Fixes" in alone.stdout
+    repo.commit("Story 013: a star on each recipe", "app/star.swift")
+    several = repo.run("--check", f"{base}..HEAD")
+    assert several.returncode == 0
+    assert "warn" in several.stdout and "2 parts" in several.stdout and "“Search as I type”" in several.stdout
+    repo.commit("Bigger stars (story 013)\n\nWhats-New: Find and star recipes as I type", "app/star.swift")
+    said = repo.run("--check", f"{base}..HEAD")
+    assert said.returncode == 0 and "warn" not in said.stdout
+
+
 def test_the_storys_own_commit_list_finds_a_change_that_names_nothing(repo):
     sha = repo.commit("An index", "app/find.txt")
     repo.story(13, "Results show while I type", status=f"implemented in {sha[:8]}")
@@ -124,6 +174,38 @@ def test_check_each_merge_names_the_one_without_a_line(repo):
     fails = [line for line in result.stdout.splitlines() if line.startswith("FAIL")]
     assert len(fails) == 1 and "Merge bad" in fails[0]
     assert result.stdout.count("\nok ") + result.stdout.startswith("ok ") == 2
+
+
+def test_check_each_merge_judges_mains_changes_one_by_one_when_main_was_merged_in(repo):
+    repo.story(13, "Star a recipe")
+    start = repo.commit("Story 13 written", None)
+    repo.git("checkout", "-q", "-b", "side")
+    repo.commit("Bigger type (story 012)", "app/type.txt")
+    repo.git("checkout", "-q", "main")
+    repo.commit("Story 013: a star on each recipe", "app/star.txt")
+    repo.commit("A bigger picture", "app/picture.txt")
+    repo.git("checkout", "-q", "side")
+    repo.git("merge", "-q", "--no-ff", "-m", "Merge branch 'main' into side", "main")
+    result = repo.run("--check", f"{start}..side", "--each-merge")
+    assert result.returncode == 1
+    heads = [line.split(" ", 2) for line in result.stdout.splitlines() if line.startswith(("ok ", "FAIL "))]
+    said = sorted((line.split()[0], " ".join(line.split()[2:]).split(":")[0]) for line in map(" ".join, heads))
+    assert said == [("FAIL", "A bigger picture"), ("ok", "Bigger type (story 012)"), ("ok", "Story 013")]
+
+
+def test_check_each_merge_names_the_words_of_the_story_the_merge_names(repo):
+    repo.story(13, "Star a recipe")
+    start = repo.commit("Story 13 written", None)
+    repo.git("checkout", "-q", "-b", "side")
+    repo.commit("Story 012: search", "app/search.txt")
+    repo.commit("Story 013: stars", "app/star.txt")
+    repo.git("checkout", "-q", "main")
+    repo.git("merge", "-q", "--no-ff", "-m", "Merge side", "-m", "Stars (story 013)", "side")
+    result = repo.run("--check", f"{start}..main", "--each-merge")
+    assert result.returncode == 0 and "Their row will read “Star a recipe”" in result.stdout
+    repo.feed()
+    days = json.loads((repo.root.parent / "feed.json").read_text())["days"]
+    assert {item["changeText"] for day in days for item in day["items"]} == {"Star a recipe"}
 
 
 def test_without_history_the_build_gets_an_empty_feed_and_the_check_cannot_tell(tmp_path, cache):

@@ -111,7 +111,7 @@ def test_a_second_watcher_exits_75(tmp_path):
 
 
 def test_with_a_thread_only_a_failed_publish_is_posted(tmp_path):
-    # Larry, 2026-12-14: each post wakes his session; /builds is the record of what was published.
+    # Each post wakes the thread's reader; /builds is the record of what was published.
     seed, app, env = setup(tmp_path)
     posts = tmp_path / "posts.log"
     larry = tmp_path / "bin" / "larry"

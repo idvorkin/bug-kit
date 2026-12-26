@@ -10,7 +10,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **From:** CG story 148 (#165), f3d2758
 - **Status:**
   - `WhatsNew.build`, `WhatsNew.stories` and `WhatsNew.commits(fromLog:)` are verified on the host by `WhatsNewTests`:
-    - by local day, newest first, one line per story per day;
+    - by local day, newest first, one line per story per day when the history is not given (with it, [story 100](#user-story-100));
     - bookkeeping commits dropped;
     - summaries taken from the stories;
     - the log text parsed.
@@ -27,9 +27,9 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **When:** I open *What's new*
 - **Then:**
   - I see one section per day, newest first;
-  - each change appears once per story per day, with its story and issue under it;
+  - each change is a row that says what changed; one with several parts says how many and opens to them, each with its story and issue ([story 100](#user-story-100));
   - there are no status or merge lines;
-  - the log has `ui` open_whats_new with the days and changes.
+  - the log has `ui` open_whats_new with the days, rows and changes.
 
 - **Scenario:** Nothing to show
 - **Given:** a build made without the project's history, or with no story change in thirty days
@@ -53,7 +53,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 #### Acceptance Criteria:
 - **Scenario:** A tap
 - **Given:** the build passed `--base-url https://github.com/<owner>/<repo>/blob/main/docs/stories/`
-- **When:** I tap a change
+- **When:** I tap a row with one part, or a part of an opened row
 - **Then:** its story opens at its own heading (`#user-story-NNN`), and the log has `ui` open_story with the story and the address
 
 ---
@@ -62,8 +62,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Summary:** A commit that names its story only in its message, or through its issue or bead, or that only its story names, still shows
 - **From:** CG #246 (6b1d0aa)
-- **Issues:** [#221](https://github.com/idvorkin/bug-kit/issues/221), bug-pmpn
-- **Status:** `WhatsNew.parse(subject:body:issueStories:)` with `issueStories(fromMarkdown:)`. Verified on the host by `aSubjectWithoutAStoryFindsItInTheMessageOrThroughItsIssue`. Its words as a plain sentence ([#217](https://github.com/idvorkin/bug-kit/issues/217), bug-m0v): host `aCommitPrefixIsNotShown`, `aTrailingBeadIDIsNotShown` and `aBracketWithABeadIDGivesOnlyItsIssue`; `scripts/whats-new.sh` on six apps' real histories, 2026-12-21, before the rule for a bracket that mixes bead ids with issues or stories was added. Through the story's own commits and beads (#221): host `WhatsNewStoryTests` and `scripts/tests/test_whats_new.py`; [spec](../superpowers/specs/2026-12-23-whats-new-finds-the-story-design.md).
+- **Issues:** [#221](https://github.com/idvorkin/bug-kit/issues/221), bug-pmpn, bug-qnld
+- **Status:** `WhatsNew.parse(subject:body:issueStories:)` with `issueStories(fromMarkdown:)`. Verified on the host by `aSubjectWithoutAStoryFindsItInTheMessageOrThroughItsIssue`. Its words as a plain sentence ([#217](https://github.com/idvorkin/bug-kit/issues/217), bug-m0v): host `aCommitPrefixIsNotShown`, `aTrailingBeadIDIsNotShown` and `aBracketWithABeadIDGivesOnlyItsIssue`; `scripts/whats-new.sh` on six apps' real histories, 2026-12-21, before the rule for a bracket that mixes bead ids with issues or stories was added. Through the story's own commits and beads (#221), and which words stay when changes share a story's line (bug-qnld): host `WhatsNewStoryTests`, `aRowWithAFixsWordsStillOpensToTheStoryItBuilt` and `scripts/tests/test_whats_new.py`; [spec](../superpowers/specs/2026-12-23-whats-new-finds-the-story-design.md).
 
 #### Use Case:
 - **As a** developer who wrote a plain subject and named the story in the body, or only a bead, or nothing
@@ -95,8 +95,14 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** a commit that names nothing, and a story whose Status line names it
 - **Then:** when it is the first commit the Status names, the change reads as the story's Summary, since that commit built the story; a commit that built several stories gives a line for each
 - **And:** when it is a later commit of the story, the change reads in its own words
-- **And given:** a fix to that story on the day it was built
-- **Then:** there is one line, the Summary, and a dismissed home row comes back for the fix
+- **And given:** a fix to that story in the change that built it
+- **Then:** there is one line, the Summary
+- **And given:** that fix has a "Whats-New: Search as you type" line (bug-qnld)
+- **Then:** the change's row says "Search as you type" and the story's part is still the Summary
+- **And given:** two changes that share a story's one line
+- **Then:** a Summary has it before "Whats-New:" words, and those before a commit's own title; of two alike, the newer. The other goes under another story that names it and has no line, when there is one
+- **And given:** a fix to that story in a later change the same day
+- **Then:** the story's row keeps the Summary, the fix is under *Fixes* in its own words ([story 102](#user-story-102)), and a dismissed home row comes back for it
 
 - **Scenario:** The Status names a commit that is not in history (#221)
 - **Given:** a rebase or a squash merge replaced the commit
@@ -116,7 +122,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Summary:** A change to the app that What's new would not mention is named before it ships
 - **From:** [#221](https://github.com/idvorkin/bug-kit/issues/221)
-- **Issues:** bug-pmpn
+- **Issues:** bug-pmpn, bug-f3uz, bug-h77c
 - **Status:** `whats-new.sh --check` and `WhatsNew.verdict`; verified on the host by `WhatsNewStoryTests` (the check) and `scripts/tests/test_whats_new.py` (a throwaway repository, both directions). Each app adds it to its own test and deploy recipes.
 
 #### Use Case:
@@ -138,6 +144,16 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** a branch of tests, docs or tooling only, or one with "Whats-New: none" in any commit's message, an empty commit added later included
 - **Then:** it passes, and says which of the two it was
 
+- **Scenario:** Words nobody would see (bug-f3uz)
+- **Given:** a branch that gives no line, while one of its commits, a `refactor:` or an empty one say, has a "Whats-New: Recipes open faster" line
+- **Then:** it fails and names that commit, since somebody wrote that there is something to see
+
+- **Scenario:** A merge with a title of its own (bug-h77c)
+- **Given:** a branch of tests only, merged as "Quieter checks (#9)"
+- **Then:** it passes, as it does under git's own title; a commit in the branch that needs a line is still named
+- **And given:** a merge with a story number in its own title, over commits that give no line
+- **Then:** it fails and names the merge, since the list never shows a merge's title
+
 - **Scenario:** Before an install
 - **Given:** several merges since the last installed build
 - **When:** I run it with `--each-merge` over that range
@@ -146,6 +162,114 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** It cannot tell
 - **Given:** no git history, a commit that is not there, or no compiler
 - **Then:** it exits 3 and says it did not check; the build phase never runs the check, and still never fails a build
+
+---
+
+### User Story 100:
+
+- **Summary:** A long day in What's new is one row per change, and a row opens to its parts
+- **Status:** `WhatsNew.build(commits:from:history:)`, `WhatsNewChange` and `WhatsNewView`. Verified on the host by `WhatsNewRowsTests` and `scripts/tests/test_whats_new.py`; on a simulator (iPhone 17, iOS 27.3, 2026-12-23) with made-up feeds: closed, opened and closed again, the largest text size, a feed from an older build, and the row's accessibility element saying its number of parts and whether it is open. `BugKitUpdatesView` lists the same rows there. On watchOS, which has no `DisclosureGroup`, the row is a button that opens in place; that is only compiled, not run. Nobody has listened to VoiceOver read them (bug-r0kw)
+- **Issues:** bug-hya4, bug-v9g3
+- **Spec:** [What you can do now, then one row per change](../superpowers/specs/2026-12-23-whats-new-rows-design.md)
+
+#### Use Case:
+- **As someone** who installs a build that brought ten changes
+- **I want to** see ten rows, and open the ones I care about
+- **so that** I can read the day on a phone
+
+#### Acceptance Criteria:
+- **Scenario:** A day of merged pull requests
+- **Given:** a day on which three pull requests were merged: one built eight stories, one built two, one fixed one
+- **When:** I open *What's new*
+- **Then:** the day has three rows, the newest merge first, all closed; two say how many parts they have; the third is under *Fixes* ([story 102](#user-story-102))
+
+- **Scenario:** Opening a row
+- **Given:** the row with eight parts
+- **When:** I tap it
+- **Then:** it opens in place to eight parts in the order they were made; each says its story and opens it; the log has `ui` open_change with the number of parts
+
+- **Scenario:** What a row says
+- **Given:** a pull request whose merge or commits have a "Whats-New: Share several photos at once" line
+- **Then:** the row says those words
+- **And:** without such a line it says the part for the story the merge names, else the first part; never a branch's name or a pull request's title
+
+- **Scenario:** Several parts and no words for them all
+- **Given:** a branch whose commits give two parts, and none has a "Whats-New:" line
+- **When:** its tests run `whats-new.sh --check`
+- **Then:** the check passes with a warning: the words the row will show, and how to give better ones
+
+- **Scenario:** A pull request that took two days
+- **Given:** its commits are from Monday and it was merged on Tuesday
+- **Then:** it is one row, on Tuesday
+
+- **Scenario:** Two pull requests built on one story in a day (bug-v9g3)
+- **Given:** both commits say "Story 012: …", so both parts say the story's Summary
+- **When:** the newer one has a "Whats-New: Search as you type" line and no other part, so its row shows only that
+- **Then:** the day has two rows, "Search as you type" and the Summary; no change's words are missing from the day
+- **And:** when the newer row says the Summary itself, or opens to it, the two are one row
+
+- **Scenario:** With VoiceOver, or at the largest text size
+- **Then:** VoiceOver says the row's words, its number of parts, and whether it is open; no words are cut
+
+- **Scenario:** A feed without changes
+- **Given:** a feed from an older build
+- **Then:** each line is a row of its own
+
+---
+
+### User Story 101:
+
+- **Summary:** What's new starts with a few plain lines on what I can do now
+- **Status:** `WhatsNewNote`, `WhatsNew.build(…notes:)`, `scripts/whats-new.sh`, `BugKitNewerBuild.notes`. Verified on the host by `WhatsNewRowsTests` and `scripts/tests/test_whats_new.py`; on a simulator (iPhone 17, iOS 27.3, 2026-12-23) with a made-up feed, at the standard and the largest text size, and in `BugKitUpdatesView`
+- **Issues:** bug-hya4
+- **Spec:** [What you can do now, then one row per change](../superpowers/specs/2026-12-23-whats-new-rows-design.md)
+
+#### Use Case:
+- **As someone** who opens a new build with a minute to spare
+- **I want to** read two to five lines, written for me, on what I can now do
+- **so that** I know what to try without reading what each commit did
+
+#### Acceptance Criteria:
+- **Scenario:** Lines for this build
+- **Given:** `docs/whats-new/2026-10-06.md` holds three lines, merged before the build
+- **When:** I open *What's new*
+- **Then:** Oct 6 starts with those three lines, above its rows; the home screen's line says the first of them
+
+- **Scenario:** Nobody wrote any
+- **Given:** no file for the day
+- **Then:** the day has just its rows, and the build neither fails nor warns
+
+- **Scenario:** A second build the same day
+- **Given:** `2026-10-06-2.md` as well
+- **Then:** its lines come first; a home row I had dismissed comes back
+
+- **Scenario:** Before installing
+- **Given:** *Updates* lists a newer build that carries lines mine doesn't
+- **Then:** its lines are above its changes
+
+---
+
+### User Story 102:
+
+- **Summary:** A day's small fixes share one row in What's new
+- **Status:** `WhatsNewItem.fix` and `WhatsNewChange.rows`. Verified on the host by `WhatsNewRowsTests`; on a simulator (iPhone 17, iOS 27.3, 2026-12-23) with a made-up feed: closed, then opened
+- **Issues:** bug-hya4
+- **Spec:** [What you can do now, then one row per change](../superpowers/specs/2026-12-23-whats-new-rows-design.md)
+
+#### Use Case:
+- **As someone** reading a day of changes
+- **I want to** see the small fixes as one row
+- **so that** the larger changes stand out, and I can still open the fixes
+
+#### Acceptance Criteria:
+- **Scenario:** Three fixes and a feature
+- **Given:** a day with one change that built a story and three that only changed what stories already describe
+- **When:** I open *What's new*
+- **Then:** the feature has its row, and below it *Fixes* says "3 fixes" and opens to the three, each in its own words, with its story
+
+- **Scenario:** A fix worth its own row
+- **Given:** one of the fixes has a "Whats-New:" line
+- **Then:** it is a row of its own, in those words
 
 ---
 
@@ -201,10 +325,10 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 ### User Story 035:
 
 - **Summary:** Updates: this build against the Cockpit's builds, Install the newest, and what each newer build changed
-- **From:** Igor, Cockpit chat 2026-11-30 07:59 ([#151](https://github.com/idvorkin/bug-kit/issues/151))
+- **From:** [#151](https://github.com/idvorkin/bug-kit/issues/151)
 - **Status:**
   - `BugKitUpdates` (Foundation: the Cockpit's build list, this build's commit, the comparison and each newer build's own changes) and `BugKitUpdatesView` / `BugKitUpdatesLink` (SwiftUI). Verified on the host by `UpdatesTests`; the view by typecheck.
-  - Checked against the live Cockpit's `/builds/index.json` (cockpit 8e0eaf1, 2026-11-30): its 3 Grabber builds decode; 26c1de6c reads up to date; 874e192b reads one newer build adding 16 stories; a commit not on the Cockpit reads not listed; no commit reads can't compare.
+  - Checked against the live Cockpit's `/builds/index.json` (2026-11-30): its builds decode; the newest build reads up to date; an older one reads one newer build and its stories; a commit not on the Cockpit reads not listed; no commit reads can't compare.
   - Lists main's builds only, ordered by build number (bug-e2b): see story 036's "Only main's builds".
   - Still to do: a device check (one app behind, one up to date) once an app adopts it.
 
@@ -259,11 +383,11 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 ### User Story 036:
 
 - **Summary:** The app checks the Cockpit by itself and a small banner offers a newer build: "Build N is ready: What's new · Install"
-- **From:** Igor, 2026-12-14 ("every app should check the Cockpit for a newer build and offer to install it … that one, I can install over the web"); spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
-- **Issues:** bug-cz4 (Install did nothing on the phone, grabber 5349 to 5359, 2026-12-14)
+- **From:** every app should check the Cockpit for a newer build and offer to install it over the web; spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
+- **Issues:** bug-cz4 (Install did nothing on the phone)
 - **Status:**
   - `BugKitUpdateMonitor` (Foundation: the throttle, the offer rule, dismissal, the log) and `.bugKitUpdates(…)` (the banner, iOS; nothing elsewhere). Verified on the host by `UpdateMonitorTests` (macOS, so the modifier's no-op off iOS compiles); the banner by typecheck (generic iOS, watchOS and Mac Catalyst builds). Merged in [3fa41bd](https://github.com/idvorkin/bug-kit/commit/3fa41bd) (#190), released as v0.4.13; CI's Swift 6 iOS and watchOS compile passed. A remembered offer must be main's, and Updates names branch-only and branch builds (bug-0fb): host `UpdateMonitorTests`. Only main's builds, one order (bug-e2b): `CockpitBuild.isMain` (the Cockpit's `channel`, else the name), `builds(for:in:)` by build number; the uploaders' `-branch` mark; host `UpdateMonitorTests`, `UpdatesTests`, `test_ota_upload.py`, `test_release_scripts.py`. Still to do: a device check once an app with two published builds adopts it.
-  - Install, judged (bug-cz4): `BugKitInstallOutcome` and `BugKitUpdates.buildsPage` (Foundation), `BugKitInstallTracker` (iOS: SwiftUI `openURL` with its result, the app resigning active as the prompt). Verified on the host by `UpdateInstallTests`; the banner and Updates by typecheck (Swift 6, iOS app and app extension). Still to do: the device check, the first `install_open`/`install_prompt` from Igor's phone, which also shows whether the install alert makes the app resign active.
+  - Install, judged (bug-cz4): `BugKitInstallOutcome` and `BugKitUpdates.buildsPage` (Foundation), `BugKitInstallTracker` (iOS: SwiftUI `openURL` with its result, the app resigning active as the prompt). Verified on the host by `UpdateInstallTests`; the banner and Updates by typecheck (Swift 6, iOS app and app extension). Still to do: the device check, the first `install_open`/`install_prompt` from a phone, which also shows whether the install alert makes the app resign active.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -326,7 +450,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 ### User Story 037:
 
 - **Summary:** Optionally, a notification when a newer build lands while the app is in the background
-- **From:** Igor, 2026-12-14 (same request); spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
+- **From:** the same request; spec [2026-12-14-automatic-update-check-design.md](../superpowers/specs/2026-12-14-automatic-update-check-design.md); bead bug-kkt
 - **Status:**
   - `BugKitUpdateMonitor.backgroundCheck` (which build to announce, once) verified on the host by `UpdateMonitorTests`; the refresh scheduling and the notification by typecheck. Merged in [3fa41bd](https://github.com/idvorkin/bug-kit/commit/3fa41bd) (#190), v0.4.13; no app turns it on yet. Still to do: a device check (background refresh time is iOS's to give).
 
@@ -348,7 +472,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 ### User Story 038:
 
 - **Summary:** Every app's main is published to the Cockpit after its merges, so an installed build can offer it
-- **From:** Igor, 2026-12-14 ("every app should check the Cockpit for a newer build and offer to install it"); the lead: every app publishes each merge, never slowing a merge; bead bug-kkt
+- **From:** every app publishes each merge, never slowing a merge; bead bug-kkt
 - **Status:**
   - `scripts/ota-watch.sh`: polls each app's origin/main, waits for main to be quiet, builds it with the app's `just ota` in a worktree of its own, one app at a time and only under a load limit. Verified on the host by `scripts/tests/test_ota_watch.py` (quiet wait, the worktree, no rebuild, a failure kept until main moves, a busy lane retried, one watcher). Still to do: running it on the Mac for every app.
 

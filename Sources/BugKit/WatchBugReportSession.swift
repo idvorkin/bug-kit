@@ -25,8 +25,8 @@ public struct WatchBugReportSession: Sendable {
     log?.flush()  // so the copied session.jsonl holds the moments before the report
     let saved = await writer.write(
       note: trimmed, screen: screen, context: context, screenshotPNG: nil,
-      log: log?.position, extraFiles: nil)
-    guard saved.indexWritten else { throw SaveError.indexNotWritten }
+      log: log?.position, extraFiles: nil, callerKeepsNote: true)
+    guard saved.isSaved else { throw SaveError.indexNotWritten }
     return saved.report
   }
 }
