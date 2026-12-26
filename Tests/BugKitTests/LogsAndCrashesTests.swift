@@ -201,7 +201,8 @@ private final class Events: @unchecked Sendable {
     #expect(fault.hasPrefix("fault address 0x8 code "), "\(fault)")
     #expect(fault.contains(" thread other "), "\(fault)")
     for register in ["pc", "lr", "fp", "sp"] {
-      #expect(fault.range(of: " \(register) 0x[0-9a-f]{6,}", options: .regularExpression) != nil, "\(register): \(fault)")
+      #expect(
+        fault.range(of: " \(register) 0x[0-9a-f]{6,}", options: .regularExpression) != nil, "\(register): \(fault)")
     }
     let at = try #require(lines.firstIndex(of: "pc and lr:"))
     #expect(lines[at + 1].contains("aCrashFileSaysWhereTheFaultWas"), "\(lines[at + 1])")

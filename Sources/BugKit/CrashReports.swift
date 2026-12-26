@@ -11,8 +11,8 @@ import Foundation
 ///
 /// - MetricKit hands the app its own crash and hang diagnostics on a later launch. Each payload is written to
 ///   `crashes/<stamp>.json` under the storage root and announced as `crash_report` (kind crash or hang).
-/// - MetricKit can take days on a development build, so a signal handler writes `signal-<epoch>.txt` (the crashing
-///   thread's raw backtrace) and an uncaught Objective-C exception writes `exception-<epoch>.txt` (name, reason,
+/// - MetricKit can take days on a development build, so a signal handler writes `signal-<epoch>.txt` (where the fault
+///   was, the crashing thread's raw backtrace, and the code addresses on its stack) and an uncaught Objective-C exception writes `exception-<epoch>.txt` (name, reason,
 ///   symbolized stack). One file per crash: the abort after an exception writes no second file.
 /// - At the next launch each of those files is announced once as `crash_report` (kind signal or exception, the
 ///   first lines as `top`) and renamed `.reported.txt`, so it is never announced again (EA #87).
@@ -140,6 +140,8 @@ public final class CrashReports: NSObject, @unchecked Sendable {
   private nonisolated(unsafe) var crashSystemReport: sig_atomic_t = 1
   /// The same path as a String, for the exception handler (which, unlike the signal handler, may allocate).
   private nonisolated(unsafe) var crashFolderString = ""
+  /// The app's own code: what tells an address in it, and by it which thread's stack another address lies in.
+  private nonisolated(unsafe) var crashImageStart: UInt = 0
 
   private func installSignalHandlers(folder: URL, systemReport: Bool) {
     crashSystemReport = systemReport ? 1 : 0
@@ -147,7 +149,13 @@ public final class CrashReports: NSObject, @unchecked Sendable {
     folder.path.utf8CString.withUnsafeBufferPointer { src in
       for i in 0..<min(src.count, crashFolderPath.count - 64) { crashFolderPath[i] = src[i] }
     }
-    for sig in [SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGTRAP, SIGFPE] { signal(sig, crashSignalHandler) }
+    crashImageStart = UInt(bitPattern: _dyld_get_image_header(0))
+    for sig in [SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGTRAP, SIGFPE] {
+      var action = sigaction()
+      action.__sigaction_u.__sa_sigaction = crashSignalHandler
+      action.sa_flags = SA_SIGINFO | SA_RESTART  // SA_RESTART as `signal` sets it
+      sigaction(sig, &action, nil)
+    }
     // An Objective-C exception aborts through SIGABRT and the signal backtrace never says which one; this runs first,
     // on the throwing thread.
     NSSetUncaughtExceptionHandler { exception in
@@ -160,8 +168,10 @@ public final class CrashReports: NSObject, @unchecked Sendable {
     }
   }
 
-  private func crashSignalHandler(_ sig: Int32) {
-    if exceptionFileWritten == 0 { writeSignalFile(sig) }
+  private func crashSignalHandler(
+    _ sig: Int32, _ info: UnsafeMutablePointer<__siginfo>?, _ context: UnsafeMutableRawPointer?
+  ) {
+    if exceptionFileWritten == 0 { writeSignalFile(sig, CrashFault(info, context)) }
     // On the simulator the file is the report: end here, with the shell's status for a signal, so the Mac never
     // writes its own report or puts up its dialog (#131). That report blamed the wrong thread anyway: the process
     // kills itself, so it names whichever thread it likes, and only the file above has the one that crashed.
@@ -171,8 +181,86 @@ public final class CrashReports: NSObject, @unchecked Sendable {
     raise(sig)
   }
 
+  /// What the system says of the fault (bug-cvm). `backtrace` alone never has the instruction that failed: the frame it
+  /// prints after `_sigtramp` is the return-address register, and with that register's frame overwritten nothing follows.
+  private struct CrashFault {
+    var address: UInt = 0
+    var code: Int32 = 0
+    var pc: UInt = 0
+    var lr: UInt = 0
+    var fp: UInt = 0
+    var sp: UInt = 0
+
+    init(_ info: UnsafeMutablePointer<__siginfo>?, _ context: UnsafeMutableRawPointer?) {
+      if let info {
+        address = UInt(bitPattern: info.pointee.si_addr)
+        code = info.pointee.si_code
+      }
+      #if arch(arm64)
+        guard let machine = context?.assumingMemoryBound(to: ucontext_t.self).pointee.uc_mcontext else { return }
+        pc = UInt(machine.pointee.__ss.__pc)
+        lr = UInt(machine.pointee.__ss.__lr)
+        fp = UInt(machine.pointee.__ss.__fp)
+        sp = UInt(machine.pointee.__ss.__sp)
+      #endif
+    }
+  }
+
+  /// `fault address 0x8 code 2 thread other pc 0x… lr 0x… fp 0x… sp 0x… stack 0x…-0x… app 0x…`, one line, so the log's
+  /// `top` has it. `stack` is the crashed thread's own, `app` where the app's binary is loaded.
+  private func writeFaultLine(_ fault: CrashFault, stack: ClosedRange<UInt>, to fd: Int32) {
+    withUnsafeTemporaryAllocation(of: CChar.self, capacity: 400) { line in
+      var n = appendASCII("fault address ", to: line, at: 0)
+      n = appendHex(fault.address, to: line, at: n)
+      n = appendASCII(" code ", to: line, at: n)
+      n = appendDecimal(Int(max(fault.code, 0)), to: line, at: n)
+      n = appendASCII(pthread_main_np() != 0 ? " thread main" : " thread other", to: line, at: n)
+      func named(_ name: StaticString, _ value: UInt) {
+        n = appendASCII(name, to: line, at: n)
+        n = appendHex(value, to: line, at: n)
+      }
+      named(" pc ", fault.pc)
+      named(" lr ", fault.lr)
+      named(" fp ", fault.fp)
+      named(" sp ", fault.sp)
+      named(" stack ", stack.lowerBound)
+      named("-", stack.upperBound)
+      named(" app ", crashImageStart)
+      line[n] = 0x0A
+      _ = write(fd, line.baseAddress!, n + 1)
+    }
+  }
+
+  /// The code addresses in the 8 KB of stack above the fault. When a frame was overwritten the backtrace ends at once,
+  /// and these are the callers still to be read. Some are leftovers, so they are clues, not a backtrace.
+  private func writeStackCode(_ fault: CrashFault, stack: ClosedRange<UInt>, to fd: Int32) {
+    guard fault.sp & 7 == 0, stack.contains(fault.sp) else { return }
+    writeASCII("code addresses on the stack, nearest first:\n", to: fd)
+    withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: 40) { found in
+      var count = 0
+      var at = fault.sp
+      let end = min(stack.upperBound, fault.sp + 8192)
+      while at + 8 <= end, count < found.count {
+        // A pointer signed by the system's arm64e code keeps its address in the low 39 bits.
+        let word = UnsafePointer<UInt>(bitPattern: at)!.pointee & 0x7F_FFFF_FFFF
+        at += 8
+        var image = Dl_info()
+        guard word > 0x1_0000_0000, !stack.contains(word),
+          dladdr(UnsafeRawPointer(bitPattern: word), &image) != 0
+        else { continue }
+        found[count] = UnsafeMutableRawPointer(bitPattern: word)
+        count += 1
+      }
+      backtrace_symbols_fd(found.baseAddress!, Int32(count), fd)
+    }
+  }
+
+  private func writeASCII(_ text: StaticString, to fd: Int32) {
+    _ = write(fd, text.utf8Start, text.utf8CodeUnitCount)
+  }
+
   /// Writes `<folder>/signal-<epoch>.txt` with stack buffers (`withUnsafeTemporaryAllocation`) and raw syscalls.
-  private func writeSignalFile(_ sig: Int32) {
+  private func writeSignalFile(_ sig: Int32, _ fault: CrashFault) {
     withUnsafeTemporaryAllocation(of: CChar.self, capacity: 1100) { path in
       var n = 0
       crashFolderPath.withUnsafeBufferPointer { folder in
@@ -190,10 +278,18 @@ public final class CrashReports: NSObject, @unchecked Sendable {
         head[h] = 0x0A
         _ = write(fd, head.baseAddress!, h + 1)
       }
+      let top = UInt(bitPattern: pthread_get_stackaddr_np(pthread_self()))
+      let stack = (top - UInt(pthread_get_stacksize_np(pthread_self())))...top
+      writeFaultLine(fault, stack: stack, to: fd)
       withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: 128) { frames in
         let count = backtrace(frames.baseAddress!, 128)
         backtrace_symbols_fd(frames.baseAddress!, count, fd)
+        writeASCII("pc and lr:\n", to: fd)
+        frames[0] = UnsafeMutableRawPointer(bitPattern: fault.pc)
+        frames[1] = UnsafeMutableRawPointer(bitPattern: fault.lr & 0x7F_FFFF_FFFF)
+        backtrace_symbols_fd(frames.baseAddress!, 2, fd)
       }
+      writeStackCode(fault, stack: stack, to: fd)
       close(fd)
     }
   }
@@ -203,6 +299,19 @@ public final class CrashReports: NSObject, @unchecked Sendable {
     var i = start
     text.withUTF8Buffer { bytes in
       for b in bytes { buffer[i] = CChar(bitPattern: b); i += 1 }
+    }
+    return i
+  }
+
+  private func appendHex(_ value: UInt, to buffer: UnsafeMutableBufferPointer<CChar>, at start: Int) -> Int {
+    var i = appendASCII("0x", to: buffer, at: start)
+    var shift = UInt.bitWidth - 4
+    while shift > 0, value >> shift == 0 { shift -= 4 }
+    while shift >= 0 {
+      let digit = CChar(truncatingIfNeeded: (value >> shift) & 15)
+      buffer[i] = digit < 10 ? 48 + digit : 87 + digit
+      i += 1
+      shift -= 4
     }
     return i
   }
