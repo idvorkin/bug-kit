@@ -12,7 +12,7 @@ import Foundation
 /// - MetricKit hands the app its own crash and hang diagnostics on a later launch. Each payload is written to
 ///   `crashes/<stamp>.json` under the storage root and announced as `crash_report` (kind crash or hang).
 /// - MetricKit can take days on a development build, so a signal handler writes `signal-<epoch>.txt` (where the fault
-///   was, the crashing thread's raw backtrace, and the code addresses on its stack) and an uncaught Objective-C exception writes `exception-<epoch>.txt` (name, reason,
+///   was, the crashing thread's raw backtrace, and the return addresses on its stack) and an uncaught Objective-C exception writes `exception-<epoch>.txt` (name, reason,
 ///   symbolized stack). One file per crash: the abort after an exception writes no second file.
 /// - At the next launch each of those files is announced once as `crash_report` (kind signal or exception, the
 ///   first lines as `top`) and renamed `.reported.txt`, so it is never announced again (EA #87).
@@ -231,29 +231,41 @@ public final class CrashReports: NSObject, @unchecked Sendable {
     }
   }
 
-  /// The code addresses in the 8 KB of stack above the fault. When a frame was overwritten the backtrace ends at once,
-  /// and these are the callers still to be read. Some are leftovers, so they are clues, not a backtrace.
-  private func writeStackCode(_ fault: CrashFault, stack: ClosedRange<UInt>, to fd: Int32) {
-    guard fault.sp & 7 == 0, stack.contains(fault.sp) else { return }
-    writeASCII("code addresses on the stack, nearest first:\n", to: fd)
-    withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: 40) { found in
-      var count = 0
-      var at = fault.sp
-      let end = min(stack.upperBound, fault.sp + 8192)
-      while at + 8 <= end, count < found.count {
-        // A pointer signed by the system's arm64e code keeps its address in the low 39 bits.
-        let word = UnsafePointer<UInt>(bitPattern: at)!.pointee & 0x7F_FFFF_FFFF
-        at += 8
-        var image = Dl_info()
-        guard word > 0x1_0000_0000, !stack.contains(word),
-          dladdr(UnsafeRawPointer(bitPattern: word), &image) != 0
-        else { continue }
-        found[count] = UnsafeMutableRawPointer(bitPattern: word)
-        count += 1
+  #if arch(arm64)  // not the Watch's arm64_32, nor an Intel Mac: they get the fault line's address and thread
+    /// A pointer signed by the system's arm64e code keeps its address in the low 39 bits.
+    private let codeAddressBits: UInt = 0x7F_FFFF_FFFF
+
+    /// The return addresses in the 8 KB of stack above the fault. When a frame was overwritten the backtrace ends at once,
+    /// and these are the callers still to be read. Some are leftovers, so they are clues, not a backtrace.
+    private func writeStackCode(_ fault: CrashFault, stack: ClosedRange<UInt>, to fd: Int32) {
+      guard fault.sp & 7 == 0, stack.contains(fault.sp) else { return }
+      writeASCII("return addresses on the stack, nearest first:\n", to: fd)
+      withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: 40) { found in
+        var count = 0
+        var at = fault.sp
+        let end = min(stack.upperBound, fault.sp + 8192)
+        while at + 8 <= end, count < found.count {
+          let word = UnsafePointer<UInt>(bitPattern: at)!.pointee & codeAddressBits
+          at += 8
+          var image = Dl_info()
+          guard word > 0x1_0000_0000, !stack.contains(word),
+            dladdr(UnsafeRawPointer(bitPattern: word), &image) != 0, followsCall(word, in: image)
+          else { continue }
+          found[count] = UnsafeMutableRawPointer(bitPattern: word)
+          count += 1
+        }
+        backtrace_symbols_fd(found.baseAddress!, Int32(count), fd)
       }
-      backtrace_symbols_fd(found.baseAddress!, Int32(count), fd)
     }
-  }
+
+    /// Whether the instruction before `address` is a call (BL, or BLR in any of its forms): only then did a call leave it
+    /// on the stack, and a pointer to a type or a function's start did not.
+    private func followsCall(_ address: UInt, in image: Dl_info) -> Bool {
+      guard address & 3 == 0, address > UInt(bitPattern: image.dli_fbase) else { return false }
+      let before = UnsafePointer<UInt32>(bitPattern: address - 4)!.pointee
+      return before & 0xFC00_0000 == 0x9400_0000 || before & 0xFEFF_F000 == 0xD63F_0000
+    }
+  #endif
 
   private func writeASCII(_ text: StaticString, to fd: Int32) {
     _ = write(fd, text.utf8Start, text.utf8CodeUnitCount)
@@ -284,12 +296,16 @@ public final class CrashReports: NSObject, @unchecked Sendable {
       withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: 128) { frames in
         let count = backtrace(frames.baseAddress!, 128)
         backtrace_symbols_fd(frames.baseAddress!, count, fd)
-        writeASCII("pc and lr:\n", to: fd)
-        frames[0] = UnsafeMutableRawPointer(bitPattern: fault.pc)
-        frames[1] = UnsafeMutableRawPointer(bitPattern: fault.lr & 0x7F_FFFF_FFFF)
-        backtrace_symbols_fd(frames.baseAddress!, 2, fd)
+        #if arch(arm64)
+          writeASCII("pc and lr:\n", to: fd)
+          frames[0] = UnsafeMutableRawPointer(bitPattern: fault.pc)
+          frames[1] = UnsafeMutableRawPointer(bitPattern: fault.lr & codeAddressBits)
+          backtrace_symbols_fd(frames.baseAddress!, 2, fd)
+        #endif
       }
-      writeStackCode(fault, stack: stack, to: fd)
+      #if arch(arm64)
+        writeStackCode(fault, stack: stack, to: fd)
+      #endif
       close(fd)
     }
   }

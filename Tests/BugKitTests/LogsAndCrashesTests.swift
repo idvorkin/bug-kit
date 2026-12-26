@@ -206,7 +206,7 @@ private final class Events: @unchecked Sendable {
     }
     let at = try #require(lines.firstIndex(of: "pc and lr:"))
     #expect(lines[at + 1].contains("aCrashFileSaysWhereTheFaultWas"), "\(lines[at + 1])")
-    let near = try #require(lines.firstIndex(of: "code addresses on the stack, nearest first:"))
+    let near = try #require(lines.firstIndex(of: "return addresses on the stack, nearest first:"))
     #expect(lines[(near + 1)...].contains { $0.contains("Foundation") }, "the thread's own start is up there")
   }
 #endif

@@ -185,7 +185,7 @@ Part of the [BugKit stories](README.md).
 
 - **Summary:** A crash comes back with the logs (technical)
 - **From:** EA story 036, #87; CG story 144, 509da33
-- **Issues:** #131, bug-kn75
+- **Issues:** #131, bug-kn75, bug-cvm
 - **Status:**
   - `CrashReports`. The announce-once is verified on the host by `crashFilesAreAnnouncedOnceThenRenamed`.
   - The MetricKit subscriber and the signal and exception handlers are verified by typecheck and build.
@@ -197,6 +197,8 @@ Part of the [BugKit stories](README.md).
   - On the simulator a crash ends at its file, with no system report and so no Mac "quit unexpectedly" dialog (#131).
     The host keeps the system report, verified by `aHostCrashStillReachesTheSystemReport`; the simulator side is
     verified by typecheck, and the first simulator crash after an app's bump will verify it live.
+  - bug-cvm: the signal file says where the fault was, verified on the host by `aCrashFileSaysWhereTheFaultWas` and by a
+    frame overwritten on purpose on a second thread, whose file named the calling functions. Not yet seen on a device.
 
 #### Use Case:
 - **As a** developer reading a session log that stops mid-work
@@ -211,6 +213,11 @@ Part of the [BugKit stories](README.md).
   - the log has one `crash_report` naming a file under `crashes/`: kind signal or exception, with its first lines as `top`, or kind crash or hang from MetricKit;
   - the file is pulled with the logs;
   - a later launch does not announce it again.
+
+- **Scenario:** The stack of the crashed thread is damaged
+- **Given:** the app returned through an overwritten stack frame, so the backtrace has nothing below the signal
+- **When:** I read its `signal-` file
+- **Then:** the file still says the fault's address and code, whether it was the main thread, the pc, lr, fp and sp registers, the thread's own stack range, and the return addresses left on that stack, nearest first
 
 - **Scenario:** An exception, then the abort
 - **Given:** an Objective-C exception aborts the app

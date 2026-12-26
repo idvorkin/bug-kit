@@ -4,7 +4,8 @@
 
 - **The session log tells you what was running.** A `crash_report` line at the next launch names a file under `crashes/`.
 - **A MetricKit payload `<stamp>.json`** has the exception type, the signal, the termination reason and the stack trees as addresses.
-- **The app's own files:** `signal-<epoch>.txt` holds the crashing thread's raw backtrace, and `exception-<epoch>.txt` holds the Objective-C exception's name, reason and symbolized stack. MetricKit can take days on a development build, so these are often first.
+- **The app's own files:** `signal-<epoch>.txt` holds where the fault was (its address and code, the main or another thread, and the pc, lr, fp and sp registers), the crashing thread's raw backtrace, and the return addresses still on its stack, and `exception-<epoch>.txt` holds the Objective-C exception's name, reason and symbolized stack. MetricKit can take days on a development build, so these are often first.
+- **A backtrace that ends right after `_sigtramp` with one unknown address** is a return through an overwritten stack frame when that address lies between the two `stack` addresses and `pc` equals it (context-grabber-6wand). The return addresses at the end of the file then name the callers. They are clues, not a backtrace: a few can be leftovers of earlier calls.
 - **A log that just stops, with no crash file, means a kill from outside the process,** most often the memory limit (SIGKILL cannot be caught). Read the memory footprint in the periodic status lines, and confirm with Instruments' Allocations.
 - **A log that stops with the app in the background,** with no crash file, is iOS suspending it. This is why the scene phase is logged.
 
