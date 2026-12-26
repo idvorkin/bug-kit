@@ -171,6 +171,43 @@ private final class Events: @unchecked Sendable {
     let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
     #expect(names.contains { $0.hasPrefix("signal-") && $0.hasSuffix(".txt") })
   }
+
+  private func hostFaultFolder() -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("bugkit2-host-fault-\(getuid())")
+  }
+
+  /// bug-cvm: a write to address 8 on a second thread. The file says where the fault was, on which thread, and at what
+  /// instruction: without them a crash whose frames are gone can't be told from any other.
+  @Test func aCrashFileSaysWhereTheFaultWas() async throws {
+    let dir = hostFaultFolder()
+    try? FileManager.default.removeItem(at: dir)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    await #expect(processExitsWith: .signal(SIGSEGV)) {
+      _ = task_set_exception_ports(
+        mach_task_self_, exception_mask_t(EXC_MASK_CRASH), mach_port_t(MACH_PORT_NULL), EXCEPTION_DEFAULT,
+        THREAD_STATE_NONE)
+      CrashReports.shared.install(folder: hostFaultFolder(), logger: { _, _ in })
+      let thread = Thread { UnsafeMutablePointer<UInt8>(bitPattern: 8)!.pointee = 1 }
+      thread.start()
+      while true { sleep(1) }
+    }
+    let name = try #require(
+      FileManager.default.contentsOfDirectory(atPath: dir.path).first { $0.hasPrefix("signal-") })
+    let text = try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)
+    let lines = text.split(separator: "\n").map(String.init)
+    #expect(lines.first == "signal 11")
+    let fault = try #require(lines.dropFirst().first)
+    #expect(fault.hasPrefix("fault address 0x8 code "), "\(fault)")
+    #expect(fault.contains(" thread other "), "\(fault)")
+    for register in ["pc", "lr", "fp", "sp"] {
+      #expect(fault.range(of: " \(register) 0x[0-9a-f]{6,}", options: .regularExpression) != nil, "\(register): \(fault)")
+    }
+    let at = try #require(lines.firstIndex(of: "pc and lr:"))
+    #expect(lines[at + 1].contains("aCrashFileSaysWhereTheFaultWas"), "\(lines[at + 1])")
+    let near = try #require(lines.firstIndex(of: "code addresses on the stack, nearest first:"))
+    #expect(lines[(near + 1)...].contains { $0.contains("Foundation") }, "the thread's own start is up there")
+  }
 #endif
 
 @Test func sessionLogWritesOneLinePerEventWithTypeAndT() throws {
