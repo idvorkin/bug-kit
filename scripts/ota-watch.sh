@@ -6,26 +6,35 @@
 # `just ota` there (bug-kit's ota-build.sh, signed with the App Store Connect key). Apps build one after another,
 # and only while the Mac's 5-minute load is under OTA_WATCH_MAX_LOAD.
 #
-#   scripts/ota-watch.sh [--once] [--thread ID] <app checkout>...
+#   scripts/ota-watch.sh [--once] [--thread ID] [--send-thread ID] <app checkout>...
 #     --once       one pass over the apps, then exit (a test, or cron)
 #     --thread ID  post each failed publish to this Cockpit thread (larry post); default none. A published build
 #                  is never posted: /builds is the record, and each post wakes the thread's reader
+#     --send-thread ID  send the packages to this Cockpit thread (larry post) instead of over ssh; default ssh
 #
 # Environment: OTA_WATCH_POLL (seconds between passes, 60), OTA_WATCH_QUIET (seconds main must be unchanged before
 # building, 600), OTA_WATCH_MAX_LOAD (60), OTA_WATCH_STATE (~/tmp/agent/ota-watch: per app, the last published or
 # failed commit and the worktree), OTA_WATCH_NOW (seconds since the epoch, tests only).
 #
-# Per app: exit 0 from `just ota` records the commit as published; 75 (the lane or the Cockpit was busy) tries again
-# next pass; 78 (a signing credential needs a person) and any other failure record the commit as failed, so it is not
-# rebuilt until main moves, and say why. A second watcher exits 75 (one lock).
+# Per app: exit 0 from `just ota` records the commit as published; 75 with no package (the lane was busy) tries again
+# next pass; 75 with a finished package (its upload unconfirmed) sends only that package again, after 10 minutes and
+# then hourly, and builds again only when main moves or the package is gone or changed; 78 (a signing credential needs
+# a person) and any other failure record the commit as failed, so it is not rebuilt until main moves, and say why.
+# A second watcher exits 75 (one lock). The log has a line per change of state, not per pass.
 set -uo pipefail
+kit=$(cd "$(dirname "$0")" && pwd -P) || exit 1
+. "$kit/release-common.sh"
+. "$kit/ota-remote.sh"
 args=("$@")
-once=0 thread="" repos=()
+once=0 thread="" send_thread="" repos=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --once) once=1; shift ;;
     --thread) [ $# -ge 2 ] || { echo "ota-watch: --thread needs an id" >&2; exit 64; }; thread=$2; shift 2 ;;
-    -h | --help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --send-thread)
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "ota-watch: --send-thread needs an id" >&2; exit 64; }
+      send_thread=$2; shift 2 ;;
+    -h | --help) sed -n '2,/^set /{ /^set /d; p; }' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "ota-watch: unknown option $1 (--help)" >&2; exit 64 ;;
     *) repos+=("$1"); shift ;;
   esac
@@ -33,6 +42,11 @@ done
 [ ${#repos[@]} -gt 0 ] || { echo "ota-watch: name at least one app checkout (--help)" >&2; exit 64; }
 poll=${OTA_WATCH_POLL:-60} quiet=${OTA_WATCH_QUIET:-600} max_load=${OTA_WATCH_MAX_LOAD:-60}
 state=${OTA_WATCH_STATE:-$HOME/tmp/agent/ota-watch}
+log=${OTA_UPLOAD_LOG:-$HOME/tmp/agent/notes/ota-uploads.log}
+if [ -n "$send_thread" ]; then
+  command -v larry >/dev/null || { echo "ota-watch: --send-thread needs larry on the PATH" >&2; exit 69; }
+  export OTA_SEND_THREAD=$send_thread
+fi
 mkdir -p "$state" || exit 1
 
 if [ -z "${OTA_WATCH_LOCKED:-}" ]; then
@@ -50,46 +64,168 @@ post() {
   printf '%s\n' "$2" | larry post --thread "$thread" --id "$1" >/dev/null 2>&1 || say "the post $1 failed"
 }
 
+# Said once per state: nothing when the app's last line was for the same key.
+state_is() { # <key> <line>
+  [ "$(cat "$dir/said" 2>/dev/null)" != "$1" ] || return 0
+  echo "$1" >"$dir/said"
+  say "$name: $2"
+}
+
+# The package waiting to be sent, one value per line in $dir/waiting.
+waiting_read() {
+  w_commit="" w_fails=0 w_next=0 w_sum="" w_file="" w_dest="" w_version="" w_build="" w_ipa=""
+  [ -f "$dir/waiting" ] || return 0
+  {
+    read -r w_commit; read -r w_fails; read -r w_next; read -r w_sum; read -r w_file; read -r w_dest
+    read -r w_version; read -r w_build; read -r w_ipa
+  } <"$dir/waiting"
+  [[ "$w_fails" =~ ^[0-9]+$ && "$w_next" =~ ^[0-9]+$ && -n "$w_ipa" ]] || w_commit=""
+}
+waiting_write() {
+  printf '%s\n' "$w_commit" "$w_fails" "$w_next" "$w_sum" "$w_file" "$w_dest" "$w_version" "$w_build" "$w_ipa" \
+    >"$dir/waiting.new" && mv -f "$dir/waiting.new" "$dir/waiting"
+}
+waiting_line() {
+  local at
+  at=$(date -r "$w_next" '+%H:%M')
+  if [ "$w_fails" -le 1 ]; then
+    state_is "waiting $w_commit" "${w_commit:0:8} is built, its upload unconfirmed; sending it again at $at, no new build ($dir/upload.log)"
+  else
+    state_is "hourly $w_commit" "${w_commit:0:8} is still not confirmed; sending it again hourly, next at $at"
+  fi
+}
+waiting_failed() {
+  w_fails=$((w_fails + 1))
+  w_next=$(($(now) + (w_fails == 1 ? 600 : 3600)))
+  waiting_write || say "$name: can't write $dir/waiting"
+  waiting_line
+}
+
+# The finished package `just ota` left when its upload wasn't confirmed, from ota-build.sh's own line (every version
+# since story 048 prints it). 0: noted; 1: no such line, so nothing was built; 2: not a package of this commit.
+waiting_note() { # <worktree> <head>
+  local line fails=0
+  local by_thread='^ota-build: publication to thread ([^ ]+) of ([^/ ]+\.ipa) unconfirmed .*; package at (.+)$'
+  local by_ssh='^ota-build: publication to ([^: ]+:.*/([^/]+\.ipa)) (unconfirmed .*|failed); package at (.+)$'
+  line=$(grep -E '^ota-build: publication to .*; package at ' "$dir/ota.log" | tail -1)
+  [ "$w_commit" != "$2" ] || fails=$w_fails
+  if [[ "$line" =~ $by_thread ]]; then
+    w_dest=thread:${BASH_REMATCH[1]} w_file=${BASH_REMATCH[2]} w_ipa=${BASH_REMATCH[3]}
+  elif [[ "$line" =~ $by_ssh ]]; then
+    w_dest=ssh:${BASH_REMATCH[1]} w_file=${BASH_REMATCH[2]} w_ipa=${BASH_REMATCH[4]}
+  else
+    return 1
+  fi
+  [[ "$w_ipa" = /* ]] || w_ipa=$1/$w_ipa
+  if [[ "$w_file" != *-"${2:0:8}".ipa ]] || ! release_ipa_facts "$w_ipa" 2>>"$dir/ota.log" ||
+    [[ ! "$commit_marker" =~ ^[0-9a-f]+$ ]] ||
+    [ "$(git -C "$1" rev-parse --verify --quiet "$commit_marker^{commit}")" != "$2" ]; then
+    echo "ota-watch: the package at $w_ipa can't be read or isn't $2; not sent" >>"$dir/ota.log"
+    return 2
+  fi
+  w_commit=$2 w_fails=$fails w_next=0 w_version=$ipa_version w_build=$ipa_build
+  w_sum=$(ota_sha256 "$w_ipa")
+}
+
+# Send the waiting package, main's commit by the fetch of this very pass, and record it as `just ota` would.
+waiting_send() {
+  local dest shown prefix
+  prefix=${w_file%-"${w_commit:0:8}".ipa}
+  [ -z "$send_thread" ] || w_dest=thread:$send_thread
+  case $w_dest in
+    thread:*)
+      shown="thread ${w_dest#thread:}"
+      ota_larry_send "${w_dest#thread:}" "$w_ipa" "$w_file" "$prefix" "$w_commit" main "$w_sum" "$w_version" "$w_build"
+      ;;
+    *)
+      dest=${w_dest#ssh:} shown=$dest
+      ota_remote_ready ota-watch && ota_remote_run ota_remote_copy "${dest%%:*}" "${dest#*:}" "$w_ipa"
+      ;;
+  esac >"$dir/upload.log" 2>&1 || {
+    echo "ota-watch: not confirmed ($?) at $(date '+%F %T')" >>"$dir/upload.log"
+    waiting_failed
+    return
+  }
+  echo "$w_commit published $(now)" >"$dir/last"
+  rm -f "$dir/waiting"
+  mkdir -p "$(dirname "$log")" 2>/dev/null &&
+    echo "$(date '+%F %T') $prefix: $w_file -> $shown (build $w_build, sha256 ${w_sum:0:16}; sent by ota-watch)" >>"$log"
+  state_is "published $w_commit" "published ${w_commit:0:8} to $shown"
+}
+
 one() { # <checkout>
   local repo name dir head when last wt rc
-  repo=$(cd "$1" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || { say "$1: not a git checkout"; return; }
-  name=$(basename "$repo") dir=$state/$name
+  local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
+  repo=$(cd "$1" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || repo=""
+  name=$(basename -- "${repo:-$1}") dir=$state/$name
   mkdir -p "$dir" || return
+  [ -n "$repo" ] || { state_is no-checkout "not a git checkout"; return; }
   if ! git -C "$repo" fetch -q origin main 2>/dev/null; then
-    say "$name: fetching origin/main failed; next pass"
+    state_is fetch "fetching origin/main failed; trying each pass"
     return
   fi
-  head=$(git -C "$repo" rev-parse --verify --quiet refs/remotes/origin/main) || { say "$name: no origin/main"; return; }
+  head=$(git -C "$repo" rev-parse --verify --quiet refs/remotes/origin/main) || { state_is no-main "no origin/main"; return; }
   last=$(cat "$dir/last" 2>/dev/null | cut -d' ' -f1)
-  [ "$head" != "$last" ] || return 0
+  waiting_read
+  if [ -n "$w_commit" ] && [ "$w_commit" != "$head" ]; then
+    say "$name: main moved to ${head:0:8}; the waiting package of ${w_commit:0:8} is dropped"
+    rm -f "$dir/waiting"
+    w_commit=""
+  fi
+  [ "$head" != "$last" ] || { rm -f "$dir/waiting" "$dir/said"; return 0; }
+  if [ -n "$w_commit" ]; then
+    [ "$(now)" -ge "$w_next" ] || { waiting_line; return; }
+    if [ -n "$w_sum" ] && [ "$(ota_sha256 "$w_ipa")" = "$w_sum" ]; then
+      waiting_send
+      return
+    fi
+    state_is "gone $head" "the waiting package of ${head:0:8} is missing or changed; building it again"
+  fi
   when=$(git -C "$repo" log -1 --format=%ct "$head")
   if [ $(($(now) - when)) -lt "$quiet" ]; then
-    say "$name: ${head:0:8} merged $(($(now) - when)) s ago; building once main is quiet for $quiet s"
+    state_is "quiet $head" "${head:0:8} merged $(($(now) - when)) s ago; building once main is quiet for $quiet s"
     return
   fi
   if [ "$(load5)" -ge "$max_load" ]; then
-    say "$name: load $(load5) is at or over $max_load; next pass"
+    state_is "load $head" "load $(load5) is at or over $max_load; building once it is under"
     return
   fi
   wt=$dir/checkout
   if [ ! -e "$wt/.git" ]; then
     git -C "$repo" worktree prune 2>/dev/null
-    git -C "$repo" worktree add -q --detach "$wt" "$head" || { say "$name: can't make $wt"; return; }
+    git -C "$repo" worktree add -q --detach "$wt" "$head" || { state_is "make $head" "can't make $wt"; return; }
   fi
   # Main exactly, nothing left over (ignored files, such as the derived data, stay and keep the build quick).
-  git -C "$wt" checkout -q --detach -f "$head" && git -C "$wt" clean -fdq || { say "$name: can't check out ${head:0:8}"; return; }
-  say "$name: publishing ${head:0:8} ($dir/ota.log)"
+  git -C "$wt" checkout -q --detach -f "$head" && git -C "$wt" clean -fdq ||
+    { state_is "checkout $head" "can't check out ${head:0:8}"; return; }
+  # A lane that stays busy is one state, however many passes try it.
+  [ "$(cat "$dir/said" 2>/dev/null)" = "busy $head" ] || state_is "publishing $head" "publishing ${head:0:8} ($dir/ota.log)"
   (cd "$wt" && just ota) >"$dir/ota.log" 2>&1
   rc=$?
+  if [ "$rc" = 75 ]; then
+    waiting_note "$wt" "$head"
+    case $? in
+      0)
+        # Only ssh was tried (an app's older pin): its package goes to the thread now, not in ten minutes.
+        if [ -n "$send_thread" ] && [[ "$w_dest" = ssh:* ]]; then waiting_send; else waiting_failed; fi
+        return
+        ;;
+      1)
+        state_is "busy $head" "the build or signing lane was busy (75); trying each pass"
+        return
+        ;;
+      *) rc=1 ;;
+    esac
+  fi
+  rm -f "$dir/waiting"
   case $rc in
     0)
       echo "$head published $(now)" >"$dir/last"
-      say "$name: published ${head:0:8}"
+      state_is "published $head" "published ${head:0:8}"
       ;;
-    75) say "$name: the lane or the Cockpit was busy (75); next pass" ;;
     *)
       echo "$head failed $rc $(now)" >"$dir/last"
-      say "$name: just ota failed ($rc) for ${head:0:8}; not retried until main moves. $(tail -3 "$dir/ota.log" | tr '\n' ' ')"
+      state_is "failed $head" "just ota failed ($rc) for ${head:0:8}; not retried until main moves. $(tail -3 "$dir/ota.log" | tr '\n' ' ')"
       post "ota-watch-$name-${head:0:12}-failed" "$name: publishing main ${head:0:8} failed ($rc$([ "$rc" = 78 ] && echo ": a signing credential needs a person")). Log: $dir/ota.log"
       ;;
   esac

@@ -484,6 +484,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **From:** every app publishes each merge, never slowing a merge; bead bug-kkt
 - **Status:**
   - `scripts/ota-watch.sh`: polls each app's origin/main, waits for main to be quiet, builds it with the app's `just ota` in a worktree of its own, one app at a time and only under a load limit. Verified on the host by `scripts/tests/test_ota_watch.py` (quiet wait, the worktree, no rebuild, a failure kept until main moves, a busy lane retried, one watcher). Still to do: running it on the Mac for every app.
+  - [Upload retries and Cockpit delivery](../ops/deploying.md#every-merge-on-builds-ota-watchsh) were verified on the host by `scripts/tests/test_ota_watch.py` with stand-ins for `just`, `ssh`, `scp` and `larry`, one of them running the real `ota-build.sh` under the watcher. Not yet run against a real Cockpit.
 
 #### Use Case:
 - **As someone** who installs my apps over the air
@@ -502,7 +503,34 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** A failure waits for the next merge
 - **Given:** `just ota` fails (78: a signing credential needs a person; or any other failure)
-- **Then:** it says why (and posts it, given a thread: a failure is the only thing it posts, since /builds records each published build and a post wakes the thread's reader), and doesn't retry that commit until main moves; a busy lane or Cockpit (75) is tried again next pass
+- **Then:** it says why, posts the failure notice if given `--thread`, and doesn't retry that commit until main moves
+
+- **Scenario:** A busy lane is tried again next pass
+- **Given:** `just ota` exits 75 before it built anything (the build or signing lane stayed busy)
+- **Then:** the next pass runs it again
+
+- **Scenario:** An upload that couldn't be confirmed is retried without a build
+- **Given:** `just ota` built the package but its upload couldn't be confirmed (75)
+- **When:** main hasn't moved
+- **Then:** the watcher sends only that package, after checking its checksum: 10 minutes after the first attempt ended, then an hour after each attempt that fails. A pending SSH check is never answered or worked around. A confirmed upload is recorded as any other publish, in the watcher's record and the uploads log with its checksum
+- **And:** the other apps are fetched, built and published meanwhile
+
+- **Scenario:** Packages go to a Cockpit thread
+- **Given:** the watcher was started with `--send-thread` naming a thread
+- **When:** an app's package is finished
+- **Then:** the watcher follows the [delivery and retry rules](../ops/deploying.md#every-merge-on-builds-ota-watchsh). A failed post keeps its thread for the next pass even if the operator omits the flag.
+
+- **Scenario:** Main moves while a package waits
+- **Given:** a finished package waiting to be sent
+- **When:** the app's main is another commit
+- **Then:** the waiting package is never sent, and the new commit is built by the usual rules (quiet time, load)
+
+- **Scenario:** The waiting package is gone or damaged
+- **Given:** a waiting package that is missing or fails its checksum when it is due
+- **Then:** it isn't sent, and the same commit is built again
+
+- **Scenario:** The log is readable after a day of waiting
+- **Then:** the watcher writes one line when an app's state changes, and nothing on a pass that changes nothing
 
 ### Reset dismissal for a test launch
 

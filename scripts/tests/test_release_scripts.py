@@ -477,6 +477,36 @@ def test_ota_build_a_hanging_copy_stops_at_the_limit_and_keeps_the_package(tmp_p
 
 
 @needs_mac
+@pytest.mark.parametrize("on_main", [True, False])
+def test_ota_build_sends_to_a_thread_without_ssh(tmp_path, on_main):
+    repo, builds, env, _ = ota_setup(tmp_path)
+    if not on_main:
+        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+        git(repo, "checkout", "-q", "-b", "topic")
+    bin_dir = tmp_path / "bin"
+    for name in ("ssh", "scp"):
+        (bin_dir / name).write_text(f'#!/bin/bash\ntouch "{tmp_path}/ssh-used"\n')
+    larry = bin_dir / "larry"
+    larry.write_text(f'#!/bin/bash\n[ "$1" = post ] || exit 0\n{{ echo "$*"; cat; }} >> "{tmp_path}/posts"\n')
+    larry.chmod(0o755)
+    del env["OTA_HOST"], env["OTA_DIR"]
+    out = ota(repo, env, "--send-thread", "t-9")
+    assert out.returncode == 0, out.stdout + out.stderr
+    commit = git(repo, "rev-parse", "HEAD")
+    posts = (tmp_path / "posts").read_text().splitlines()
+    assert "--thread t-9" in posts[0]
+    assert posts[0].endswith(f"/demo-{commit[:8]}.ipa" if on_main else f"/demo-{commit[:8]}-branch.ipa")
+    assert f"Commit: {commit}" in posts and ("Branch: main" if on_main else "Branch: topic") in posts
+    assert not (tmp_path / "ssh-used").exists() and list(builds.iterdir()) == []
+    larry.write_text("#!/bin/bash\nexit 75\n")
+    out = ota(repo, env, "--send-thread", "t-9")
+    assert out.returncode == 75 and "package at" in out.stderr
+    larry.unlink()
+    env["PATH"] = f"{bin_dir}:/usr/bin:/bin:/usr/sbin:/sbin"
+    assert ota(repo, env, "--send-thread", "t-9").returncode == 69
+
+
+@needs_mac
 @pytest.mark.parametrize("key", ["GitSha", "BUGKIT_COMMIT"])
 def test_ota_build_accepts_later_commit_markers(tmp_path, key):
     repo, builds, env, _ = ota_setup(tmp_path)

@@ -379,6 +379,11 @@ way, on a locked Mac, and a newer build always shows a bigger number.
 - **Then:** it reports that publication is unconfirmed, prints the path to the retained export, and exits 75.
   `ota-upload.sh` also reports the timeout and exits 75, then removes its temporary package.
 
+- **Given:** `ota-build.sh --send-thread` names a Cockpit thread
+- **When:** the package is finished and checked
+- **Then:** it is posted there with `larry post` and ssh is never used; if that can't be confirmed, it prints the path to
+  the retained export and exits 75, as for ssh
+
 - **Given:** a step that runs while the build or signing lock is held stalls: `ota-build.sh`'s `--before` (limit
   1800 s, `BUG_KIT_BEFORE_TIMEOUT`) or package resolution (900 s, `BUG_KIT_RESOLVE_TIMEOUT`); `deploy-all.sh`'s
   device list or a launch (120 s, `BUG_KIT_DEVICECTL_TIMEOUT`) or a phone or watch install (900 s, `BUG_KIT_INSTALL_TIMEOUT`)
