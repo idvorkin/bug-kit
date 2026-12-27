@@ -125,6 +125,10 @@ WhatsNewRow(feed: whatsNew, logger: log.logger) { showWhatsNew = true }
 NavigationStack { WhatsNewView(feed: whatsNew, logger: log.logger) }
 ```
 
+- With several windows open (an iPad, the Mac), `BugReportButton` and ⌘I inside `.bugReporting(reporter)` open the
+  report in their own window. An app's own button that calls `reporter.open(from: .button)` gets the active window on
+  screen, which with two side by side can be the other one: name the button's window with
+  `reporter.open(from: .button, in: window)`.
 - `reporter.shakeEnabled = false` ignores shakes, for example during a run where the phone is in a pocket (EA
   story 037).
 - BugKit hears iOS's shake at `UIWindow`, so a shake over a sheet, an alert or a focused text field still opens

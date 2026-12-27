@@ -153,10 +153,14 @@
 
     /// Captures the screen first, then presents the dialog from the topmost view controller, so it opens over any
     /// sheet, cover or dialog already up instead of replacing it or being swallowed (EA #41, CG #182).
+    ///
+    /// It opens in the active window on screen. With two windows side by side that can be either: `BugReportButton` and
+    /// ⌘I know their own, and an app's own button says which with `open(from:in:)`.
     public func open(from source: BugReportFlow.Source) { open(from: source, in: nil) }
 
-    /// Open over `window` (the one that was shaken), or over the key window when nil.
-    func open(from source: BugReportFlow.Source, in window: UIWindow?) {
+    /// Opens over `window` (the one that was shaken, or that holds the app's own button), or over the active window on
+    /// screen when nil.
+    public func open(from source: BugReportFlow.Source, in window: UIWindow?) {
       if source == .shake, !shakeEnabled {
         hooks.logger("bug_report_open", ["source": "shake", "ignored": true])
         return
@@ -412,9 +416,17 @@
       finish(.cancelled)
     }
 
-    static func keyWindow() -> UIWindow? {
+    /// The key window of `scene`, the one a button or key belongs to; without one, of the active scene on screen.
+    static func keyWindow(of scene: UIWindowScene? = nil) -> UIWindow? {
       let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
-      return windows.first(where: \.isKeyWindow) ?? windows.first
+      let candidates = windows.map { window in
+        let state = window.windowScene?.activationState
+        return ReportWindowRule.Candidate(
+          isKey: window.isKeyWindow, isActive: state == .foregroundActive,
+          isOnScreen: state == .foregroundActive || state == .foregroundInactive,
+          isAsking: scene != nil && window.windowScene === scene)
+      }
+      return ReportWindowRule.pick(candidates).map { windows[$0] }
     }
 
     static func snapshot(_ window: UIWindow) -> UIImage {
@@ -662,6 +674,7 @@
   @available(iOSApplicationExtension, unavailable)
   public struct BugReportButton: View {
     @ObservedObject var reporter: BugReporter
+    @Environment(\.bugReportProbe) private var probe
     let title: String
 
     public init(_ title: String = "Report a problem", reporter: BugReporter) {
@@ -670,7 +683,7 @@
 
     public var body: some View {
       Button {
-        reporter.open(from: .button)
+        reporter.open(from: .button, in: BugReporter.keyWindow(of: probe?.window?.windowScene))
       } label: {
         Label(title, systemImage: "ladybug")
       }
@@ -697,6 +710,19 @@
     func updateUIView(_ uiView: UIView, context: Context) {}
   }
 
+  /// The probe of the `.bugReporting` around a view. Through the environment, so a `BugReportButton` in a menu or a
+  /// toolbar, where a view of its own would not be in a window, still knows its scene.
+  private struct BugReportProbeKey: EnvironmentKey {
+    static let defaultValue: UIView? = nil
+  }
+
+  extension EnvironmentValues {
+    fileprivate var bugReportProbe: UIView? {
+      get { self[BugReportProbeKey.self] }
+      set { self[BugReportProbeKey.self] = newValue }
+    }
+  }
+
   @available(iOSApplicationExtension, unavailable)
   private struct BugReporting: ViewModifier {
     @ObservedObject var reporter: BugReporter
@@ -705,13 +731,16 @@
 
     func body(content: Content) -> some View {
       content
+        .environment(\.bugReportProbe, probe)
         .background {
           if reporter.options.commandI {
-            Button("Report a problem") { reporter.open(from: .key) }
-              .keyboardShortcut("i", modifiers: .command)
-              .opacity(0)
-              .accessibilityHidden(true)
-              .frame(width: 0, height: 0)
+            Button("Report a problem") {
+              reporter.open(from: .key, in: BugReporter.keyWindow(of: probe.window?.windowScene))
+            }
+            .keyboardShortcut("i", modifiers: .command)
+            .opacity(0)
+            .accessibilityHidden(true)
+            .frame(width: 0, height: 0)
           }
         }
         .background(WindowProbe(view: probe).frame(width: 0, height: 0).accessibilityHidden(true))

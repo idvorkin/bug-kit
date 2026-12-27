@@ -67,7 +67,10 @@ Part of the [BugKit stories](README.md).
 - **Status:**
   - `BugReporter.open` captures a window, then presents from `BugReporter.topmost`: a shake uses the shaken
     window, a "report another" reopen uses the window of the dialog it just dismissed, and anything else uses
-    the key window. Verified by typecheck.
+    the key window: of the scene `BugReportButton` or ⌘I belongs to, else of the active scene on screen. Which window
+    is picked is verified on the host by `ReportWindowTests`. In an app with two windows on an iPad
+    simulator, a report from `BugReportButton` and one that names no window opened in the window in front on every try,
+    where before some opened in the background. ⌘I with several windows is still to verify on an iPad with a keyboard.
   - CG's `ShakeOverSheetUITests` covers the same design in CG.
   - iOS's shake is heard at `UIWindow`, so it reaches BugKit whatever holds first responder (#62). The
     simulator's `ShakeTests` cover a sheet, a focused text field in a sheet and an alert
@@ -89,6 +92,14 @@ Part of the [BugKit stories](README.md).
   - the report opens over the sheet each time, and its picture shows the sheet;
   - after *Cancel* or *Log it* the sheet is still there;
   - `bug_report_open` says what it opened `over`.
+
+- **Scenario:** Several windows
+- **Given:** the app has several windows open, some in the background
+- **When:** I report a problem with a button or ⌘I
+- **Then:**
+  - the report opens in the window I used, and its picture shows that window;
+  - when the app opens the report without saying which window, it opens in the active one on screen, never in one in
+    the background while another is on screen. With two side by side that can be either.
 
 - **Scenario:** A second shake while typing
 - **Given:** the dialog is open with half a note typed
