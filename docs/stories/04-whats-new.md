@@ -331,7 +331,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - Checked against the live Cockpit's `/builds/index.json` (2026-11-30): its builds decode; the newest build reads up to date; an older one reads one newer build and its stories; a commit not on the Cockpit reads not listed; no commit reads can't compare.
   - Lists main's builds only, ordered by build number (bug-e2b): see story 036's "Only main's builds".
   - Still to do: a device check (one app behind, one up to date) once an app adopts it.
-  - About merged into the page, opt-in: `BugKitUpdatesPage` (its title, order and row) verified on the host by `UpdatesWithAboutTests`; the view and the banner by typecheck.
+  - About merged into the page, opt-in: `BugKitUpdatesPage` (its title, order and row) verified on the host by `UpdatesWithAboutTests`; the page and its row looked at in the simulator (behind, offline, with and without About), the banner by typecheck.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
