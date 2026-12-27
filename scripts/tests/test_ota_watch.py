@@ -87,6 +87,18 @@ def test_main_is_published_once_it_is_quiet_in_a_worktree_of_its_own(tmp_path):
     assert len(builds(tmp_path)) == 1
 
 
+def test_a_missing_checkout_is_logged_once_until_it_recovers(tmp_path):
+    _, app, env = setup(tmp_path)
+    missing = tmp_path / "missing"
+    now = time.time()
+    assert watch(missing, env, now).stdout.count("missing: not a git checkout") == 1
+    assert watch(missing, env, now).stdout == ""
+    app.rename(missing)
+    assert "quiet" in watch(missing, env, now).stdout
+    missing.rename(app)
+    assert "missing: not a git checkout" in watch(missing, env, now).stdout
+
+
 def test_a_failure_is_not_retried_until_main_moves_and_a_busy_lane_is(tmp_path):
     seed, app, env = setup(tmp_path)
     later = time.time() + 601
@@ -335,6 +347,18 @@ def test_with_a_send_thread_an_older_ota_builds_package_goes_there_at_once(waits
     for line in ("App: demo", "Version: 1.2", "Build: 7", f"Commit: {head}", "Branch: main", f"sha256: {sha}"):
         assert line in text.splitlines()
     assert "-> thread t-9 (build 7" in (waits.tmp / "uploads.log").read_text()
+
+
+def test_a_failed_thread_post_keeps_its_destination_without_the_flag(waits):
+    waits.down.unlink()
+    thread = "test-thread"
+    assert "unconfirmed" in waits.at(0, "--send-thread", thread, FAKE_LARRY_RC="1")
+    note = waits.tmp / "state" / "app" / "waiting"
+    assert f"thread:{thread}" in note.read_text().splitlines()
+    assert "published" in waits.at(10)
+    posts = [line for line in waits.sent.read_text().splitlines() if line.startswith("post ")]
+    assert len(posts) == 2 and all(f"--thread {thread} " in post for post in posts)
+    assert waits.tries() == 0 and waits.built() == 1
 
 
 def test_a_send_that_fails_keeps_the_same_waits_and_the_same_id(waits):

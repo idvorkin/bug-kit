@@ -129,16 +129,16 @@ waiting_note() { # <worktree> <head>
 
 # Send the waiting package, main's commit by the fetch of this very pass, and record it as `just ota` would.
 waiting_send() {
-  local dest=$w_dest shown prefix
+  local dest shown prefix
   prefix=${w_file%-"${w_commit:0:8}".ipa}
-  [ -z "$send_thread" ] || dest=thread:$send_thread
-  case $dest in
+  [ -z "$send_thread" ] || w_dest=thread:$send_thread
+  case $w_dest in
     thread:*)
-      shown="thread ${dest#thread:}"
-      ota_larry_send "${dest#thread:}" "$w_ipa" "$w_file" "$prefix" "$w_commit" main "$w_sum" "$w_version" "$w_build"
+      shown="thread ${w_dest#thread:}"
+      ota_larry_send "${w_dest#thread:}" "$w_ipa" "$w_file" "$prefix" "$w_commit" main "$w_sum" "$w_version" "$w_build"
       ;;
     *)
-      dest=${dest#ssh:} shown=$dest
+      dest=${w_dest#ssh:} shown=$dest
       ota_remote_ready ota-watch && ota_remote_run ota_remote_copy "${dest%%:*}" "${dest#*:}" "$w_ipa"
       ;;
   esac >"$dir/upload.log" 2>&1 || {
@@ -156,9 +156,10 @@ waiting_send() {
 one() { # <checkout>
   local repo name dir head when last wt rc
   local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
-  repo=$(cd "$1" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || { say "$1: not a git checkout"; return; }
-  name=$(basename "$repo") dir=$state/$name
+  repo=$(cd "$1" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || repo=""
+  name=$(basename -- "${repo:-$1}") dir=$state/$name
   mkdir -p "$dir" || return
+  [ -n "$repo" ] || { state_is no-checkout "not a git checkout"; return; }
   if ! git -C "$repo" fetch -q origin main 2>/dev/null; then
     state_is fetch "fetching origin/main failed; trying each pass"
     return
@@ -192,10 +193,11 @@ one() { # <checkout>
   wt=$dir/checkout
   if [ ! -e "$wt/.git" ]; then
     git -C "$repo" worktree prune 2>/dev/null
-    git -C "$repo" worktree add -q --detach "$wt" "$head" || { say "$name: can't make $wt"; return; }
+    git -C "$repo" worktree add -q --detach "$wt" "$head" || { state_is "make $head" "can't make $wt"; return; }
   fi
   # Main exactly, nothing left over (ignored files, such as the derived data, stay and keep the build quick).
-  git -C "$wt" checkout -q --detach -f "$head" && git -C "$wt" clean -fdq || { say "$name: can't check out ${head:0:8}"; return; }
+  git -C "$wt" checkout -q --detach -f "$head" && git -C "$wt" clean -fdq ||
+    { state_is "checkout $head" "can't check out ${head:0:8}"; return; }
   # A lane that stays busy is one state, however many passes try it.
   [ "$(cat "$dir/said" 2>/dev/null)" = "busy $head" ] || state_is "publishing $head" "publishing ${head:0:8} ($dir/ota.log)"
   (cd "$wt" && just ota) >"$dir/ota.log" 2>&1

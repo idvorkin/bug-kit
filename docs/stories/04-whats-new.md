@@ -518,7 +518,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** Packages go to a Cockpit thread
 - **Given:** the watcher was started with `--send-thread` naming a thread
 - **When:** an app's package is finished
-- **Then:** it is posted to that thread with `larry post`, with the app, version, build, commit, branch and sha256 in the message, once per app and commit however often it is sent; when the Cockpit is down, the same waits apply. Without the option nothing is posted and ssh is used
+- **Then:** it is posted to that thread with `larry post`, with the app, version, build, commit, branch and sha256 in the message, once per app and commit however often it is sent; when the Cockpit is down, the same waits apply. Without the option, new packages go over ssh and a package already waiting for a thread is still sent there
 
 - **Scenario:** Main moves while a package waits
 - **Given:** a finished package waiting to be sent
