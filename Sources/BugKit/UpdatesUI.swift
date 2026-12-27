@@ -34,7 +34,7 @@
       List {
         ForEach(BugKitUpdatesPage.parts(withAbout: about != nil), id: \.self) { part($0) }
       }
-      .navigationTitle(BugKitUpdatesPage.title(withAbout: about != nil))
+      .navigationTitle(BugKitUpdatesPage.titleKey(withAbout: about != nil))
       .accessibilityIdentifier("bugkit-updates")
       .refreshable { await refresh() }
       .task { await refresh() }
@@ -236,17 +236,15 @@
     }
 
     public var body: some View {
-      switch BugKitUpdatesPage.row(
-        hidesWithoutCockpit: hideWithoutCockpit, hasCockpit: cockpit != nil, withAbout: about != nil)
-      {
+      switch BugKitUpdatesPage.row(hidesWithoutCockpit: hideWithoutCockpit, hasCockpit: cockpit != nil, about: about) {
       case .none: EmptyView()
-      case .aboutOnly: BugKitAboutLink(info: about ?? BugKitAboutInfo(), extraRows: extraRows)
+      case .aboutOnly(let info): BugKitAboutLink(info: info, extraRows: extraRows)
       case .updates:
         NavigationLink {
           BugKitUpdatesView(cockpit: cockpit, running: running, logger: logger, about: about, extraRows: extraRows)
         } label: {
           Label(
-            BugKitUpdatesPage.title(withAbout: about != nil),
+            BugKitUpdatesPage.titleKey(withAbout: about != nil),
             systemImage: about == nil ? "arrow.down.app" : "info.circle")
         }
         .accessibilityIdentifier("bugkit-updates-link")

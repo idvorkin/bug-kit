@@ -1,11 +1,20 @@
 //  Updates with About merged in (story 035): what the page is called, the order of its parts and what its Settings row
 //  opens, apart from the SwiftUI so the host tests them. Without About, all of it is as it was.
 
+#if canImport(SwiftUI)
+  import SwiftUI
+#endif
+
 enum BugKitUpdatesPage {
   enum Part: Equatable { case thisBuild, installProblem, status, about }
-  enum Row: Equatable { case none, aboutOnly, updates }
+  enum Row: Equatable { case none, aboutOnly(BugKitAboutInfo), updates }
 
   static func title(withAbout: Bool) -> String { withAbout ? "About and updates" : "Updates" }
+
+  #if canImport(SwiftUI)
+    /// The title as SwiftUI looks it up, so an app that translates it keeps its translation.
+    static func titleKey(withAbout: Bool) -> LocalizedStringKey { LocalizedStringKey(title(withAbout: withAbout)) }
+  #endif
 
   /// With About, the update waiting comes first and About's rows, which say what "This build" does and more, last.
   static func parts(withAbout: Bool) -> [Part] {
@@ -13,8 +22,9 @@ enum BugKitUpdatesPage {
   }
 
   /// A row that hides without a Cockpit still opens About when it carries it: it is the app's only way there.
-  static func row(hidesWithoutCockpit: Bool, hasCockpit: Bool, withAbout: Bool) -> Row {
+  static func row(hidesWithoutCockpit: Bool, hasCockpit: Bool, about: BugKitAboutInfo?) -> Row {
     if hasCockpit || !hidesWithoutCockpit { return .updates }
-    return withAbout ? .aboutOnly : .none
+    if let about { return .aboutOnly(about) }
+    return .none
   }
 }

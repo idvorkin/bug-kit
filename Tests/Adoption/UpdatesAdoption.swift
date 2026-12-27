@@ -43,10 +43,21 @@ import Foundation
       NavigationStack {
         List {
           BugKitUpdatesLink(cockpit: cockpit, logger: log.logger, about: BugKitAboutInfo(), extraRows: rows)
-          BugKitUpdatesLink(logger: log.logger, about: BugKitAboutInfo())
         }
       }
       .bugKitUpdates(cockpit: cockpit, logger: log.logger, about: BugKitAboutInfo(), extraRows: rows)
+    }
+  }
+
+  /// The same, settings-only: the Cockpit comes from the app's Info.plist.
+  struct SettingsOnlyWithAboutAndUpdates: View {
+    let log: SessionLog
+
+    var body: some View {
+      NavigationStack {
+        List { BugKitUpdatesLink(logger: log.logger, about: BugKitAboutInfo()) }
+      }
+      .bugKitUpdates(logger: log.logger, about: BugKitAboutInfo())
     }
   }
 #endif
