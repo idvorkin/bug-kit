@@ -4,9 +4,17 @@ uv run --with pytest pytest scripts/tests/test_ota_watch.py
 """
 
 import os
+import re
+import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_release_scripts import ota_setup  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parent.parent / "ota-watch.sh"
 
@@ -139,3 +147,236 @@ def test_with_a_thread_only_a_failed_publish_is_posted(tmp_path):
     later += 700
     watch(app, env, later, 1, "--thread", "t-1")  # any other failure: posted
     assert posts.read_text().count("--thread t-1") == 2
+
+
+# ---- A finished package whose upload wasn't confirmed: sent again, never built again ----
+
+FAKE_JUST = r"""#!/usr/bin/env python3
+# just ota with an ota-build.sh that finished the package and couldn't confirm its ssh upload.
+import os, plistlib, subprocess, sys, zipfile
+head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+with open(os.environ["JUST_LOG"], "a") as f:
+    f.write(f"{os.getcwd()} {head} {' '.join(sys.argv[1:])}\n")
+rc = int(os.environ.get("FAKE_RC", "0"))
+if rc == 75 and not os.environ.get("FAKE_BUSY"):
+    out = f"build/ota/Export/demo-{head[:8]}-dev"
+    os.makedirs(out, exist_ok=True)
+    with zipfile.ZipFile(f"{out}/Demo App.ipa", "w") as z:
+        z.writestr("Payload/Demo.app/Info.plist", plistlib.dumps({
+            "BugKitCommit": os.environ.get("FAKE_COMMIT", head), "CFBundleShortVersionString": "1.2",
+            "CFBundleVersion": "7"}))
+    print(f"ota-build: publication to builds-host:some dir/demo-{head[:8]}.ipa " + os.environ.get("FAKE_WORDS",
+          "unconfirmed within 120s (a pending Tailscale SSH check?)") + f"; package at {out}/Demo App.ipa", file=sys.stderr)
+sys.exit(rc)
+"""
+
+
+@pytest.fixture
+def waits(tmp_path):
+    """An app whose just ota ends 75 with a package; ssh, scp and larry are stand-ins that log and can fail."""
+    if not shutil.which("plutil"):
+        pytest.skip("plutil is a macOS tool")
+    return Waits(tmp_path)
+
+
+class Waits:
+    def __init__(self, tmp_path: Path):
+        self.tmp = tmp_path
+        self.seed, self.app, self.env = setup(tmp_path)
+        (self.seed / ".gitignore").write_text("build/\n")
+        self.push("ignore")
+        self.remote = tmp_path / "remote"
+        (self.remote / "some dir").mkdir(parents=True)
+        self.down = tmp_path / "down"  # while it exists, neither ssh nor larry gets through
+        self.down.touch()
+        self.sent = tmp_path / "sent.log"
+        fakes = {
+            "just": FAKE_JUST,
+            "scp": f'#!/bin/bash\necho scp >> "{self.sent}"\n[ ! -e "{self.down}" ] || exit 1\n'
+                   f'src=${{@:$#-1:1}} dest=${{@:$#}}\ncp "$src" "{self.remote}/${{dest#*:}}"\n',
+            "ssh": f'#!/bin/bash\n[ ! -e "{self.down}" ] || exit 255\ncd "{self.remote}"\n/bin/bash -c "${{@:$#}}"\n',
+            "larry": f'#!/bin/bash\n[ "$1" = threads ] && echo probe >> "{self.sent}"\n'
+                     f'[ ! -e "{self.down}" ] || exit 75\n[ "$1" = post ] || exit 0\n'
+                     f'{{ echo "$*"; cat; }} >> "{self.sent}"\n'
+                     f'exit "${{FAKE_LARRY_RC:-0}}"\n',
+        }
+        for name, body in fakes.items():
+            (tmp_path / "bin" / name).write_text(body)
+            (tmp_path / "bin" / name).chmod(0o755)
+        self.env.update(OTA_UPLOAD_LOG=str(tmp_path / "uploads.log"), HOME=str(tmp_path / "home"))
+        self.env.pop("OTA_SEND_THREAD", None)
+        self.t0 = int(time.time()) + 601
+
+    def push(self, name: str) -> str:
+        (self.seed / f"{name}.txt").write_text(name)
+        git(self.seed, "add", "-A")
+        git(self.seed, "commit", "-q", "-m", name)
+        git(self.seed, "push", "-q", "origin", "main")
+        return self.head()
+
+    def head(self) -> str:
+        return git(self.seed, "rev-parse", "HEAD")
+
+    def at(self, minutes: float, *args: str, rc: int = 75, **env) -> str:
+        out = watch(self.app, {**self.env, **env}, self.t0 + minutes * 60, rc, *args)
+        assert out.returncode == 0 and out.stderr == "", out.stdout + out.stderr
+        return out.stdout
+
+    def built(self) -> int:
+        return len(builds(self.tmp))
+
+    def tries(self, what: str = "scp") -> int:
+        return self.sent.read_text().splitlines().count(what) if self.sent.exists() else 0
+
+    def last(self) -> str:
+        path = self.tmp / "state" / "app" / "last"
+        return path.read_text() if path.exists() else ""
+
+    def package(self) -> Path:
+        [ipa] = (self.tmp / "state" / "app" / "checkout").glob("build/ota/Export/*/*.ipa")
+        return ipa
+
+
+def test_an_unconfirmed_upload_is_sent_again_after_10_minutes_then_hourly_and_never_rebuilt(waits):
+    assert "unconfirmed" in waits.at(0)
+    assert waits.at(1) == waits.at(9.9) == ""  # nothing changed: nothing said, nothing tried
+    assert (waits.built(), waits.tries()) == (1, 0)
+    assert "hourly" in waits.at(10)
+    assert waits.tries() == 1
+    assert waits.at(69.9) == ""
+    assert waits.tries() == 1
+    assert waits.at(70) == ""  # tried, still waiting: the same state
+    assert waits.tries() == 2
+    waits.down.unlink()
+    assert waits.at(129) == ""
+    assert "published" in waits.at(130)
+    assert (waits.built(), waits.tries()) == (1, 3)
+    head = waits.head()
+    assert waits.last().startswith(f"{head} published ")
+    [copied] = (waits.remote / "some dir").iterdir()
+    assert copied.name == f"demo-{head[:8]}.ipa" and copied.read_bytes() == waits.package().read_bytes()
+    record = (waits.tmp / "uploads.log").read_text()
+    assert re.search(rf"demo: demo-{head[:8]}\.ipa -> builds-host:some dir/demo-{head[:8]}\.ipa \(build 7, sha256 [0-9a-f]{{16}}", record)
+    assert waits.at(200) == ""
+    assert waits.built() == 1
+
+
+def test_a_refused_copy_waits_like_a_timed_out_one(waits):
+    waits.at(0, FAKE_WORDS="failed")
+    waits.at(5)
+    assert waits.built() == 1
+
+
+def test_a_busy_lane_builds_nothing_so_the_next_pass_tries_again_and_says_so_once(waits):
+    assert "busy" in waits.at(0, FAKE_BUSY="1")
+    assert waits.at(1, FAKE_BUSY="1") == ""
+    assert waits.built() == 2
+    assert "published" in waits.at(2, rc=0)
+
+
+def test_a_new_commit_replaces_the_waiting_package(waits):
+    old = waits.head()
+    waits.at(0)
+    waits.down.unlink()
+    new = waits.push("two")
+    waits.t0 = int(time.time())
+    out = waits.at(9)  # due soon, but main moved: never sent, and the new commit waits for quiet
+    assert "dropped" in out and "quiet" in out
+    assert waits.at(9.5) == ""
+    assert waits.tries() == 0
+    waits.at(11, rc=0)
+    assert waits.last().startswith(f"{new} published")
+    waits.at(500)
+    assert waits.tries() == 0 and old[:8] not in "".join(p.name for p in (waits.remote / "some dir").iterdir())
+
+
+@pytest.mark.parametrize("harm", [lambda p: p.unlink(), lambda p: p.write_bytes(b"changed")])
+def test_a_missing_or_changed_package_is_built_again_not_sent(waits, harm):
+    waits.at(0)
+    harm(waits.package())
+    waits.at(5)
+    assert waits.built() == 1
+    assert "building it again" in waits.at(10)
+    assert (waits.built(), waits.tries()) == (2, 0)
+    waits.at(69)
+    assert waits.tries() == 0  # the second wait is the hour
+    waits.down.unlink()
+    assert "published" in waits.at(70)
+    assert waits.built() == 2
+
+
+def test_a_package_of_another_commit_is_a_failure_and_never_sent(waits):
+    waits.down.unlink()
+    assert "failed" in waits.at(0, "--send-thread", "t-9", FAKE_COMMIT="0" * 40)
+    waits.at(60, "--send-thread", "t-9")
+    assert waits.built() == 1 and not waits.sent.exists()
+
+
+def test_a_waiting_app_does_not_hold_up_the_next(waits):
+    other = waits.tmp / "other"
+    subprocess.run(["git", "clone", "-q", str(waits.tmp / "origin.git"), str(other)], check=True)
+    waits.at(0)
+    env = {**waits.env, "FAKE_RC": "0", "OTA_WATCH_NOW": str(waits.t0 + 60)}
+    subprocess.run(["/bin/bash", str(SCRIPT), "--once", str(waits.app), str(other)], env=env, check=True)
+    assert "published" in (waits.tmp / "state" / "other" / "last").read_text()
+    assert "published" not in waits.last() and waits.built() == 2
+
+
+def test_with_a_send_thread_an_older_ota_builds_package_goes_there_at_once(waits):
+    waits.down.unlink()
+    assert "published" in waits.at(0, "--send-thread", "t-9")
+    head = waits.head()
+    assert waits.last().startswith(f"{head} published") and waits.tries() == 0
+    text = waits.sent.read_text()
+    [post] = [line for line in text.splitlines() if line.startswith("post ")]
+    assert "--no-queue" in post and "--thread t-9" in post and post.endswith(f"/demo-{head[:8]}.ipa")
+    assert re.fullmatch(r"[A-Za-z0-9_-]{8,64}", re.search(r"--id (\S+)", post)[1]) and head in post
+    sha = subprocess.check_output(["shasum", "-a", "256", str(waits.package())], text=True).split()[0]
+    for line in ("App: demo", "Version: 1.2", "Build: 7", f"Commit: {head}", "Branch: main", f"sha256: {sha}"):
+        assert line in text.splitlines()
+    assert "-> thread t-9 (build 7" in (waits.tmp / "uploads.log").read_text()
+
+
+def test_a_send_that_fails_keeps_the_same_waits_and_the_same_id(waits):
+    to = ("--send-thread", "t-9")
+    waits.at(0, *to)
+    assert waits.tries("probe") == 1  # tried at once; the Cockpit is down
+    waits.at(9, *to)
+    waits.down.unlink()
+    waits.at(10, *to, FAKE_LARRY_RC="1")  # the answer was lost: it may have landed
+    waits.at(69, *to)
+    assert "published" in waits.at(70, *to)
+    ids = re.findall(r"--id (\S+)", waits.sent.read_text())
+    assert len(ids) == 2 and len(set(ids)) == 1
+    assert waits.built() == 1
+
+
+def test_send_thread_needs_larry_and_an_id(waits):
+    (waits.tmp / "bin" / "larry").unlink()
+    env = {**waits.env, "PATH": f"{waits.tmp / 'bin'}:/usr/bin:/bin:/usr/sbin:/sbin"}
+    assert watch(waits.app, env, None, 0, "--send-thread", "t-9").returncode == 69
+    assert watch(waits.app, env, None, 0, "--send-thread", "").returncode == 64
+
+
+@pytest.mark.parametrize("thread", [False, True])
+def test_the_watcher_reads_the_real_ota_builds_words(waits, thread):
+    # The line ota-build.sh prints is the contract between the two; here the real one writes it, by ssh and by larry.
+    (waits.tmp / "real").mkdir()
+    _, _, env, _ = ota_setup(waits.tmp / "real")
+    key = waits.tmp / "real" / "secrets" / "AuthKey_TEST.p8"
+    just = waits.tmp / "bin" / "just"
+    just.write_text(f'#!/bin/bash\necho "$PWD $(git rev-parse HEAD) $*" >> "$JUST_LOG"\n'
+                    f'export PATH="{waits.tmp}/bin:{waits.tmp}/real/bin:$PATH"\n'
+                    f'export ASC_KEY_ID=K ASC_ISSUER_ID=I ASC_KEY_PATH="{key}"\n'
+                    f'exec /bin/bash "{SCRIPT.parent}/ota-build.sh" --project D.xcodeproj --scheme Demo --name demo\n')
+    for name in ("OTA_HOST", "OTA_DIR", "FAKE_CALLS", "BUG_KIT_CONFIG"):
+        waits.env[name] = env[name]
+    waits.env["OTA_DIR"] = "some dir"
+    # The fake lockf serves only ota-build.sh; the watcher's own lock is the system's.
+    args = ("--send-thread", "t-9") if thread else ()
+    assert "unconfirmed" in waits.at(0, *args), (waits.tmp / "state" / "app" / "ota.log").read_text()
+    waits.at(9, *args)
+    waits.down.unlink()
+    assert "published" in waits.at(10, *args)
+    assert waits.built() == 1
+    assert waits.tries() == (0 if thread else 2)

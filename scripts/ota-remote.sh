@@ -46,6 +46,45 @@ ota_remote_copy() {
   return 1
 }
 
+# A package as a post on a Cockpit thread (story 038), for a server whose ssh needs an approval. The post's id is made
+# from the commit and the file's name, so a resend is one post, and a branch build never takes the id of main's.
+#   ota_larry_send <thread> <ipa> <file name> <app> <commit> <branch> <sha256> <version> <build>
+# 0: it arrived. Anything else: not confirmed, and the same call can be made again.
+ota_larry_send() {
+  local tmp status
+  limit=${OTA_LARRY_PROBE:-30} ota_remote_run ota_larry_answers || return
+  tmp=$(mktemp -d) || return 1
+  # The post carries the file's own name. A clone (cp -c) costs no disk.
+  if cp -c "$2" "$tmp/$3" && [ "$(ota_sha256 "$tmp/$3")" = "$7" ]; then
+    limit=${OTA_LARRY_TIMEOUT:-900} ota_remote_run ota_larry_post "$1" "$tmp/$3" "${@:4}"
+    status=$?
+  else
+    echo "ota: $2 can't be read or changed since it was checked; not sent" >&2
+    status=1
+  fi
+  rm -rf "$tmp"
+  return "$status"
+}
+
+ota_sha256() { shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; }
+
+ota_larry_answers() { larry threads --limit 1 >/dev/null; }
+
+ota_larry_post() {
+  local thread=$1 ipa=$2 file=${2##*/} app=$3 commit=$4 branch=$5 sum=$6 version=$7 build=$8 id
+  id=ota-${commit:0:40}-$(printf '%s' "$file" | shasum | cut -c1-12)
+  larry post --no-queue --agent "BugKit publisher" --thread "$thread" --id "$id" --attach "$ipa" >/dev/null <<EOF
+A build for the builds page: $file
+App: $app
+Version: $version
+Build: $build
+Commit: $commit
+Branch: $branch
+sha256: $sum
+Please put the attached package on the builds page.
+EOF
+}
+
 ota_remote_upload_app() {
   local host=$1 published=$2 app=$3 tmp=$4 lookup=$5
   if [ "$lookup" = 1 ]; then

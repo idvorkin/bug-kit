@@ -201,10 +201,32 @@ scripts/ota-watch.sh --thread <cockpit thread> ~/gits/example-app ~/gits/other-a
 Each pass (every `OTA_WATCH_POLL`, 60 s) fetches each app's `origin/main`. Once main has been unchanged for
 `OTA_WATCH_QUIET` (600 s, so a merge batch is one build) and the Mac's 5-minute load is under `OTA_WATCH_MAX_LOAD`
 (60), it checks main out into `~/tmp/agent/ota-watch/<app>/checkout`, a worktree of its own, and runs the app's
-`just ota` there, one app at a time. 0 records the commit as published; 75 tries again next pass; any other exit
+`just ota` there, one app at a time. 0 records the commit as published; 75 is a wait (below); any other exit
 (78: a signing credential needs a person) is recorded and, given `--thread`, posted (only failures are posted: /builds is the record of what was published), and that commit isn't retried until main moves.
 The worktree keeps its ignored derived data between builds. A gitignored input an app's `just ota` needs (a model,
 secrets from the environment) must be reachable from that worktree.
+
+A 75 means one of two things, told apart by the line `ota-build.sh` prints once a package is finished,
+`ota-build: publication to … ; package at <ipa>`:
+
+- **No such line: the build or signing lane was busy.** Nothing was built; the next pass runs `just ota` again.
+- **The line is there: the package is built, its upload unconfirmed.** The watcher checks that the package names main's
+  commit, notes it with its checksum in `<app>/waiting`, and sends only the package again: 10 minutes after the first
+  attempt ended, then an hour after each one that fails. It builds again only when main moves, or when the package is
+  missing or fails its checksum when it is due. A package that is sent is recorded in `<app>/last` and
+  `ota-uploads.log`; what the attempts printed is in `<app>/upload.log`.
+
+This needs nothing from the apps: `ota-build.sh` has printed that line since story 048, so an app's pinned BugKit can
+stay where it is. The log has one line per change of state, not one per pass.
+
+**`--send-thread ID`** sends the packages to that Cockpit thread instead of over ssh, for a server whose ssh needs an
+approval that runs out: `larry post --no-queue --attach <name>-<sha8>.ipa`, with the app, version, build, commit,
+branch and sha256 in the message. Whoever reads the thread puts the package on the builds page, so "published" in the
+watcher's record then means "arrived on the thread". The post's id is made from the commit and the file name, so
+sending the same package twice leaves one post. The watcher hands the thread to `just ota` as `OTA_SEND_THREAD`; a
+pinned `ota-build.sh` older than that option still tries ssh first, up to its time limit, and the watcher then sends
+the package it left. `ota-build.sh --send-thread ID` does the same for a run by hand. Limits: `OTA_LARRY_PROBE` (30 s for
+the Cockpit to answer at all), then `OTA_LARRY_TIMEOUT` (900 s for the package). `larry` must be on the PATH (69).
 
 ## Destination errors
 

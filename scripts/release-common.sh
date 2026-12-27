@@ -39,6 +39,21 @@ release_commit_marker() {
   done
 }
 
+# The commit, version and build number an .ipa names: commit_marker, ipa_version, ipa_build.
+release_ipa_facts() {
+  local tmp app rc=1
+  commit_marker="" ipa_version=unknown ipa_build=unknown
+  tmp=$(mktemp -d) || return 1
+  if app=$(release_ipa_app "$1" "$tmp"); then
+    release_commit_marker "$app/Info.plist"
+    ipa_version=$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist" 2>/dev/null) || ipa_version=unknown
+    ipa_build=$(plutil -extract CFBundleVersion raw "$app/Info.plist" 2>/dev/null) || ipa_build=unknown
+    rc=0
+  fi
+  rm -rf "$tmp"
+  return "$rc"
+}
+
 release_ipa_app() {
   local ipa=$1 destination=$2 apps
   unzip -q -o "$ipa" -d "$destination" || return 1

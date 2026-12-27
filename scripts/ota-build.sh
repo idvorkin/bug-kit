@@ -21,17 +21,20 @@
 #     --setting K=V                 an extra build setting for the archive, repeatable
 #     --inputs PATHSPEC             scope untracked input checks, repeatable (default: whole checkout)
 #     --build-lock-held             the caller already holds ~/tmp/agent/locks/build.lock
+#     --send-thread ID              post the package to this Cockpit thread (larry post) and use no ssh; default
+#                                   OTA_SEND_THREAD, which ota-watch.sh --send-thread sets
 # Where it copies: OTA_HOST and OTA_DIR, else "ota": {"host", "dir"} in ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG),
 # as ota-upload.sh. The copy uses python3 and OTA_REMOTE_TIMEOUT (default 120 seconds).
 #
 # Exits: 0 built and copied; 1 the build or package is wrong; 64 bad arguments; 65 uncommitted build inputs; 69 no
-# signing guard or python3; 75 the lane or the Cockpit was unavailable (an exported package stays built);
+# signing guard, python3 or larry; 75 the lane or the Cockpit was unavailable (an exported package stays built);
 # 78 a signing credential needs a person; otherwise a failed build's own code.
 set -uo pipefail
 kit=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 
 usage() { sed -n '/^#   ota-build\.sh/,/^# Where/{ /^# Where/d; p; }' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 project="" workspace="" scheme="" name="" key_file=scripts/asc-key.local derived=build/ota before="" build_lock_held=0
+send_thread=${OTA_SEND_THREAD:-}
 settings=() inputs=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -48,6 +51,7 @@ while [ $# -gt 0 ]; do
       settings+=("$2"); shift 2 ;;
     --inputs) [ $# -ge 2 ] || usage; inputs+=("$2"); shift 2 ;;
     --build-lock-held) build_lock_held=1; shift ;;
+    --send-thread) [ $# -ge 2 ] && [ -n "$2" ] || usage; send_thread=$2; shift 2 ;;
     -h | --help) sed -n '2,/^set /{ /^set /d; p; }' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "ota-build: unknown argument $1" >&2; usage ;;
   esac
@@ -74,7 +78,11 @@ log=${OTA_UPLOAD_LOG:-$HOME/tmp/agent/notes/ota-uploads.log}
 . "$kit/release-common.sh"
 . "$kit/ota-remote.sh"
 
-[ -n "$host" ] && [ -n "$dir" ] || { echo "ota-build: no OTA_HOST/OTA_DIR and no \"ota\" in $config" >&2; exit 64; }
+if [ -n "$send_thread" ]; then
+  command -v larry >/dev/null || { echo "ota-build: --send-thread needs larry on the PATH" >&2; exit 69; }
+else
+  [ -n "$host" ] && [ -n "$dir" ] || { echo "ota-build: no OTA_HOST/OTA_DIR and no \"ota\" in $config" >&2; exit 64; }
+fi
 ota_remote_ready ota-build || exit $?
 
 locks=$HOME/tmp/agent/locks
@@ -194,10 +202,27 @@ if [ -z "$commit_marker" ] || [[ "$commit_marker" = *-dirty ]] ||
   exit 1
 fi
 
-sum=$(shasum -a 256 "$ipa" | cut -c1-16) || exit 1
+full_sum=$(ota_sha256 "$ipa") && [ -n "$full_sum" ] || exit 1
+sum=${full_sum:0:16}
 check_checkout
-ota_remote_run ota_remote_copy "$host" "$dir/$file" "$ipa"
-case $? in
+# ota-watch.sh reads the "publication to … ; package at …" lines below to send the package again without a build: their
+# words are a contract, also with the versions apps have pinned.
+if [ -n "$send_thread" ]; then
+  dest="thread $send_thread"
+  branch=main
+  [ "$channel" = main ] || branch=$(git branch --show-current)
+  ota_larry_send "$send_thread" "$ipa" "$file" "$name" "$commit" "${branch:-none, not on main}" "$full_sum" \
+    "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist" 2>/dev/null || echo unknown)" "$count"
+else
+  dest=$host:$dir/$file
+  ota_remote_run ota_remote_copy "$host" "$dir/$file" "$ipa"
+fi
+rc=$?
+if [ "$rc" != 0 ] && [ -n "$send_thread" ]; then
+  echo "ota-build: publication to thread $send_thread of $file unconfirmed ($rc); package at $ipa" >&2
+  exit 75
+fi
+case $rc in
   0) ;;
   124)
     echo "ota-build: publication to $host:$dir/$file unconfirmed within ${limit}s (a pending Tailscale SSH check?); package at $ipa" >&2
@@ -209,7 +234,7 @@ case $? in
     ;;
 esac
 t3=$(date +%s)
-line="$file -> $host:$dir/$file (build $count, sha256 $sum; archive $((t1 - t0)) s, export $((t2 - t1)) s, copy $((t3 - t2)) s)"
+line="$file -> $dest (build $count, sha256 $sum; archive $((t1 - t0)) s, export $((t2 - t1)) s, copy $((t3 - t2)) s)"
 echo "ota-build: $line"
 mkdir -p "$(dirname "$log")" 2>/dev/null && echo "$(date '+%F %T') $name: $line" >>"$log" || true
 exit 0
