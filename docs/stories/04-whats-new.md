@@ -484,7 +484,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **From:** every app publishes each merge, never slowing a merge; bead bug-kkt
 - **Status:**
   - `scripts/ota-watch.sh`: polls each app's origin/main, waits for main to be quiet, builds it with the app's `just ota` in a worktree of its own, one app at a time and only under a load limit. Verified on the host by `scripts/tests/test_ota_watch.py` (quiet wait, the worktree, no rebuild, a failure kept until main moves, a busy lane retried, one watcher). Still to do: running it on the Mac for every app.
-  - A finished package whose upload couldn't be confirmed is only sent again (10 minutes, then hourly), where the watcher used to build the same commit again on every pass. With `--send-thread` it goes to a Cockpit thread with `larry post` instead of ssh. Both work with the `ota-build.sh` an app already pins. Verified on the host by `scripts/tests/test_ota_watch.py` with stand-ins for `just`, `ssh`, `scp` and `larry`, one of them running the real `ota-build.sh` under the watcher. Not yet run against a real Cockpit.
+  - [Upload retries and Cockpit delivery](../ops/deploying.md#every-merge-on-builds-ota-watchsh) were verified on the host by `scripts/tests/test_ota_watch.py` with stand-ins for `just`, `ssh`, `scp` and `larry`, one of them running the real `ota-build.sh` under the watcher. Not yet run against a real Cockpit.
 
 #### Use Case:
 - **As someone** who installs my apps over the air
@@ -503,7 +503,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** A failure waits for the next merge
 - **Given:** `just ota` fails (78: a signing credential needs a person; or any other failure)
-- **Then:** it says why (and posts it, given a thread: a failure is the only thing it posts, since /builds records each published build and a post wakes the thread's reader), and doesn't retry that commit until main moves
+- **Then:** it says why, posts the failure notice if given `--thread`, and doesn't retry that commit until main moves
 
 - **Scenario:** A busy lane is tried again next pass
 - **Given:** `just ota` exits 75 before it built anything (the build or signing lane stayed busy)
@@ -518,7 +518,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** Packages go to a Cockpit thread
 - **Given:** the watcher was started with `--send-thread` naming a thread
 - **When:** an app's package is finished
-- **Then:** it is posted to that thread with `larry post`, with the app, version, build, commit, branch and sha256 in the message, once per app and commit however often it is sent; when the Cockpit is down, the same waits apply. Without the option, new packages go over ssh and a package already waiting for a thread is still sent there
+- **Then:** the watcher follows the [delivery and retry rules](../ops/deploying.md#every-merge-on-builds-ota-watchsh). A failed post keeps its thread for the next pass even if the operator omits the flag.
 
 - **Scenario:** Main moves while a package waits
 - **Given:** a finished package waiting to be sent
