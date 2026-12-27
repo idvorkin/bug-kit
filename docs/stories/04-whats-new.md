@@ -331,6 +331,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - Checked against the live Cockpit's `/builds/index.json` (2026-11-30): its builds decode; the newest build reads up to date; an older one reads one newer build and its stories; a commit not on the Cockpit reads not listed; no commit reads can't compare.
   - Lists main's builds only, ordered by build number (bug-e2b): see story 036's "Only main's builds".
   - Still to do: a device check (one app behind, one up to date) once an app adopts it.
+  - About merged into the page, opt-in: `BugKitUpdatesPage` (its title, order and row) verified on the host by `UpdatesWithAboutTests`; the page and its row looked at in the simulator (behind, offline, with and without About), the banner by typecheck.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -366,6 +367,14 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:**
   - the Updates row is there and checks that Cockpit, for this app's own bundle id, with no other code in the app;
   - an app without the setting (absent, blank, an unexpanded build setting, or not an http/https address) shows no Updates row at all, rather than a row that can only say "Can't reach the Cockpit"
+
+- **Scenario:** One page for About and Updates
+- **Given:** an app that gives its Updates row and its banner its About
+- **When:** I open that row, or the banner's *What's new*
+- **Then:**
+  - the page is *About and updates*: whether a newer build waits, with Install, comes first, then the newer builds, and About's rows (name, version, commit, repository, the app's own) last, shown whether or not the Cockpit answers;
+  - an app that names no Cockpit by its setting still has a row that opens About alone;
+  - an app that gives no About keeps *Updates* as it was
 
 - **Scenario:** Only branch builds, or this is one (bug-0fb)
 - **Given:** the Cockpit lists builds of this app but none of main's, or this build is one it lists as a branch's

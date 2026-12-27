@@ -11,22 +11,27 @@
     /// Story 036, settings-only: the Cockpit comes from the app's Info.plist key `BugKitCockpitURL`; without a usable
     /// value nothing is checked or shown. `backgroundRefresh`: story 037's task identifier, to post a notification when
     /// a newer build lands while the app is in the background (default off; see `bugKitUpdateNotifications`).
+    /// `about` and `extraRows`: what the app's Updates row carries, so *What's new* opens the same page.
     public func bugKitUpdates(
-      logger: BugLogger? = nil, bundle: Bundle = .main, backgroundRefresh: String? = nil
+      logger: BugLogger? = nil, bundle: Bundle = .main, backgroundRefresh: String? = nil,
+      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = []
     ) -> some View {
       bugKitUpdates(
         cockpit: BugKitUpdates.cockpitURL(infoDictionary: bundle.infoDictionary ?? [:]),
-        running: BugKitRunningBuild(bundle: bundle), logger: logger, backgroundRefresh: backgroundRefresh)
+        running: BugKitRunningBuild(bundle: bundle), logger: logger, backgroundRefresh: backgroundRefresh,
+        about: about, extraRows: extraRows)
     }
 
     /// Story 036, for an app whose Cockpit address is its own setting: nil checks nothing and shows nothing.
     public func bugKitUpdates(
       cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
-      backgroundRefresh: String? = nil
+      backgroundRefresh: String? = nil, about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = []
     ) -> some View {
       #if os(iOS) && !targetEnvironment(macCatalyst)
         return modifier(
-          BugKitUpdatesBanner(cockpit: cockpit, running: running, logger: logger, backgroundRefresh: backgroundRefresh))
+          BugKitUpdatesBanner(
+            cockpit: cockpit, running: running, logger: logger, backgroundRefresh: backgroundRefresh, about: about,
+            extraRows: extraRows))
       #else
         return self
       #endif
@@ -62,6 +67,8 @@
     let running: BugKitRunningBuild
     let logger: BugLogger?
     let backgroundRefresh: String?
+    let about: BugKitAboutInfo?
+    let extraRows: [BugKitAboutRow]
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var offer: CockpitBuild?
@@ -82,7 +89,7 @@
         .animation(.default, value: offer?.name)
         .sheet(isPresented: $showingWhatsNew) {
           NavigationStack {
-            BugKitUpdatesView(cockpit: cockpit, running: running, logger: logger)
+            BugKitUpdatesView(cockpit: cockpit, running: running, logger: logger, about: about, extraRows: extraRows)
               .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { showingWhatsNew = false } }
               }

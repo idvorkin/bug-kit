@@ -10,6 +10,8 @@
     private let running: BugKitRunningBuild
     private let logger: BugLogger?
     private let load: @Sendable (URL) async throws -> Data
+    private let about: BugKitAboutInfo?
+    private let extraRows: [BugKitAboutRow]
     @Environment(\.openURL) private var openURL
     @State private var result: Result<BugKitUpdateStatus, BugKitUpdatesFailure>?
     /// The list the status came from, for the branch-build wording (bug-0fb).
@@ -17,15 +19,30 @@
     @StateObject private var installs = BugKitInstallTracker()
 
     /// `cockpit`: the Cockpit's base URL (the app's own setting); nil shows "Can't reach the Cockpit".
+    /// `about`: merges About into this page, for an app that wants one page rather than two: the update first, then
+    /// About's rows and `extraRows` in place of "This build". Without it `extraRows` are not shown.
     public init(
       cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
-      load: @escaping @Sendable (URL) async throws -> Data = BugKitUpdates.urlSessionLoad
+      load: @escaping @Sendable (URL) async throws -> Data = BugKitUpdates.urlSessionLoad,
+      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = []
     ) {
       self.cockpit = cockpit; self.running = running; self.logger = logger; self.load = load
+      self.about = about; self.extraRows = extraRows
     }
 
     public var body: some View {
       List {
+        ForEach(BugKitUpdatesPage.parts(withAbout: about != nil), id: \.self) { part($0) }
+      }
+      .navigationTitle(BugKitUpdatesPage.titleKey(withAbout: about != nil))
+      .accessibilityIdentifier("bugkit-updates")
+      .refreshable { await refresh() }
+      .task { await refresh() }
+    }
+
+    @ViewBuilder private func part(_ part: BugKitUpdatesPage.Part) -> some View {
+      switch part {
+      case .thisBuild:
         Section("This build") {
           LabeledContent("Version", value: "\(running.version) (\(running.build))")
           LabeledContent("Commit", value: running.shortCommit ?? "Unknown")
@@ -33,11 +50,13 @@
             Text("Includes local changes.").font(.caption).foregroundStyle(.secondary)
           }
         }
+      case .installProblem:
         if installs.problem != nil {
           Section {
             BugKitInstallProblemView(tracker: installs, logger: logger) { logger?("ui", $0) }
           }
         }
+      case .status:
         switch result {
         case nil:
           Section {
@@ -53,11 +72,9 @@
         case .success(let status)?:
           statusSections(status)
         }
+      case .about:
+        if let about { BugKitAboutSections(info: about, extraRows: extraRows) }
       }
-      .navigationTitle("Updates")
-      .accessibilityIdentifier("bugkit-updates")
-      .refreshable { await refresh() }
-      .task { await refresh() }
     }
 
     @ViewBuilder private func statusSections(_ status: BugKitUpdateStatus) -> some View {
@@ -187,33 +204,48 @@
     }
   }
 
-  /// Place inside a Settings NavigationStack, next to `BugKitAboutLink`.
+  /// Place inside a Settings NavigationStack. When you pass `about`, this link replaces `BugKitAboutLink`.
   public struct BugKitUpdatesLink: View {
     private let cockpit: URL?
     private let running: BugKitRunningBuild
     private let logger: BugLogger?
-    /// Settings-only (`init(logger:bundle:)`): with no usable `BugKitCockpitURL` the row is not shown.
+    /// Only the Info.plist initializer hides Updates when the Cockpit address is missing.
     private let hideWithoutCockpit: Bool
+    private let about: BugKitAboutInfo?
+    private let extraRows: [BugKitAboutRow]
 
-    public init(cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil) {
+    /// `about` and `extraRows`: one row and one page for About and Updates (`BugKitUpdatesView`), in place of
+    /// `BugKitAboutLink`.
+    public init(
+      cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
+      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = []
+    ) {
       self.cockpit = cockpit; self.running = running; self.logger = logger; self.hideWithoutCockpit = false
+      self.about = about; self.extraRows = extraRows
     }
 
     /// Settings-only: the Cockpit comes from the app's Info.plist key `BugKitCockpitURL`
-    /// (`BugKitUpdates.cockpitURL(infoDictionary:)`); without a usable value it shows no Updates row.
-    public init(logger: BugLogger? = nil, bundle: Bundle = .main) {
+    /// (`BugKitUpdates.cockpitURL(infoDictionary:)`); without a usable value it shows no Updates row,
+    /// and with `about` a plain About row.
+    public init(
+      logger: BugLogger? = nil, bundle: Bundle = .main, about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = []
+    ) {
       self.cockpit = BugKitUpdates.cockpitURL(infoDictionary: bundle.infoDictionary ?? [:])
       self.running = BugKitRunningBuild(bundle: bundle); self.logger = logger; self.hideWithoutCockpit = true
+      self.about = about; self.extraRows = extraRows
     }
 
     public var body: some View {
-      if hideWithoutCockpit && cockpit == nil {
-        EmptyView()
-      } else {
+      switch BugKitUpdatesPage.row(hidesWithoutCockpit: hideWithoutCockpit, hasCockpit: cockpit != nil, about: about) {
+      case .none: EmptyView()
+      case .aboutOnly(let info): BugKitAboutLink(info: info, extraRows: extraRows)
+      case .updates:
         NavigationLink {
-          BugKitUpdatesView(cockpit: cockpit, running: running, logger: logger)
+          BugKitUpdatesView(cockpit: cockpit, running: running, logger: logger, about: about, extraRows: extraRows)
         } label: {
-          Label("Updates", systemImage: "arrow.down.app")
+          Label(
+            BugKitUpdatesPage.titleKey(withAbout: about != nil),
+            systemImage: about == nil ? "arrow.down.app" : "info.circle")
         }
         .accessibilityIdentifier("bugkit-updates-link")
       }
