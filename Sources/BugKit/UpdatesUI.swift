@@ -204,12 +204,12 @@
     }
   }
 
-  /// Place inside a Settings NavigationStack, next to `BugKitAboutLink`.
+  /// Place inside a Settings NavigationStack. When you pass `about`, this link replaces `BugKitAboutLink`.
   public struct BugKitUpdatesLink: View {
     private let cockpit: URL?
     private let running: BugKitRunningBuild
     private let logger: BugLogger?
-    /// Settings-only (`init(logger:bundle:)`): with no usable `BugKitCockpitURL` the row is not shown.
+    /// Only the Info.plist initializer hides Updates when the Cockpit address is missing.
     private let hideWithoutCockpit: Bool
     private let about: BugKitAboutInfo?
     private let extraRows: [BugKitAboutRow]

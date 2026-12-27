@@ -13,7 +13,7 @@ stays short and the detail lives in one place. Link this page from each app's AG
 | Session log | One `SessionLog` per launch; the report names its position; old logs pruned at launch | [Integration](integration.md), [logging conventions](ops/logging.md) |
 | Crash capture | `CrashReports.shared.install` at launch, after the session log | [Crash capture and automatic filing](../README.md#crash-capture-and-automatic-filing) |
 | What's new | The `whats-new.sh` build phase, with each entry linked to its user story; the home screen shows `WhatsNewRow` | [Integration](integration.md), step 4; [user stories](stories/README.md) |
-| About and version | A Settings row opens `BugKitAboutLink`: version, build and the commit linked to GitHub | [About / version in Settings](integration.md#about--version-in-settings) |
+| About and version | A Settings row shows the version, build and commit linked to GitHub | [About / version in Settings](integration.md#about--version-in-settings) or [About and updates](integration.md#updates) |
 | CloudKit delivery | Opt-in, the shared container entitled, `prepare(documents:)` before showing the reporter, `start()` at launch and foreground | [Private CloudKit delivery](integration.md#private-cloudkit-delivery) |
 | Watch | A watch app saves reports with `WatchBugReportView` and has its own `apps.json` entry | [watchOS reporting](integration.md#watchos-reporting) |
 | Data survives a reinstall | On by default: deleting the app, installing it again and opening it brings back everything that existed only on the device, without a tap | [Keeping people's data](principles.md#keeping-peoples-data) |

@@ -1034,7 +1034,8 @@ Requires BugKit 0.3.3 or later (pin up to the next minor from 0.4.13, as in [Clo
 in a Settings `List` or `Form` inside the app's `NavigationStack`. It opens the
 shared `BugKitAboutView`: app name, version (build), short commit linked to GitHub, and repository link.
 The same view supports iOS, macOS and watchOS. For a custom navigation label or a sheet, present
-`BugKitAboutView()` directly; give a Mac sheet/window its usual size.
+`BugKitAboutView()` directly; give a Mac sheet/window its usual size. On iOS, you can also
+[combine About and Updates](#updates) in one Settings row.
 
 The metadata comes from the **built app's Info.plist**, not the BugKit package or runtime git. Reuse
 `BugKitCommit` from report setup above, and add `BugKitRepositoryURL` containing the app's HTTPS GitHub
@@ -1072,15 +1073,15 @@ build turn is granted, verify the actual built Info.plist and open both links in
 
 ## Updates
 
-Story 035 (#151). `BugKitUpdatesLink(logger:)` (or `BugKitUpdatesLink(cockpit:logger:)`, both below), next to
-`BugKitAboutLink()` in Settings, opens the shared `BugKitUpdatesView` (iOS): this build against the Cockpit's over-the-air
+Story 035 (#151). By default, `BugKitUpdatesLink` opens `BugKitUpdatesView` (iOS) from a separate Settings row
+alongside `BugKitAboutLink()`. Updates compares this build against the Cockpit's over-the-air
 builds. It says "Up to date", or "N newer builds are on the Cockpit" (kept builds: the Cockpit keeps one a day for a
 week, so not a count of commits) with an Install button for the newest build (its `itms-services://` link) and, for
 each newer build, the stories it added. A build the Cockpit doesn't list (a local build, or one older than the page keeps) sees every listed build.
 A listed build with no `sha` is never counted as newer; when this build names no commit, it says it can't compare and lists
 every build with Install. A failed read or an unreadable answer shows "Can't reach the Cockpit" as a copyable
 `BugProblem` (not filed automatically: offline is expected) with Retry. With no Cockpit address, the `cockpit:` form
-shows that same error, and the settings-only form shows no row.
+shows that same error. The settings-only form hides Updates.
 
 Settings-only, the usual way: set the Cockpit in the app's Info.plist and add the one row.
 
@@ -1089,10 +1090,10 @@ Settings-only, the usual way: set the Cockpit in the app's Info.plist and add th
 ```
 
 ```swift
-BugKitUpdatesLink(logger: log.logger)  // reads BugKitCockpitURL; no usable key, no row
+BugKitUpdatesLink(logger: log.logger)  // reads BugKitCockpitURL
 ```
 
-In an xcconfig, `//` starts a comment, so a plain `https://…` reaches the Info.plist as `https:` and the row is hidden.
+In an xcconfig, `//` starts a comment, so a plain `https://…` reaches the Info.plist as `https:` and Updates is hidden.
 Split the slashes with an empty `$()`:
 
 ```
@@ -1105,12 +1106,18 @@ An app whose Cockpit address is a runtime setting passes it instead:
 BugKitUpdatesLink(cockpit: cockpitURL, logger: log.logger)  // cockpitURL: the app's own Cockpit address, or nil
 ```
 
-From 0.4.26, About and Updates can be one page instead of two (opt-in): pass `about:`, and `extraRows:` if the app has
-any, to the row and to the banner below, and leave `BugKitAboutLink()` out. The page is then *About and updates*: an
-install that didn't start, whether a newer build waits with Install, the newer builds, and last About's rows in place of
-*This build*. Its Commit row is About's, which reads `BugKitCommit` only. A settings-only app with no usable
-`BugKitCockpitURL` keeps a plain About row. Where Updates doesn't exist (macOS, watchOS) or doesn't apply (Mac
-Catalyst), keep `BugKitAboutLink()`.
+From 0.4.26, pass `about:` to `BugKitUpdatesLink` and omit `BugKitAboutLink()` for one *About and updates* row.
+Pass the same `about:` and optional `extraRows:` to the banner so *What's new* opens the same page.
+If you present `BugKitUpdatesView` directly, it takes both arguments too.
+
+The page shows any install problem first, then the update status, *Install the newest* when available and the
+newer builds. About replaces *This build* and appears last, even when the Cockpit is unreachable. Its Commit row
+reads only `BugKitCommit`. The app's extra rows follow in the supplied order. Without `about:`, Updates ignores
+`extraRows:`.
+
+With no usable `BugKitCockpitURL`, the settings-only link opens *About / version* with the supplied details.
+For a runtime address, pass the same `cockpit:` to both calls. A nil address keeps *About and updates* available
+with the connection error above About. Keep `BugKitAboutLink()` on macOS, watchOS and Mac Catalyst.
 
 ```swift
 BugKitUpdatesLink(logger: log.logger, about: BugKitAboutInfo(), extraRows: rows)
