@@ -83,7 +83,7 @@ These come from months of fixing bugs on devices the agent cannot see. Sources: 
    - A screenshot taken after the sheet is up shows the sheet.
    - Presenting from the root replaced a sheet that was already up: a shake from EA's Workouts sheet closed that
      sheet (#41).
-   - `BugReporter.open` snapshots the shaken window (the key window for other opens), then walks
+   - `BugReporter.open` snapshots the [selected window](integration.md#integrating-bugkit), then walks
      `presentedViewController` to the top and presents there.
    - A second shake while the dialog is up does nothing, so it cannot wipe a half-typed note.
 

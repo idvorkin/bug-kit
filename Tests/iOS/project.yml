@@ -34,12 +34,14 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources:
+      - ../BugKitTests/AppleDictationWordsTests.swift
       - ../BugKitTests/InteractionDiagnosticsTests.swift
       - ../BugKitTests/ReportKeepOutTests.swift
       - ../BugKitTests/ReportSaveDialogTests.swift
       - ../BugKitTests/ScreenshotPrivacyTests.swift
       - ../BugKitTests/ShakeTests.swift
       - ../BugKitTests/WhatsNewDismissSizeTests.swift
+      - ../BugKitTests/WindowActivityTests.swift
     dependencies:
       - target: BugKit
       - target: DiagnosticsHost

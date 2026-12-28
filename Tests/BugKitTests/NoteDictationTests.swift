@@ -1319,6 +1319,28 @@
   }
 
   @MainActor
+  @Test func theProviderIsMadeAtEachStartSoAChangedWordListReachesTheNextDictation() async throws {
+    let list = NoteValue()
+    list.value = "Zorvane"
+    var made: [String] = []
+    let fixture = try DictationFixture(providerFactory: {
+      MainActor.assumeIsolated { made.append(list.value) }
+      return TestNoteProvider()
+    })
+    defer { fixture.cleanup() }
+    #expect(made.isEmpty, "nothing is read before a dictation starts")
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    #expect(made == ["Zorvane"], "read as the dictation starts")
+    try await fixture.until { fixture.dictation.listening }
+    list.value = "Quillimar"
+    #expect(made == ["Zorvane"], "a change waits for the next dictation")
+    fixture.dictation.stop(why: "test")
+    try await fixture.until { !fixture.dictation.busy }
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    #expect(made == ["Zorvane", "Quillimar"])
+  }
+
+  @MainActor
   @Test func everythingHeardWhileTheScreenStillSaidStartingIsSent() async throws {
     let provider = BufferedAudioProvider()
     let fixture = try DictationFixture(providerFactory: { provider })

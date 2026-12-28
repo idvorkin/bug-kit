@@ -125,6 +125,11 @@ WhatsNewRow(feed: whatsNew, logger: log.logger) { showWhatsNew = true }
 NavigationStack { WhatsNewView(feed: whatsNew, logger: log.logger) }
 ```
 
+- Apply `.bugReporting(reporter)` to each window's root view with the same reporter. `BugReportButton` and ⌘I
+  open the report in their own scene's window. For a custom button, pass its window to
+  `reporter.open(from: .button, in: window)`. With `open(from:)` or a nil window, BugKit prefers an active
+  scene over an inactive one on screen, even if only the inactive scene has a key window. With two active
+  scenes side by side, either can win. BugKit prefers the key window within the chosen scene.
 - `reporter.shakeEnabled = false` ignores shakes, for example during a run where the phone is in a pocket (EA
   story 037).
 - BugKit hears iOS's shake at `UIWindow`, so a shake over a sheet, an alert or a focused text field still opens
@@ -317,9 +322,9 @@ The report folder gains `interactions.jsonl` and `accessibility.json`, also list
 | `ui_tap`, `ui_drag`, `ui_long_press` | Approximate touch classification, displacement, duration and tap count |
 | `ui_touch_cancel` | A touch sequence was cancelled |
 | `ui_control` | UIKit primary actions and value changes; switch/slider/segment state where available |
-| `ui_scene` | Whether the reporting view's scene is active |
+| `ui_scene` | [App activity across windows](report-format.md#ui-diagnostics) |
 
-The observer uses a [public UIKit gesture recognizer](https://developer.apple.com/documentation/uikit/uigesturerecognizer) that never recognizes a gesture and cannot prevent the app's recognizers. It does not cancel or delay touches. It watches the active app window; it cannot observe other apps or system keyboard contents. UIKit controls are registered at startup and as their view ancestors receive touches. SwiftUI gestures are visible as physical input, but virtual SwiftUI, keyboard and VoiceOver actions are not all exposed as UIKit controls.
+The observer uses a [public UIKit gesture recognizer](https://developer.apple.com/documentation/uikit/uigesturerecognizer) that never recognizes a gesture and cannot prevent the app's recognizers. It does not cancel or delay touches. It watches every active window of the app (two side by side are both watched); it cannot observe other apps or system keyboard contents. UIKit controls are registered at startup and as their view ancestors receive touches. SwiftUI gestures are visible as physical input, but virtual SwiftUI, keyboard and VoiceOver actions are not all exposed as UIKit controls.
 
 For exact semantic actions, add a breadcrumb in the action handler:
 
@@ -402,6 +407,18 @@ Stop the dictation yourself when its view goes away, as above: the sheet does th
 Two `NoteDictation`s in one app (the app's and the reporter's) must not record at once. Either fold the app's into the reporter's check, `microphoneBusy: { model.inCall || appDictation.busy }`, keeping the app's `NoteDictation` somewhere both can reach, such as the model; or have the app's mic button use the reporter's own, `BugVoiceInputControls(dictation: reporter.dictation)`, so there is only one. Either way the saved microphone (`bugkit.dictation_microphone`) is shared.
 
 The pieces are public too: `BugMicrophonePicker(dictation:)` is the menu, and `BugInputLevelMeter(level:)` draws `NoteDictation.level`, a `DictationInputLevel` whose `value` is the RMS of each captured buffer in dBFS mapped linearly from -60 dB (0) to full scale (1), rising at once and falling smoothly, published about 20 times a second on the main actor, and 0 whenever dictation is not listening. The level is its own observable object so only the meter redraws that often, not every view observing the dictation. An app with its own capture (not `NoteDictation`) can draw its level with `BugInputLevelMeter(value:)`. Each view takes an accessibility identifier (`accessibilityIdentifier:`, or `identifierPrefix:` on the combined view; defaults `voice-input-microphone-picker` and `voice-input-level`). These views are iOS only, like the report sheet.
+
+Apple Speech, the default, can be told which words to expect: names, places and terms it would otherwise mishear. Make the provider yourself in the same hook:
+
+```swift
+let hooks = BugReporterHooks(
+  logger: log.logger,
+  dictationProvider: { AppleDictationProvider(words: model.projectNames, logger: log.logger) })
+```
+
+An app's own `NoteDictation` takes the same closure as `providerFactory:`. The closure runs on the main actor as each dictation starts, so a changed list reaches the next dictation. Keep the list in memory to avoid delaying startup. Pass the logger so the provider can record `dictation_pause`.
+
+By default Apple Speech gets no hints. Put the most important names or terms first, one or two words each. BugKit skips blank entries and passes the first 100 remaining entries in order, including duplicates. These hints can improve recognition. BugKit never logs the list or includes it in a report or an error.
 
 For Deepgram, keep the vendor key in the app's key store, or have your server issue a short-lived access token:
 

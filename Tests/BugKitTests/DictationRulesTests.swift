@@ -29,6 +29,18 @@ import Testing
       ambient: false, mixesWithOthers: false, ducksOthers: false, interruptsSpokenAudio: false))
 }
 
+@Test func theWordsToListenForKeepTheirOrderUpToApplesLimit() {
+  #expect(DictationRules.contextualStrings([]).isEmpty)
+  #expect(
+    DictationRules.contextualStrings(["Zorvane", "Quillimar Bay", "Abbelix"]) == [
+      "Zorvane", "Quillimar Bay", "Abbelix",
+    ])
+  let many = (1...130).map { "Plindor \($0)" }
+  #expect(DictationRules.contextualStrings(many) == Array(many.prefix(100)))
+  // Blank ones take no place in the hundred.
+  #expect(DictationRules.contextualStrings(["", " \n"] + many) == Array(many.prefix(100)))
+}
+
 @Test func appleNoSpeechEndsQuietlyOnlyAfterFinish() {
   let noSpeech = NSError(domain: "kAFAssistantErrorDomain", code: 1110)
   let ended = NSError(domain: "kAFAssistantErrorDomain", code: 301)

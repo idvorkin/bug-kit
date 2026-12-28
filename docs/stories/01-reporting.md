@@ -65,9 +65,11 @@ Part of the [BugKit stories](README.md).
 - **Summary:** The report opens over whatever is on screen, sheets included
 - **From:** EA #41; CG #182 (story 142, "A shake over a dialog")
 - **Status:**
-  - `BugReporter.open` captures a window, then presents from `BugReporter.topmost`: a shake uses the shaken
-    window, a "report another" reopen uses the window of the dialog it just dismissed, and anything else uses
-    the key window. Verified by typecheck.
+  - `BugReporter.open` captures a window, then presents from `BugReporter.topmost`. A "report another" reopen
+    uses the window of the dialog it just dismissed. `ReportWindowTests` verifies [window selection](../integration.md#integrating-bugkit)
+    on the host. In an app with two windows on an iPad
+    simulator, a report from `BugReportButton` and one that names no window opened in the window in front on every try,
+    where before some opened in the background. ⌘I with several windows is still to verify on an iPad with a keyboard.
   - CG's `ShakeOverSheetUITests` covers the same design in CG.
   - iOS's shake is heard at `UIWindow`, so it reaches BugKit whatever holds first responder (#62). The
     simulator's `ShakeTests` cover a sheet, a focused text field in a sheet and an alert
@@ -89,6 +91,14 @@ Part of the [BugKit stories](README.md).
   - the report opens over the sheet each time, and its picture shows the sheet;
   - after *Cancel* or *Log it* the sheet is still there;
   - `bug_report_open` says what it opened `over`.
+
+- **Scenario:** Several windows
+- **Given:** the app has several windows open, some in the background
+- **When:** I report a problem with a button or ⌘I
+- **Then:**
+  - the report opens in the window I used, and its picture shows that window;
+  - when the app opens the report without saying which window, it opens in the active one on screen, never in one in
+    the background while another is on screen. With two side by side that can be either.
 
 - **Scenario:** A second shake while typing
 - **Given:** the dialog is open with half a note typed
@@ -349,6 +359,11 @@ Part of the [BugKit stories](README.md).
   - The error is a `BugProblemView` with Copy error, behind `options.copyableErrors` (on), from CG's ProblemView
     (bug-kit#7). The copied text is verified on the host by `BugProblemTests`; the view by typecheck. Pasting from a
     real refusal is a device check, still to do.
+  - The app's own words (bead bug-c4mh): the order, the limit of 100 and no blank ones by `DictationRules.contextualStrings`,
+    verified on the host by `theWordsToListenForKeepTheirOrderUpToApplesLimit`; the list read at each start by
+    `theProviderIsMadeAtEachStartSoAChangedWordListReachesTheNextDictation` (Mac host); the words on Apple's request,
+    and none by default, by `AppleDictationWordsTests` (simulator); the guide's sample by the iOS typecheck
+    (`DictationWordsAdoption.swift`). That a listed name is heard better is a device check, still to do.
 
 #### Use Case:
 - **As someone** with one hand on a kettlebell or a steering wheel
@@ -363,6 +378,15 @@ Part of the [BugKit stories](README.md).
   - the words appear after anything I had typed, once, even when the recognizer hands them over twice with no space;
   - music that was playing keeps playing;
   - the log has `dictation_start` and `dictation_stop`.
+
+- **Scenario:** Names the recognizer doesn't know (bead bug-c4mh)
+- **Given:** the app gives Apple Speech a list of words to expect
+- **When:** I dictate
+- **Then:**
+  - the recognizer is told those words, in the app's order, at most 100 of them;
+  - a word the app adds later counts from my next dictation;
+  - the list of hints stays out of logs, reports and errors;
+  - an app that gives no list dictates as before.
 
 - **Scenario:** The microphone takes long to open (#137, bead bug-11qz)
 - **Given:** a Bluetooth output, with which starting can take over a second

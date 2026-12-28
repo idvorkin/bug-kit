@@ -34,7 +34,13 @@ no lock: an append is one `O_APPEND` write and a rewrite is an atomic rename.
 | `screenshot`, `folder`, `files` | the screenshot, the report's folder `bugs/<yyyyMMdd-HHmmss>[-n]`, and the app's extra files |
 | `context` | whatever the app attaches, as JSON values. When a screen [keeps itself out](integration.md#keep-one-screen-out), BugKit sets `screenshot` in it to `"no screenshot: this screen keeps itself out"`, except in automatic reports |
 
-UI diagnostics, on by default (`richDiagnostics = false` turns them off), add `interactions.jsonl` and `accessibility.json` to the report folder and `files` array. When a screen keeps itself out, `accessibility.json` has an empty `nodes` array and `kept_out: "this screen keeps itself out"`, in automatic reports too. Automatic listener crash records use a stable `crash:<sha256>` ID, `kind: crash`, and a local diagnostic-file path; they do not modify the device’s `bugs.jsonl`. See [listener operations](ops/listener.md#automatic-crash-discovery).
+Automatic listener crash records use a stable `crash:<sha256>` ID, `kind: crash`, and a local diagnostic-file path; they do not modify the device’s `bugs.jsonl`. See [listener operations](ops/listener.md#automatic-crash-discovery).
+
+## UI diagnostics
+
+UI diagnostics, on by default (`richDiagnostics = false` turns them off), add `interactions.jsonl` and `accessibility.json` to the report folder and `files` array. When a screen keeps itself out, `accessibility.json` has an empty `nodes` array and `kept_out: "this screen keeps itself out"`, in automatic reports too.
+
+Each `ui_scene` event in `interactions.jsonl` records whether the app is in front. Its Boolean `active` is true while any window is active. A window going to the background can therefore produce another `active: true` event when a second window stays active.
 
 ## Dictation interruption records
 

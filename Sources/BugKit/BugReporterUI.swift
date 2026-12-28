@@ -33,7 +33,9 @@
     public var releaseMicrophone: (@MainActor () -> Void)?
     /// Called before a save that copies the session log, so queued events reach the file (`log.flush()`).
     public var flushLog: @MainActor () -> Void
-    /// A fresh streaming recognizer for each dictation; nil uses Apple Speech.
+    /// A fresh streaming recognizer for each dictation; nil uses Apple Speech. Called as each dictation starts, on the
+    /// main actor, so read only what is at hand. `AppleDictationProvider(words:logger:)` is Apple Speech told which
+    /// words to expect.
     /// The app owns vendor credentials and can supply a server-backed provider.
     public var dictationProvider: (@MainActor @Sendable () -> any BugDictationProvider)?
 
@@ -124,9 +126,9 @@
     private var capturedLogPosition: (path: String, tMs: Int)?
     private var breadcrumbs: InteractionBreadcrumbs
     private let diagnosticsStarted = ProcessInfo.processInfo.systemUptime
-    private lazy var interactions = InteractionCapture { [weak self] event, fields in
-      self?.recordInteraction(event, fields: fields)
-    }
+    private var windows = WindowActivity()
+    /// One for each active window, by its scene session's identifier: with two side by side, touches in both are seen.
+    private var interactions: [String: InteractionCapture] = [:]
     private weak var presented: UIViewController?
     /// The launch hooks have run for this reporter (bug-buu).
     private var launchHooksRan = false
@@ -153,10 +155,14 @@
 
     /// Captures the screen first, then presents the dialog from the topmost view controller, so it opens over any
     /// sheet, cover or dialog already up instead of replacing it or being swallowed (EA #41, CG #182).
+    ///
+    /// It opens in the active window on screen. With two windows side by side that can be either: `BugReportButton` and
+    /// ⌘I know their own, and an app's own button says which with `open(from:in:)`.
     public func open(from source: BugReportFlow.Source) { open(from: source, in: nil) }
 
-    /// Open over `window` (the one that was shaken), or over the key window when nil.
-    func open(from source: BugReportFlow.Source, in window: UIWindow?) {
+    /// Opens over `window` (the one that was shaken, or that holds the app's own button), or over the active window on
+    /// screen when nil.
+    public func open(from source: BugReportFlow.Source, in window: UIWindow?) {
       if source == .shake, !shakeEnabled {
         hooks.logger("bug_report_open", ["source": "shake", "ignored": true])
         return
@@ -362,14 +368,52 @@
       }
     }
 
-    /// The gentle shake runs only while the scene is active (the `.bugReporting` modifier calls this).
-    func sceneActive(_ active: Bool) {
-      recordInteraction("ui_scene", fields: ["active": .bool(active)])
-      if options.richDiagnostics {
-        if active, let window = Self.keyWindow() { interactions.start(in: window) } else { interactions.stop() }
+    /// What one window says about itself (the `.bugReporting` modifier calls this). Before its view is in a window,
+    /// an active one is the active window on screen, and an inactive one is known only when the app has no other.
+    func sceneActive(_ active: Bool, in scene: UIWindowScene?) {
+      let guess = active || Self.windowScenes.count == 1 ? Self.keyWindow()?.windowScene : nil
+      windowActive(active, id: (scene ?? guess)?.session.persistentIdentifier)
+    }
+
+    /// The window that appeared active, before it could be named, is `scene`'s. Nothing to add when the guess was right.
+    func sceneFound(_ scene: UIWindowScene) {
+      let id = scene.session.persistentIdentifier
+      if scene.activationState == .foregroundActive, !windows.active.contains(id) { windowActive(true, id: id) }
+    }
+
+    /// A window closed for good. It has mostly said that it is inactive by then; one that has not must not leave the
+    /// app in front.
+    func sceneClosed(_ scene: UIScene) {
+      let id = scene.session.persistentIdentifier
+      if windows.active.contains(id) { windowActive(false, id: id) }
+    }
+
+    /// Touches are watched in every active window, and the gentle shake runs while there is one.
+    func windowActive(_ active: Bool, id: String?) {
+      let onScreen = Self.windowScenes.filter {
+        $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive
       }
+      windows.report(id, active: active, onScreen: Set(onScreen.map(\.session.persistentIdentifier)))
+      recordInteraction("ui_scene", fields: ["active": .bool(windows.inFront)])
+      if options.richDiagnostics { watchTouches() }
       if options.gentleShake {
-        if active { motion.start() } else { motion.stop() }
+        if windows.inFront { motion.start() } else { motion.stop() }
+      }
+    }
+
+    private func watchTouches() {
+      for (id, capture) in interactions where !windows.active.contains(id) {
+        capture.stop()
+        interactions[id] = nil
+      }
+      for scene in Self.windowScenes {
+        let id = scene.session.persistentIdentifier
+        guard windows.active.contains(id), let window = Self.keyWindow(of: scene) else { continue }
+        let capture =
+          interactions[id]
+          ?? InteractionCapture { [weak self] event, fields in self?.recordInteraction(event, fields: fields) }
+        interactions[id] = capture
+        capture.start(in: window)
       }
     }
 
@@ -412,9 +456,21 @@
       finish(.cancelled)
     }
 
-    static func keyWindow() -> UIWindow? {
-      let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
-      return windows.first(where: \.isKeyWindow) ?? windows.first
+    private static var windowScenes: [UIWindowScene] {
+      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    }
+
+    /// The key window of `scene`, the one a button or key belongs to; without one, of the active scene on screen.
+    static func keyWindow(of scene: UIWindowScene? = nil) -> UIWindow? {
+      let windows = windowScenes.flatMap(\.windows)
+      let candidates = windows.map { window in
+        let state = window.windowScene?.activationState
+        return ReportWindowRule.Candidate(
+          isKey: window.isKeyWindow, isActive: state == .foregroundActive,
+          isOnScreen: state == .foregroundActive || state == .foregroundInactive,
+          isAsking: scene != nil && window.windowScene === scene)
+      }
+      return ReportWindowRule.pick(candidates).map { windows[$0] }
     }
 
     static func snapshot(_ window: UIWindow) -> UIImage {
@@ -662,6 +718,7 @@
   @available(iOSApplicationExtension, unavailable)
   public struct BugReportButton: View {
     @ObservedObject var reporter: BugReporter
+    @Environment(\.bugReportProbe) private var probe
     let title: String
 
     public init(_ title: String = "Report a problem", reporter: BugReporter) {
@@ -670,7 +727,7 @@
 
     public var body: some View {
       Button {
-        reporter.open(from: .button)
+        reporter.open(from: .button, in: BugReporter.keyWindow(of: probe?.window?.windowScene))
       } label: {
         Label(title, systemImage: "ladybug")
       }
@@ -697,21 +754,48 @@
     func updateUIView(_ uiView: UIView, context: Context) {}
   }
 
+  /// A view of no size that knows its window. It gets there after `onAppear`, so it can say when it has.
+  private final class BugReportProbe: UIView {
+    var onScene: ((UIWindowScene) -> Void)?
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      guard let scene = window?.windowScene, let onScene else { return }
+      self.onScene = nil
+      onScene(scene)
+    }
+  }
+
+  /// The probe of the `.bugReporting` around a view. Through the environment, so a `BugReportButton` in a menu or a
+  /// toolbar, where a view of its own would not be in a window, still knows its scene.
+  private struct BugReportProbeKey: EnvironmentKey {
+    static let defaultValue: UIView? = nil
+  }
+
+  extension EnvironmentValues {
+    fileprivate var bugReportProbe: UIView? {
+      get { self[BugReportProbeKey.self] }
+      set { self[BugReportProbeKey.self] = newValue }
+    }
+  }
+
   @available(iOSApplicationExtension, unavailable)
   private struct BugReporting: ViewModifier {
     @ObservedObject var reporter: BugReporter
     @Environment(\.scenePhase) private var scenePhase
-    @State private var probe = UIView()
+    @State private var probe = BugReportProbe()
 
     func body(content: Content) -> some View {
       content
+        .environment(\.bugReportProbe, probe)
         .background {
           if reporter.options.commandI {
-            Button("Report a problem") { reporter.open(from: .key) }
-              .keyboardShortcut("i", modifiers: .command)
-              .opacity(0)
-              .accessibilityHidden(true)
-              .frame(width: 0, height: 0)
+            Button("Report a problem") {
+              reporter.open(from: .key, in: BugReporter.keyWindow(of: probe.window?.windowScene))
+            }
+            .keyboardShortcut("i", modifiers: .command)
+            .opacity(0)
+            .accessibilityHidden(true)
+            .frame(width: 0, height: 0)
           }
         }
         .background(WindowProbe(view: probe).frame(width: 0, height: 0).accessibilityHidden(true))
@@ -724,10 +808,17 @@
           reporter.open(from: .shake, in: note.object as? UIWindow)
         }
         .onAppear {
-          reporter.sceneActive(scenePhase == .active)
+          let active = scenePhase == .active, scene = probe.window?.windowScene
+          reporter.sceneActive(active, in: scene)
+          if active, scene == nil { probe.onScene = { [weak reporter] in reporter?.sceneFound($0) } }
           reporter.runLaunchHooks()  // once per launch, however many scenes appear (bug-buu)
         }
-        .onChange(of: scenePhase) { _, phase in reporter.sceneActive(phase == .active) }
+        .onChange(of: scenePhase) { _, phase in
+          reporter.sceneActive(phase == .active, in: probe.window?.windowScene)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)) { note in
+          if let scene = note.object as? UIScene { reporter.sceneClosed(scene) }
+        }
     }
   }
 
