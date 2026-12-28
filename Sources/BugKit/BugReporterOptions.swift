@@ -5,8 +5,8 @@ import Foundation
 public struct BugReporterOptions: Equatable, Sendable {
   /// iOS's own shake gesture (a hard shake). EA, CG.
   public var systemShake = true
-  /// A gentle shake read from Core Motion, three quick flicks (CG story 146, #164). Runs only while the scene is
-  /// active; logs `shake` with the peak force.
+  /// A gentle shake read from Core Motion, three quick flicks (CG story 146, #164). Runs while any of the app's
+  /// windows is active and logs `shake` with the peak force.
   public var gentleShake = true
   /// ⌘I on a hardware keyboard (MM story 040, the iPad).
   public var commandI = true

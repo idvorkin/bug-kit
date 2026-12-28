@@ -125,10 +125,11 @@ WhatsNewRow(feed: whatsNew, logger: log.logger) { showWhatsNew = true }
 NavigationStack { WhatsNewView(feed: whatsNew, logger: log.logger) }
 ```
 
-- With several windows open (an iPad, the Mac), `BugReportButton` and ⌘I inside `.bugReporting(reporter)` open the
-  report in their own window. An app's own button that calls `reporter.open(from: .button)` gets the active window on
-  screen, which with two side by side can be the other one: name the button's window with
-  `reporter.open(from: .button, in: window)`.
+- Apply `.bugReporting(reporter)` to each window's root view with the same reporter. `BugReportButton` and ⌘I
+  open the report in their own scene's window. For a custom button, pass its window to
+  `reporter.open(from: .button, in: window)`. With `open(from:)` or a nil window, BugKit prefers an active
+  scene over an inactive one on screen, even if only the inactive scene has a key window. With two active
+  scenes side by side, either can win. BugKit prefers the key window within the chosen scene.
 - `reporter.shakeEnabled = false` ignores shakes, for example during a run where the phone is in a pocket (EA
   story 037).
 - BugKit hears iOS's shake at `UIWindow`, so a shake over a sheet, an alert or a focused text field still opens
@@ -321,7 +322,7 @@ The report folder gains `interactions.jsonl` and `accessibility.json`, also list
 | `ui_tap`, `ui_drag`, `ui_long_press` | Approximate touch classification, displacement, duration and tap count |
 | `ui_touch_cancel` | A touch sequence was cancelled |
 | `ui_control` | UIKit primary actions and value changes; switch/slider/segment state where available |
-| `ui_scene` | Whether the app is in front, written each time a window's scene phase changes: `active` is true while any of its windows is active |
+| `ui_scene` | [App activity across windows](report-format.md#ui-diagnostics) |
 
 The observer uses a [public UIKit gesture recognizer](https://developer.apple.com/documentation/uikit/uigesturerecognizer) that never recognizes a gesture and cannot prevent the app's recognizers. It does not cancel or delay touches. It watches every active window of the app (two side by side are both watched); it cannot observe other apps or system keyboard contents. UIKit controls are registered at startup and as their view ancestors receive touches. SwiftUI gestures are visible as physical input, but virtual SwiftUI, keyboard and VoiceOver actions are not all exposed as UIKit controls.
 
@@ -415,7 +416,9 @@ let hooks = BugReporterHooks(
   dictationProvider: { AppleDictationProvider(words: model.projectNames, logger: log.logger) })
 ```
 
-An app's own `NoteDictation` takes the same closure as `providerFactory:`. The closure runs on the main actor as each dictation starts, so a list that changed reaches the next dictation; hand over a list already in memory, since work done there delays the start. Put the most important words first, one or two words each: Apple takes at most 100, and BugKit leaves out the rest and any blank ones. The words raise the chance of being recognized, they do not guarantee it. BugKit never logs them or puts them in a report or an error.
+An app's own `NoteDictation` takes the same closure as `providerFactory:`. The closure runs on the main actor as each dictation starts, so a changed list reaches the next dictation. Keep the list in memory to avoid delaying startup. Pass the logger so the provider can record `dictation_pause`.
+
+By default Apple Speech gets no hints. Put the most important names or terms first, one or two words each. BugKit skips blank entries and passes the first 100 remaining entries in order, including duplicates. These hints can improve recognition. BugKit never logs the list or includes it in a report or an error.
 
 For Deepgram, keep the vendor key in the app's key store, or have your server issue a short-lived access token:
 

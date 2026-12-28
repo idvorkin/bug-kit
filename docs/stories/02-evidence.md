@@ -256,7 +256,7 @@ Part of the [BugKit stories](README.md).
     `WindowActivity`, verified on the host by `WindowActivityRuleTests`; the touch observer staying in the window in use
     by `anotherWindowInTheBackgroundLeavesTouchesWatchedInTheOneInUse` (simulator). In an app with two windows on an
     iPad simulator, switching between them kept the one in front watched, where before neither was. Real touches with
-    two windows, two side by side, and the gentle shake are device checks, still to do.
+    two windows, two side by side, an old window the system reconnects, and the gentle shake are device checks, still to do.
 - **Issues:** bead bug-xuxv
 
 #### Acceptance Criteria:

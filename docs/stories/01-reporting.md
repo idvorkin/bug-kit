@@ -65,10 +65,9 @@ Part of the [BugKit stories](README.md).
 - **Summary:** The report opens over whatever is on screen, sheets included
 - **From:** EA #41; CG #182 (story 142, "A shake over a dialog")
 - **Status:**
-  - `BugReporter.open` captures a window, then presents from `BugReporter.topmost`: a shake uses the shaken
-    window, a "report another" reopen uses the window of the dialog it just dismissed, and anything else uses
-    the key window: of the scene `BugReportButton` or ⌘I belongs to, else of the active scene on screen. Which window
-    is picked is verified on the host by `ReportWindowTests`. In an app with two windows on an iPad
+  - `BugReporter.open` captures a window, then presents from `BugReporter.topmost`. A "report another" reopen
+    uses the window of the dialog it just dismissed. `ReportWindowTests` verifies [window selection](../integration.md#integrating-bugkit)
+    on the host. In an app with two windows on an iPad
     simulator, a report from `BugReportButton` and one that names no window opened in the window in front on every try,
     where before some opened in the background. ⌘I with several windows is still to verify on an iPad with a keyboard.
   - CG's `ShakeOverSheetUITests` covers the same design in CG.
@@ -386,7 +385,7 @@ Part of the [BugKit stories](README.md).
 - **Then:**
   - the recognizer is told those words, in the app's order, at most 100 of them;
   - a word the app adds later counts from my next dictation;
-  - the words are in no log, report or error;
+  - the list of hints stays out of logs, reports and errors;
   - an app that gives no list dictates as before.
 
 - **Scenario:** The microphone takes long to open (#137, bead bug-11qz)
