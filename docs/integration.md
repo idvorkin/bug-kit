@@ -321,9 +321,9 @@ The report folder gains `interactions.jsonl` and `accessibility.json`, also list
 | `ui_tap`, `ui_drag`, `ui_long_press` | Approximate touch classification, displacement, duration and tap count |
 | `ui_touch_cancel` | A touch sequence was cancelled |
 | `ui_control` | UIKit primary actions and value changes; switch/slider/segment state where available |
-| `ui_scene` | Whether the reporting view's scene is active |
+| `ui_scene` | Whether the app is in front, written each time a window's scene phase changes: `active` is true while any of its windows is active |
 
-The observer uses a [public UIKit gesture recognizer](https://developer.apple.com/documentation/uikit/uigesturerecognizer) that never recognizes a gesture and cannot prevent the app's recognizers. It does not cancel or delay touches. It watches the active app window; it cannot observe other apps or system keyboard contents. UIKit controls are registered at startup and as their view ancestors receive touches. SwiftUI gestures are visible as physical input, but virtual SwiftUI, keyboard and VoiceOver actions are not all exposed as UIKit controls.
+The observer uses a [public UIKit gesture recognizer](https://developer.apple.com/documentation/uikit/uigesturerecognizer) that never recognizes a gesture and cannot prevent the app's recognizers. It does not cancel or delay touches. It watches every active window of the app (two side by side are both watched); it cannot observe other apps or system keyboard contents. UIKit controls are registered at startup and as their view ancestors receive touches. SwiftUI gestures are visible as physical input, but virtual SwiftUI, keyboard and VoiceOver actions are not all exposed as UIKit controls.
 
 For exact semantic actions, add a breadcrumb in the action handler:
 

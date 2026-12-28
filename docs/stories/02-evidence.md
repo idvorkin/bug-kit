@@ -251,6 +251,13 @@ Part of the [BugKit stories](README.md).
 - **Summary:** A report carries recent interactions and the app's accessibility metadata
 - **From:** BugKit agent debugging workflow, 2026-10-10
 - **Status:** Host tests verify bounded JSON Lines, frozen evidence and independent attachment failures. Five diagnostic tests passed on the iOS 27 simulator, including redaction, traversal limits, cyclic accessibility containers, control-action capture and detachment. Physical touch/gesture behavior still needs verification in a consuming app.
+  - Several windows (bead bug-xuxv): the last window to report its phase decided for the whole app, so one going to the
+    background stopped the touch lines and the gentle shake in the one in use. Which windows are active is decided by
+    `WindowActivity`, verified on the host by `WindowActivityRuleTests`; the touch observer staying in the window in use
+    by `anotherWindowInTheBackgroundLeavesTouchesWatchedInTheOneInUse` (simulator). In an app with two windows on an
+    iPad simulator, switching between them kept the one in front watched, where before neither was. Real touches with
+    two windows, two side by side, and the gentle shake are device checks, still to do.
+- **Issues:** bead bug-xuxv
 
 #### Acceptance Criteria:
 - Opt-in interaction capture logs touch sequences, UIKit actions, scene activity and explicit semantic actions.
@@ -259,6 +266,16 @@ Part of the [BugKit stories](README.md).
 - Capturing does not cancel/delay touches or replace app control handlers.
 - Structured capture excludes text-entry values/subtrees, bounds the tree/buffer and describes incomplete SwiftUI AX coverage.
 - Agent-specific semantic actions can be logged directly by identifier.
+
+- **Scenario:** Several windows (bead bug-xuxv)
+- **Given:** the app has two windows, and I am using one of them
+- **When:** the other goes to the background, or is closed
+- **Then:**
+  - my touches in the window I use are still logged, and a report has the ones before it;
+  - the log says the app is active until none of its windows is;
+  - the gentle shake, when the app has it on, still opens the report;
+  - with two windows side by side, touches in both are logged;
+  - an app with one window logs what it did before.
 
 ---
 

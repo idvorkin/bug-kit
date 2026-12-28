@@ -41,6 +41,7 @@ targets:
       - ../BugKitTests/ScreenshotPrivacyTests.swift
       - ../BugKitTests/ShakeTests.swift
       - ../BugKitTests/WhatsNewDismissSizeTests.swift
+      - ../BugKitTests/WindowActivityTests.swift
     dependencies:
       - target: BugKit
       - target: DiagnosticsHost
