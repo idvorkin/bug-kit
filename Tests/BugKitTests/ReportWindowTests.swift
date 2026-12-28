@@ -32,6 +32,14 @@ struct ReportWindowTests {
     expect(Window(isActive: true, isOnScreen: true), over: background)
   }
 
+  @Test func theActiveWindowWithoutTheKeyBeatsAKeyWindowThatIsNotActive() {
+    let activeWithoutKey = Window(isActive: true, isOnScreen: true)
+    expect(activeWithoutKey, over: inactive)
+    var asking = inactive
+    asking.isAsking = true
+    expect(asking, over: activeWithoutKey)
+  }
+
   @Test func withOneSceneItIsTheKeyWindowWhateverTheSceneIsDoing() {
     for (isActive, isOnScreen) in [(true, true), (false, true), (false, false)] {
       for isAsking in [true, false] {
