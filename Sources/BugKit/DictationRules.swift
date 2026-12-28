@@ -8,6 +8,12 @@ enum DictationRules {
     return [1110, 301].contains(error.code)
   }
 
+  /// The words to listen for, as Apple Speech takes them: the caller's order, no blank ones, at most 100 (the limit in
+  /// Apple's documentation of `contextualStrings`).
+  static func contextualStrings(_ words: [String]) -> [String] {
+    Array(words.lazy.filter { !$0.allSatisfy(\.isWhitespace) }.prefix(100))
+  }
+
   /// Listing the microphones keeps its activation only for a host that mixes (or is ambient) without ducking or
   /// interrupting other audio. `AVDictationCapture.keepsDiscoveryActivation` reads these from the audio session.
   static func keepsDiscoveryActivation(

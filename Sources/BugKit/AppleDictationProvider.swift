@@ -2,12 +2,15 @@
   import AVFoundation
   import Speech
 
+  /// Apple Speech, what dictation uses when the app picks no provider. An app makes one itself, in its
+  /// `dictationProvider` hook, to name the words to listen for.
   @MainActor
-  final class AppleDictationProvider: BugDictationProvider {
-    nonisolated let name = "Apple Speech"
-    nonisolated let requiresSpeechAuthorization = true
-    var onDeviceRecognition: Bool? { request?.requiresOnDeviceRecognition }
+  public final class AppleDictationProvider: BugDictationProvider {
+    public nonisolated let name = "Apple Speech"
+    public nonisolated let requiresSpeechAuthorization = true
+    public var onDeviceRecognition: Bool? { request?.requiresOnDeviceRecognition }
     private let logger: BugLogger
+    private let words: [String]
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var continuation: AsyncThrowingStream<String, Error>.Continuation?
@@ -16,17 +19,28 @@
     private var finishing = false
     private var submittedAudioSeconds: Double = 0
 
-    init(logger: @escaping BugLogger) { self.logger = logger }
+    /// `words` are names and terms the recognizer should expect, the most important first: one or two words each, said
+    /// without a pause. Apple takes at most 100, so the rest are left out, as are blank ones. The provider is made
+    /// afresh for each dictation, so a list read in the factory is the list as it is then. The words are never logged.
+    public init(words: [String] = [], logger: @escaping BugLogger) {
+      self.words = DictationRules.contextualStrings(words); self.logger = logger
+    }
 
-    func start() async throws -> AsyncThrowingStream<String, Error> {
+    func makeRequest(onDevice: Bool) -> SFSpeechAudioBufferRecognitionRequest {
+      let request = SFSpeechAudioBufferRecognitionRequest()
+      request.shouldReportPartialResults = true
+      request.requiresOnDeviceRecognition = onDevice
+      request.contextualStrings = words
+      return request
+    }
+
+    public func start() async throws -> AsyncThrowingStream<String, Error> {
       await cancel()
       guard let recognizer = SFSpeechRecognizer(), recognizer.isAvailable else {
         throw DictationProviderError.notStarted
       }
       let generation = UUID(); owner = generation
-      let request = SFSpeechAudioBufferRecognitionRequest()
-      request.shouldReportPartialResults = true
-      request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+      let request = makeRequest(onDevice: recognizer.supportsOnDeviceRecognition)
       self.request = request
       join = DictationJoin(typed: ""); finishing = false; submittedAudioSeconds = 0
       let (stream, continuation) = AsyncThrowingStream<String, Error>.makeStream(bufferingPolicy: .bufferingNewest(32))
@@ -64,7 +78,7 @@
       return stream
     }
 
-    func appendAudio(_ pcm16: Data) async throws {
+    public func appendAudio(_ pcm16: Data) async throws {
       guard let request,
         let format = AVAudioFormat(
           commonFormat: .pcmFormatInt16, sampleRate: 16_000,
@@ -78,7 +92,7 @@
       submittedAudioSeconds += Double(buffer.frameLength) / format.sampleRate
     }
 
-    func finish() async throws {
+    public func finish() async throws {
       let generation = owner
       finishing = true
       request?.endAudio(); task?.finish()
@@ -92,7 +106,7 @@
       if timedOut { throw DictationProviderError.finishTimedOut }
     }
 
-    func cancel() async {
+    public func cancel() async {
       owner = UUID()
       task?.cancel(); task = nil; request = nil
       continuation?.finish(); continuation = nil

@@ -360,6 +360,11 @@ Part of the [BugKit stories](README.md).
   - The error is a `BugProblemView` with Copy error, behind `options.copyableErrors` (on), from CG's ProblemView
     (bug-kit#7). The copied text is verified on the host by `BugProblemTests`; the view by typecheck. Pasting from a
     real refusal is a device check, still to do.
+  - The app's own words (bead bug-c4mh): the order, the limit of 100 and no blank ones by `DictationRules.contextualStrings`,
+    verified on the host by `theWordsToListenForKeepTheirOrderUpToApplesLimit`; the list read at each start by
+    `theProviderIsMadeAtEachStartSoAChangedWordListReachesTheNextDictation` (Mac host); the words on Apple's request,
+    and none by default, by `AppleDictationWordsTests` (simulator); the guide's sample by the iOS typecheck
+    (`DictationWordsAdoption.swift`). That a listed name is heard better is a device check, still to do.
 
 #### Use Case:
 - **As someone** with one hand on a kettlebell or a steering wheel
@@ -374,6 +379,15 @@ Part of the [BugKit stories](README.md).
   - the words appear after anything I had typed, once, even when the recognizer hands them over twice with no space;
   - music that was playing keeps playing;
   - the log has `dictation_start` and `dictation_stop`.
+
+- **Scenario:** Names the recognizer doesn't know (bead bug-c4mh)
+- **Given:** the app gives Apple Speech a list of words to expect
+- **When:** I dictate
+- **Then:**
+  - the recognizer is told those words, in the app's order, at most 100 of them;
+  - a word the app adds later counts from my next dictation;
+  - the words are in no log, report or error;
+  - an app that gives no list dictates as before.
 
 - **Scenario:** The microphone takes long to open (#137, bead bug-11qz)
 - **Given:** a Bluetooth output, with which starting can take over a second

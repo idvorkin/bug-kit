@@ -33,7 +33,9 @@
     public var releaseMicrophone: (@MainActor () -> Void)?
     /// Called before a save that copies the session log, so queued events reach the file (`log.flush()`).
     public var flushLog: @MainActor () -> Void
-    /// A fresh streaming recognizer for each dictation; nil uses Apple Speech.
+    /// A fresh streaming recognizer for each dictation; nil uses Apple Speech. Called as each dictation starts, on the
+    /// main actor, so read only what is at hand. `AppleDictationProvider(words:logger:)` is Apple Speech told which
+    /// words to expect.
     /// The app owns vendor credentials and can supply a server-backed provider.
     public var dictationProvider: (@MainActor @Sendable () -> any BugDictationProvider)?
 

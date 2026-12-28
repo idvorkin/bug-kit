@@ -407,6 +407,16 @@ Two `NoteDictation`s in one app (the app's and the reporter's) must not record a
 
 The pieces are public too: `BugMicrophonePicker(dictation:)` is the menu, and `BugInputLevelMeter(level:)` draws `NoteDictation.level`, a `DictationInputLevel` whose `value` is the RMS of each captured buffer in dBFS mapped linearly from -60 dB (0) to full scale (1), rising at once and falling smoothly, published about 20 times a second on the main actor, and 0 whenever dictation is not listening. The level is its own observable object so only the meter redraws that often, not every view observing the dictation. An app with its own capture (not `NoteDictation`) can draw its level with `BugInputLevelMeter(value:)`. Each view takes an accessibility identifier (`accessibilityIdentifier:`, or `identifierPrefix:` on the combined view; defaults `voice-input-microphone-picker` and `voice-input-level`). These views are iOS only, like the report sheet.
 
+Apple Speech, the default, can be told which words to expect: names, places and terms it would otherwise mishear. Make the provider yourself in the same hook:
+
+```swift
+let hooks = BugReporterHooks(
+  logger: log.logger,
+  dictationProvider: { AppleDictationProvider(words: model.projectNames, logger: log.logger) })
+```
+
+An app's own `NoteDictation` takes the same closure as `providerFactory:`. The closure runs on the main actor as each dictation starts, so a list that changed reaches the next dictation; hand over a list already in memory, since work done there delays the start. Put the most important words first, one or two words each: Apple takes at most 100, and BugKit leaves out the rest and any blank ones. The words raise the chance of being recognized, they do not guarantee it. BugKit never logs them or puts them in a report or an error.
+
 For Deepgram, keep the vendor key in the app's key store, or have your server issue a short-lived access token:
 
 ```swift
