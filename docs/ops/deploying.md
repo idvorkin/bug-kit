@@ -213,7 +213,7 @@ secrets from the environment) must be reachable from that worktree.
 A 75 means one of two things, told apart by the line `ota-build.sh` prints once a package is finished,
 `ota-build: publication to … ; package at <ipa>`:
 
-- **No such line: the build or signing lane was busy.** Nothing was built; the next pass runs `just ota` again.
+- **No such line: a lock stayed busy (the signing lock, or another run using the same `--derived` folder).** Nothing was built; the next pass runs `just ota` again.
 - **The line is there: the package is built, its upload unconfirmed.** The watcher checks that the package names main's
   commit, notes it with its checksum in `<app>/waiting`, and sends only the package again: 10 minutes after the first
   attempt ended, then an hour after each one that fails. It builds again only when main moves, or when the package is
