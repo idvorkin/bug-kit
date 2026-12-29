@@ -65,7 +65,10 @@ class Mac:
         (tmp / "Applications").mkdir()
         self.app = tmp / "Applications/Kitchen.app"
         self.shelf = tmp / "shelves" / APP
-        self.env = {**os.environ, "BUG_KIT_CONFIG": str(tmp / "apps.json"), "UPDATE_SHELVES": str(tmp / "shelves")}
+        # A home of its own: URLSession's cache in the real one grows over runs, past the full disk test's file limit.
+        self.env = {**os.environ, "BUG_KIT_CONFIG": str(tmp / "apps.json"), "UPDATE_SHELVES": str(tmp / "shelves"),
+                    "CFFIXED_USER_HOME": str(tmp / "home")}
+        (tmp / "home").mkdir()
         mac = self
 
         class Handler(http.server.SimpleHTTPRequestHandler):

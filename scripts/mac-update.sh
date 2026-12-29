@@ -19,7 +19,8 @@
 # its number is higher than the installed one's and its test round passed (or it is a hotfix).
 #
 # Nothing quits a running app: it says that a build is ready and restarts itself when nobody uses it (stories 105, 106).
-# Exits: 64 usage or config, 65 a refused build, 66 nothing to work on, 69 the Cockpit is out of reach, 74 the disk,
+# Exits: 64 usage or config, 65 a refused build, 66 nothing to work on, 69 the Cockpit is out of reach, 74 a fault to
+# try again after (the disk, a package that arrived damaged, the installed app's or the helper's own signature),
 # 75 another update is running, 76 an answer that can't be read, 77 macOS refused the change: stop and ask the person.
 # Environment: MAC_UPDATE_IDENTITY (the signing identity, "Apple Development").
 set -uo pipefail
