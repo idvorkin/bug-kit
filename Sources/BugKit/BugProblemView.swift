@@ -1,6 +1,20 @@
-#if canImport(UIKit) && os(iOS)
+#if os(iOS) || os(macOS)
   import SwiftUI
-  import UIKit
+
+  #if os(iOS)
+    import UIKit
+  #else
+    import AppKit
+  #endif
+
+  @MainActor func putOnPasteboard(_ text: String) {
+    #if os(iOS)
+      UIPasteboard.general.string = text
+    #else
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
+    #endif
+  }
 
   /// An error on screen with a Copy error button (CG's ProblemView, bug-kit#7). Copy puts `problem.copyText` on the
   /// pasteboard and logs `ui` with action `copy_error`, so the log shows the person took it.
@@ -30,7 +44,7 @@
           .font(.footnote).foregroundStyle(.red).textSelection(.enabled)
         HStack(spacing: 16) {
           Button(copied ? "Copied" : "Copy error") {
-            UIPasteboard.general.string = problem.copyText
+            putOnPasteboard(problem.copyText)
             copied = true
             logger?("ui", ["action": "copy_error", "from": "tap", "where": .string(problem.context)])
           }
@@ -59,7 +73,7 @@
 
     var body: some View {
       Button(copied ? "Copied" : "Copy note") {
-        UIPasteboard.general.string = note
+        putOnPasteboard(note)
         copied = true
         logger?("ui", ["action": "copy_note", "from": "tap", "where": .string(context)])
       }

@@ -66,6 +66,33 @@ jobs:
               -emit-module-path "$out/$1/BugKit.swiftmodule" Sources/BugKit/*.swift
             xcrun --sdk "$1" swiftc -typecheck -swift-version 6 -target "$2" -sdk "$sdk" -I "$out/$1" "${adoption[@]}"
           done
+      - name: Mac compilation, native and Catalyst, with the documented adoption snippets
+        run: |
+          set -eu
+          sdk="$(xcrun --sdk macosx --show-sdk-path)"
+          adoption=()
+          for fixture in Tests/Adoption/*.swift; do
+            if [ "$fixture" != Tests/Adoption/VoiceKitExtensionAdoption.swift ]; then
+              adoption+=("$fixture")
+            fi
+          done
+          compile() {
+            local target=$1 out="$RUNNER_TEMP/mac/$1"
+            mkdir -p "$out"
+            local flags=(-swift-version 6 -target "$target" -sdk "$sdk" -I "$out")
+            case "$target" in
+              *macabi) flags+=(-Fsystem "$sdk/System/iOSSupport/System/Library/Frameworks") ;;
+            esac
+            xcrun swiftc -emit-module -module-name BugKitKeychain "${flags[@]}" \
+              -emit-module-path "$out/BugKitKeychain.swiftmodule" Sources/BugKitKeychain/*.swift &&
+              xcrun swiftc -emit-module -module-name BugKit "${flags[@]}" \
+                -emit-module-path "$out/BugKit.swiftmodule" Sources/BugKit/*.swift &&
+              xcrun swiftc -typecheck "${flags[@]}" "${adoption[@]}"
+          }
+          compile arm64-apple-macos14.0 &
+          native=$!
+          compile arm64-apple-ios17.0-macabi
+          wait "$native"
       - name: Extension-safe model and store consumer
         run: |
           set -eu

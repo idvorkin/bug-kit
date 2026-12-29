@@ -551,6 +551,113 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** iOS refuses the link
 - **Then:** the copyable error of story 036 shows under the banner, and Safari doesn't open by itself
 
+### User Story 105:
+
+- **Summary:** A Mac app says that a newer build is ready, and restarts into it on a press
+- **From:** apps that install their own updates; Context Grabber's stories 6005 to 6017; bead bug-skb8
+- **Status:**
+  - `BugKitMacUpdate`, `BugKitMacUpdater`, `.bugKitMacUpdates(_:)` and `BugKitMacUpdateMenuItem`, for native and Catalyst apps. The rules and the restart's steps are verified on the host by `MacUpdateTests`; CI compiles both kinds of app. @TRIAL@
+
+#### Use Case:
+- **As someone** with an app open on my Mac all day
+- **I want** the app to say when a newer build is ready, and one press to be enough
+- **so that** I run the newest build without quitting, downloading or dragging anything
+
+#### Acceptance Criteria:
+- **Scenario:** A newer build is in place
+- **Given:** the helper (story 107) put build N in the app's place in Applications while the app runs
+- **When:** the app comes to the front, or a minute has passed
+- **Then:** a banner says "Build N is ready" with *What's new* (of build N), *Restart to update* and a close button, and the app's menu has *Restart to Update…*
+- **And when:** I close the banner
+- **Then:** it stays away for that build, also after a relaunch; the menu item stays, and a later build shows again
+
+- **Scenario:** A hotfix
+- **Given:** build N went out before its test round
+- **Then:** the banner says "Build N, not fully tested, is ready", until its round has passed
+
+- **Scenario:** An older build is in place
+- **Given:** the last version was put back
+- **Then:** the banner says "Build N, an older one, is in place" with *Restart*
+
+- **Scenario:** A press
+- **When:** I press *Restart to update*
+- **Then:** the app saves, opens the new build, and quits once that one is open
+- **And given:** a screen with something half-written is open
+- **Then:** it asks before it loses that
+- **And given:** the app is busy (story 103)
+- **Then:** it doesn't restart, and the banner says what it waits for: "The app can restart once the call ends."
+
+- **Scenario:** The new build doesn't open
+- **Then:** the old app keeps running, usable, with a copyable error under the banner
+
+### User Story 106:
+
+- **Summary:** A Mac app restarts into a newer build by itself, only when nobody uses it
+- **From:** apps that install their own updates; Context Grabber's stories 6005 to 6017; bead bug-skb8
+- **Status:**
+  - `BugKitMacUpdate.hold` and `BugKitMacUpdate.restart`. Verified on the host by `MacUpdateTests`, the restart on a clock of the test's own. @TRIAL2@
+
+#### Use Case:
+- **As someone** who leaves apps open for days
+- **I want** them to move to the newest build while I am away
+- **so that** I come back to it, and never lose a call, a recording or a sentence to it
+
+#### Acceptance Criteria:
+- **Scenario:** Nobody uses the Mac
+- **Given:** a newer build is in place, and nobody has touched the keyboard, mouse or trackpad for 10 minutes
+- **When:** the app is not busy and nothing is open over its first screen
+- **Then:** it restarts into the newer build, hidden, behind other windows or in front, as it was
+
+- **Scenario:** Never when busy
+- **Given:** a call, a recording, a timer, or something unsent or unsaved
+- **Then:** it doesn't restart, however long the Mac is untouched
+
+- **Scenario:** In doubt it stays
+- **Given:** a screen or dialog is open, the app has no window, several, or one in the Dock, full screen or on another desktop, or the build in place is not a newer one
+- **Then:** it doesn't restart by itself; the banner stays
+
+- **Scenario:** Something starts during the restart
+- **Given:** the app has begun to restart
+- **When:** a call starts or words come in from outside its window
+- **Then:** before the new build was opened, the restart is called off; after, the old app quits only once that has ended and is saved
+
+- **Scenario:** A build that doesn't open
+- **Then:** it is tried three times by itself, then only on a press
+
+### User Story 107:
+
+- **Summary:** Each Mac fetches the newest tested build of its apps, checks it, puts it in place and keeps the last one
+- **From:** apps that install their own updates; Context Grabber's stories 8008 to 8015; bead bug-skb8
+- **Status:**
+  - `scripts/mac-update.sh` and `Tools/mac-update`. Verified on the host by `scripts/tests/test_mac_update.py`: the real program with small signed apps in a scratch folder, against a stand-in that serves the Cockpit's list. Still to do: a run signed by the team that replaces an app in Applications, with the first app that uses it.
+
+#### Use Case:
+- **As someone** with the same apps on more than one Mac
+- **I want** each Mac to get every build that passed its tests, by itself
+- **so that** a build that is ready is in use, and a bad one is one command away from being gone
+
+#### Acceptance Criteria:
+- **Scenario:** A released build
+- **Given:** the Cockpit offers a build that passed its test round, with a higher number than the installed one
+- **When:** the helper's next pass comes
+- **Then:** it downloads the package, checks it, swaps it in whole and keeps the version that was there
+
+- **Scenario:** What it refuses
+- **Given:** a build signed by another team, of another app, with other entitlements, with a broken signature or another checksum, from another address, with a lower number, or that didn't pass its round and is no hotfix
+- **Then:** nothing changes, the log says why, and a refused package isn't fetched again on every pass
+
+- **Scenario:** The app is busy
+- **Given:** the running app is busy (story 103)
+- **Then:** nothing is put in its place until a later pass finds it idle
+
+- **Scenario:** Going back
+- **When:** I run `mac-update.sh back <app>`
+- **Then:** the version before is in place again, and the build I left isn't installed again by itself; a newer one is
+
+- **Scenario:** Not there yet, or not a real copy
+- **Given:** the app isn't in Applications, or is a link to a build folder
+- **Then:** the helper leaves it alone: the first install is by hand
+
 ### User Story 038:
 
 - **Summary:** Every app's main is published to the Cockpit after its merges, so an installed build can offer it

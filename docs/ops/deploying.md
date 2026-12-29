@@ -236,6 +236,39 @@ destination, including a thread from an earlier attempt.
 The watcher and publisher require `larry` on the PATH for thread delivery (exit 69 if missing). Each attempt runs
 `larry threads --limit 1` within `OTA_LARRY_PROBE` (30 s), then posts the package within `OTA_LARRY_TIMEOUT` (900 s).
 
+## Mac apps: `mac-update.sh`
+
+Story 107. A helper on each Mac keeps the listed apps on the newest build that passed its test round. In
+`~/.config/bug-kit/apps.json` (see `listener/apps.example.json`), `cockpit` at the top is the Cockpit's https address,
+and an app with a `mac` entry is listed: `"mac": {"app": "/Applications/Example.app"}`, plus `"bundle"` when the Mac app
+has another bundle id.
+
+```sh
+scripts/mac-update.sh check                  # what it would do; changes nothing
+scripts/mac-update.sh schedule               # every 5 minutes from now on, with launchd
+scripts/mac-update.sh back example-app       # the version before; again returns to the newer one
+scripts/mac-update.sh install example-app Build/…/Example.app   # a build made here, or an app's first install
+scripts/mac-update.sh unschedule
+```
+
+- **What it takes:** from the Cockpit's `/builds/index.json?bundle=…&platform=mac`, the highest build of main that is
+  `released`, or a `hotfix`, which it marks so that the app says "not fully tested". Only when its number is higher than
+  the installed one's.
+- **What it refuses, changing nothing:** a package from another address or with another checksum; a signature that isn't
+  valid, or is another team's; another app; other entitlements than the installed app's; another number than announced.
+  A refused package isn't fetched again until the offer or the installed build changes.
+- **A build with changed entitlements is installed by hand,** with the app removed from Applications first: what an app may
+  do doesn't change unseen.
+- **It never quits or opens an app.** The running one notices and restarts itself (stories 105 and 106). While the app
+  says that it is busy, nothing is put in its place.
+- **Going back** keeps the build that was left away for good; a newer one is installed as usual. The one version before is
+  kept in `~/Library/Application Support/BugKit Mac updates/<bundle id>`.
+- **Signing:** macOS lets a program replace an app only when both are signed by the same team. The script builds the
+  helper and signs it with the Mac's "Apple Development" identity (`MAC_UPDATE_IDENTITY` for another), so each Mac needs
+  one. The schedule runs the signed program and never signs. Run `schedule` again after an update of BugKit.
+- **Log:** `~/Library/Logs/bugkit-mac-update.log`, one line when an app's outcome changes. Exit codes are in the
+  script's header; 77 means macOS refused the change, so stop and ask the person.
+
 ## Destination errors
 
 - **"destination not found"** means the device is not on the network or not paired. Unlock it and retry; it is not a signing problem.
