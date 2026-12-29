@@ -1202,8 +1202,9 @@ hides that build (by commit) for good; a later build shows again.
 
 Story 103. A call, a recording, a timer, something unsent or something unsaved: mark it, and BugKit neither offers an
 install nor asks about one until it is over. The banner goes away and comes back, *Install* in Updates is off (as is
-*Install from Safari* under an install error, which stays copyable) and says what it waits for, and no notification is posted. An app that marks nothing is never busy, except for what BugKit marks
-itself: a dictation (`NoteDictation`) and a written note in the report dialog.
+*Install from Safari* under an install error, which stays copyable) and says what it waits for, and no notification is
+posted. An app that marks nothing is never busy, except for what BugKit marks itself: a dictation (`NoteDictation`) and
+a written note in the report dialog.
 
 ```swift
 // In a view that knows: the mark lasts as long as the view exists, also while another screen covers it.

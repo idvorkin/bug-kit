@@ -512,7 +512,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Summary:** iOS's install question opens by itself, once per build, when an idle app is opened
 - **From:** apps that install their own updates; bead bug-4wqy
 - **Status:**
-  - `BugKitUpdateMonitor.takeQuestion`, `BugKitOpening` and `.bugKitUpdates(asksOnOpen:)`, off by default. The rules are verified on the host by `UpdateMonitorTests`. On an iPhone simulator (iOS 27.3, 2026-12-29) a sample app opened the install link by itself once, not again after a relaunch, and not while a draft was written; iOS took the link, but the simulator shows no install question. Still to do: iOS's own question on a real device, with the first app that turns it on.
+  - `BugKitUpdateMonitor.takeQuestion`, `BugKitOpening` and `.bugKitUpdates(asksOnOpen:)`, off by default. The rules are verified on the host by `UpdateMonitorTests`. On an iPhone simulator (iOS 27.3, 2026-12-29) a sample app opened the install link by itself once, not again after a relaunch, and not while a draft was written; brought back from the background once the draft was gone, it did. iOS took the link, but the simulator shows no install question. Still to do: iOS's own question on a real device, with the first app that turns it on.
 
 #### Use Case:
 - **As someone** whose builds are tested before I am offered them
