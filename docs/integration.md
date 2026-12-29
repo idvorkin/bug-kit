@@ -612,9 +612,9 @@ its `crashes` child to `CrashReports.install(folder:logger:)`. Updating does not
 reports from `~/Documents`. If an app previously used the old defaults, retain an explicit old root while
 draining it, or move its owned evidence deliberately before switching all three writers together.
 
-The What's new views, the Mac update banner and the busy mark are available to Mac apps. What compiles for the Mac
-keeps its state in explicit SwiftUI wrapper storage and has no `#Preview`: Command Line Tools-only SDKs do not ship the
-plugins that `@State` and `#Preview` need.
+The What's new views, the Mac update banner and the busy mark are available to Mac apps. What compiles for native
+macOS keeps its state in explicit SwiftUI wrapper storage and has no `#Preview`: Command Line Tools-only SDKs do not
+ship the plugins that `@State` and `#Preview` need. Code native macOS never compiles may use both.
 `WhatsNewSeen` remains a Foundation API. CI builds and runs the CLT-only consumer in `Tools/CLTConsumer`.
 A desktop-only GUI test presses the Mac row's ✕ and checks the row disappears and stays hidden; headless CI
 skips it, so run it on a logged-in Mac with `BUGKIT_GUI_TESTS=1 swift test --filter WhatsNewMacDismissTests`.
