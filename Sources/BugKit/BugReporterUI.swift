@@ -666,6 +666,7 @@
           dictateIfCarried()  // `.recapture`: the fresh dialog of a "Log it and another" said while dictating
         }
         .onDisappear { dictation.stop(why: "closed") }  // a swipe down
+        .bugKitBusy(reporter.flow.note.isEmpty ? nil : .unsent)
       }
     }
 

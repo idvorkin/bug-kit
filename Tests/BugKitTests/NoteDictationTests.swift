@@ -23,6 +23,20 @@
     #expect(fixture.capture.restores > 0)
   }
 
+  // Story 103: a dictation is a recording that nothing may install over, until its last words are in.
+  @MainActor
+  @Test func dictationMarksTheAppBusyUntilItEnds() async throws {
+    let fixture = try DictationFixture()
+    defer { fixture.cleanup() }
+    #expect(!fixture.busySignal.isBusy)
+    fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    #expect(fixture.busySignal.reasons == [.recording])
+    try await fixture.until { fixture.dictation.listening }
+    #expect(fixture.busySignal.reasons == [.recording])
+    #expect(await fixture.dictation.finish(why: "log_it"))
+    #expect(!fixture.busySignal.isBusy)
+  }
+
   @MainActor
   @Test func dictationCancelWhilePermissionPendingCannotStartLater() async throws {
     let gate = MicrophonePermissionGate()
@@ -1463,6 +1477,7 @@
     let suite: String
     let queue: DictationAudioQueue
     let dictation: NoteDictation
+    let busySignal = BugKitBusy()
     init(
       microphone: (@MainActor () async -> Bool)? = nil,
       hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false },
@@ -1492,7 +1507,7 @@
           speechStatus: { "authorized" }),
         defaults: defaults, hostMicrophoneBusy: hostMicrophoneBusy, hostAcquireMicrophone: hostAcquireMicrophone,
         hostReleaseMicrophone: hostReleaseMicrophone, finishCap: finishCap, firstAudioWait: firstAudioWait,
-        audioQueue: queue, drawn: drawn)
+        audioQueue: queue, drawn: drawn, busySignal: busySignal)
     }
     func until(_ predicate: @MainActor () -> Bool) async throws {
       for _ in 0..<2_000 {

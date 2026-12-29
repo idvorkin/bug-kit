@@ -1,5 +1,6 @@
-// Stories 036 and 037: the automatic update check. Expectations come from the stories' scenarios: the 30-minute
-// throttle, which build is offered, dismissal per build, the log and the once-only announcement.
+// Stories 036, 037, 103 and 104: the automatic update check. Expectations come from the stories' scenarios: the
+// 30-minute throttle, which build is offered, dismissal per build, the log, the once-only announcement, nothing while
+// the app is busy, and iOS's install question once per build.
 
 import Foundation
 import Testing
@@ -64,11 +65,12 @@ private func defaults() -> UserDefaults {
 @MainActor
 private func monitor(
   _ server: Server, running build: BugKitRunningBuild, defaults: UserDefaults, clock: Clock, log: Log? = nil,
-  cockpit url: URL? = cockpit
+  cockpit url: URL? = cockpit, busy: BugKitBusy = BugKitBusy()
 ) -> BugKitUpdateMonitor {
   BugKitUpdateMonitor(
     cockpit: url, running: build, logger: log.map { log in { @Sendable event, fields in log.record(event, fields) } },
-    load: { [server] in try server.load($0) }, defaults: defaults, now: { clock.now })
+    load: { [server] in try server.load($0) }, defaults: defaults, now: { clock.now },
+    busy: busy)
 }
 
 private let old = listed("app-aaaa1111", sha: "aaaa1111", number: "100", at: "2026-12-01T00:00:00Z")
@@ -320,4 +322,128 @@ private let new = listed("app-cccc3333", sha: "cccc3333", number: "120", at: "20
   let index = CockpitBuildIndex(builds: [branch, old])
   #expect(BugKitUpdates.isBranchBuild(running: running("dddd4444", number: "999"), index: index))
   #expect(!BugKitUpdates.isBranchBuild(running: running("aaaa1111", number: "100"), index: index))
+}
+
+// MARK: Story 103: nothing while the app is busy
+
+@MainActor @Test func theBannerGoesWhileBusyAndComesBack() async {
+  let signal = BugKitBusy()
+  let mark = BugKitBusyMark(in: signal)
+  let check = monitor(
+    Server([old, new]), running: running("aaaa1111", number: "100"), defaults: defaults(), clock: Clock(), busy: signal)
+  await check.checkIfDue(.launch)
+  #expect(check.banner?.name == new.name)
+  mark.set(.recording)
+  #expect(check.banner == nil)
+  mark.set(nil)
+  #expect(check.banner?.name == new.name)
+}
+
+@MainActor @Test func aBuildFoundWhileBusyIsAnnouncedByALaterCheck() async {
+  let signal = BugKitBusy()
+  let mark = BugKitBusyMark(in: signal)
+  let clock = Clock()
+  let check = monitor(
+    Server([old, new]), running: running("aaaa1111", number: "100"), defaults: defaults(), clock: clock, busy: signal)
+  mark.set(.call)
+  #expect(await check.backgroundCheck() == nil)
+  mark.set(nil)
+  clock.now += 31 * 60
+  #expect(await check.backgroundCheck()?.name == new.name)
+}
+
+// MARK: Story 104: iOS's question, once per build
+
+@MainActor @Test func theQuestionOpensOncePerBuildAndTheBannerStays() async {
+  let server = Server([old, mid])
+  let clock = Clock()
+  let log = Log()
+  let store = defaults()
+  let build = running("aaaa1111", number: "100")
+  let check = monitor(server, running: build, defaults: store, clock: clock, log: log)
+  await check.checkIfDue(.launch)
+  #expect(check.takeQuestion(openedAt: clock.now)?.name == mid.name)
+  #expect(log.events.last?["action"] == .string("ask_install"))
+  // Cancelled: opened again, and after a relaunch, only the banner offers it.
+  #expect(check.takeQuestion(openedAt: clock.now) == nil)
+  let relaunched = monitor(server, running: build, defaults: store, clock: clock)
+  #expect(relaunched.takeQuestion(openedAt: clock.now) == nil)
+  #expect(relaunched.banner?.name == mid.name)
+  // A newer build asks once more; when it is taken back, the earlier one doesn't ask again.
+  server.serve([old, mid, new])
+  clock.now += 31 * 60
+  await check.checkIfDue(.foreground)
+  #expect(check.takeQuestion(openedAt: clock.now)?.name == new.name)
+  server.serve([old, mid])
+  clock.now += 31 * 60
+  await check.checkIfDue(.foreground)
+  #expect(check.banner?.name == mid.name)
+  #expect(check.takeQuestion(openedAt: clock.now) == nil)
+}
+
+@MainActor @Test func aBusyAppIsAskedTheNextTimeItIsOpenedIdle() async {
+  let signal = BugKitBusy()
+  let mark = BugKitBusyMark(in: signal)
+  let clock = Clock()
+  let log = Log()
+  let check = monitor(
+    Server([old, new]), running: running("aaaa1111", number: "100"), defaults: defaults(), clock: clock, log: log,
+    busy: signal)
+  await check.checkIfDue(.launch)
+  let opened = clock.now
+  mark.set(.unsent)
+  #expect(check.takeQuestion(openedAt: opened) == nil)
+  #expect(log.events.last?["action"] == .string("ask_install_waits"))
+  #expect(log.events.last?["busy"] == .array([.string("unsent")]))
+  // Sent a minute later, mid-use: still not until the app is opened again.
+  mark.set(nil)
+  clock.now += 60
+  #expect(check.takeQuestion(openedAt: opened) == nil)
+  #expect(check.takeQuestion(openedAt: nil) == nil)
+  #expect(check.takeQuestion(openedAt: clock.now)?.name == new.name)
+}
+
+@MainActor @Test func theQuestionOnlyOpensForAnOfferTheCockpitJustConfirmed() async {
+  let server = Server([old, new])
+  let clock = Clock()
+  let check = monitor(server, running: running("aaaa1111", number: "100"), defaults: defaults(), clock: clock)
+  await check.checkIfDue(.launch)
+  // A day later the Cockpit can't be reached: the remembered build may have been taken back.
+  clock.now += 24 * 3600
+  server.fail()
+  await check.checkIfDue(.launch)
+  #expect(check.banner?.name == new.name)
+  #expect(check.takeQuestion(openedAt: clock.now) == nil)
+}
+
+@MainActor @Test func aClosedBannerOrATapOnInstallSettlesTheQuestion() async {
+  let clock = Clock()
+  let build = running("aaaa1111", number: "100")
+  let closed = monitor(Server([old, new]), running: build, defaults: defaults(), clock: clock)
+  await closed.checkIfDue(.launch)
+  closed.dismiss()
+  #expect(closed.takeQuestion(openedAt: clock.now) == nil)
+  let tapped = monitor(Server([old, new]), running: build, defaults: defaults(), clock: clock)
+  await tapped.checkIfDue(.launch)
+  tapped.markAsked(new)
+  #expect(tapped.takeQuestion(openedAt: clock.now) == nil)
+}
+
+@Test func openingIsLaunchingOrComingBackFromTheBackground() {
+  let start = Date(timeIntervalSince1970: 1_800_000_000)
+  var opening = BugKitOpening()
+  opening.enter(.inactive, now: start)
+  #expect(opening.at == nil)
+  opening.enter(.active, now: start + 1)
+  #expect(opening.at == start + 1)
+  // Control Center or iOS's own alert: not in front meanwhile, and not opened again after.
+  opening.enter(.inactive, now: start + 60)
+  #expect(opening.at == nil)
+  opening.enter(.active, now: start + 70)
+  #expect(opening.at == start + 1)
+  opening.enter(.inactive, now: start + 80)
+  opening.enter(.background, now: start + 81)
+  opening.enter(.inactive, now: start + 90)
+  opening.enter(.active, now: start + 91)
+  #expect(opening.at == start + 91)
 }

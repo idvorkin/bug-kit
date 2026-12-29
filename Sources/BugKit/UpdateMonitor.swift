@@ -2,7 +2,8 @@
 //  on launch and each return to the foreground, at most every 30 minutes, the app reads the Cockpit's build list
 //  (story 035's `BugKitUpdates.check`) and remembers the newest build it may offer. The banner (`.bugKitUpdates(…)`,
 //  UpdatesBanner.swift) shows it until the person installs it or closes it. Foundation only, so the throttle, the
-//  offer rule and dismissal are tested on the host.
+//  offer rule and dismissal are tested on the host. Nothing is offered or asked while the app is busy (`BugKitBusy`, story
+//  103), and iOS's install question may open by itself once per build (story 104).
 
 import Foundation
 
@@ -14,6 +15,10 @@ public enum BugKitUpdateTrigger: String, Sendable {
 extension BugKitUpdates {
   /// The least time between two automatic checks, whatever the last one's outcome.
   public static let checkInterval: TimeInterval = 30 * 60
+
+  /// How soon after the app is opened iOS's install question may open by itself (story 104). An answer that takes
+  /// longer waits for the next time the app is opened, so the question never lands on someone already at work.
+  public static let questionWindow: TimeInterval = 10
 
   /// The build the banner may offer (story 036), or nil. A listed build of this app with an install link and a commit
   /// that isn't this build's:
@@ -79,6 +84,29 @@ extension BugKitUpdates {
   }
 }
 
+/// When the app was last opened, for the install question (story 104): launched, or brought back from the background.
+/// Coming back from Control Center, a system alert or iOS's own question is not opening it.
+struct BugKitOpening {
+  enum Phase { case active, inactive, background }
+  private var away = true
+  private var front = false
+  private var opened: Date?
+
+  /// Nil while the app isn't in front, where iOS would show no question.
+  var at: Date? { front ? opened : nil }
+
+  mutating func enter(_ phase: Phase, now: Date = Date()) {
+    front = phase == .active
+    switch phase {
+    case .active:
+      if away { opened = now }
+      away = false
+    case .inactive: break
+    case .background: away = true
+    }
+  }
+}
+
 /// The automatic check's state and steps, shared by every window of the app through `defaults` (stories 036, 037).
 /// The SwiftUI banner drives it; tests drive it with a stub `load`, a clock and a private `UserDefaults`.
 @MainActor
@@ -90,6 +118,7 @@ public final class BugKitUpdateMonitor {
   private let defaults: UserDefaults
   private let now: () -> Date
   private let interval: TimeInterval
+  private let busy: BugKitBusy
 
   /// Posted (on the main actor) when the offer or its dismissal changes, so every window's banner follows.
   public static let changed = Notification.Name("BugKitUpdateMonitorChanged")
@@ -98,18 +127,25 @@ public final class BugKitUpdateMonitor {
   static let offerKey = "bugkit.updates.offer.main"
   static let dismissedKey = "bugkit.updates.dismissedCommit"
   static let announcedKey = "bugkit.updates.announcedCommit"
+  /// The last check that got an answer.
+  static let confirmedKey = "bugkit.updates.lastAnswer"
+  /// The commits iOS's question was opened for, newest last.
+  static let askedKey = "bugkit.updates.askedCommits"
 
   public init(
     cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
     load: @escaping @Sendable (URL) async throws -> Data = BugKitUpdates.urlSessionLoad,
     defaults: UserDefaults = .standard, now: @escaping () -> Date = Date.init,
-    interval: TimeInterval = BugKitUpdates.checkInterval
+    interval: TimeInterval = BugKitUpdates.checkInterval, busy: BugKitBusy = .shared
   ) {
     self.cockpit = cockpit; self.running = running; self.logger = logger; self.load = load
-    self.defaults = defaults; self.now = now; self.interval = interval
+    self.defaults = defaults; self.now = now; self.interval = interval; self.busy = busy
   }
 
-  /// The build the banner shows now: the remembered offer, while it is still newer than this build and not dismissed.
+  /// The build the banner shows now: `offer`, but nothing while the app is busy.
+  public var banner: CockpitBuild? { busy.isBusy ? nil : offer }
+
+  /// The remembered offer, while it is still newer than this build and not dismissed.
   public var offer: CockpitBuild? {
     guard cockpit != nil, let data = defaults.data(forKey: Self.offerKey),
       let build = try? JSONDecoder().decode(CockpitBuild.self, from: data),
@@ -139,6 +175,7 @@ public final class BugKitUpdateMonitor {
     ]
     switch outcome {
     case .success(let index):
+      defaults.set(now(), forKey: Self.confirmedKey)
       fields.merge(Self.fields(BugKitUpdates.status(running: running, index: index)), uniquingKeysWith: { $1 })
       if let found = BugKitUpdates.offer(running: running, index: index),
         let data = try? JSONEncoder().encode(found)
@@ -171,10 +208,47 @@ public final class BugKitUpdateMonitor {
     NotificationCenter.default.post(name: Self.changed, object: nil)
   }
 
+  /// Story 104: the build to open iOS's install question for now, or nil. At most once per build, only within
+  /// `questionWindow` of `openedAt`, never while the app is busy, and only for an offer a check confirmed in the last
+  /// `interval`: a remembered one may have been taken back since. Marks it asked.
+  public func takeQuestion(openedAt: Date?) -> CockpitBuild? {
+    guard let openedAt, let build = offer, let sha = BugKitUpdates.commit(of: build), !wasAsked(sha) else { return nil }
+    guard let confirmed = defaults.object(forKey: Self.confirmedKey) as? Date,
+      (0..<interval).contains(now().timeIntervalSince(confirmed)),
+      (0...BugKitUpdates.questionWindow).contains(now().timeIntervalSince(openedAt))
+    else { return nil }
+    let reasons = busy.reasons
+    guard reasons.isEmpty else {
+      logger?(
+        "updates",
+        [
+          "action": .string("ask_install_waits"), "offer": .string(build.name),
+          "busy": .array(reasons.map { .string($0.rawValue) }),
+        ])
+      return nil
+    }
+    markAsked(build)
+    log("ask_install", build)
+    return build
+  }
+
+  /// iOS's question is open for `build`, or was: it doesn't open by itself for that build again. Also for a tap on
+  /// Install.
+  public func markAsked(_ build: CockpitBuild) {
+    guard let sha = BugKitUpdates.commit(of: build), !wasAsked(sha) else { return }
+    // Several, since an offer can go back to an earlier build when a newer one is taken back.
+    defaults.set(Array(((defaults.stringArray(forKey: Self.askedKey) ?? []) + [sha]).suffix(20)), forKey: Self.askedKey)
+  }
+
+  private func wasAsked(_ sha: String) -> Bool {
+    (defaults.stringArray(forKey: Self.askedKey) ?? []).contains { BugKitUpdates.sameCommit($0, sha) }
+  }
+
   /// Story 037: check if due, then return the offer to announce in a notification, once per build (never a dismissed
-  /// one). Marks it announced.
+  /// one, and none while the app is busy: a later check announces it). Marks it announced.
   public func backgroundCheck() async -> CockpitBuild? {
-    guard let build = await checkIfDue(.background), let sha = BugKitUpdates.commit(of: build) else { return nil }
+    await checkIfDue(.background)
+    guard let build = banner, let sha = BugKitUpdates.commit(of: build) else { return nil }
     if let announced = defaults.string(forKey: Self.announcedKey), BugKitUpdates.sameCommit(announced, sha) {
       return nil
     }
