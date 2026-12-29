@@ -19,13 +19,12 @@ test:
     BugKit host commands use Swift 6+ and uv:
       swift test --jobs 2 --filter <test-name>
       uv run --python 3.12 --with typer --with pytest pytest --import-mode=importlib listener/ Tests/ scripts/tests/ -k <case> -q
-    The outer driver holds ~/tmp/agent/locks/build.lock: do not reacquire it in nested commands.
-    Run heavy host commands one at a time. Do not file real issues, send notifications, or deploy to devices;
+    Do not file real issues, send notifications, or deploy to devices;
     listener and deployment tests use fake tools for those effects.
     Live simulator and device checks happen once in the driving session's build turn and are recorded in the PR body.
     This rule does not authorize booting; it applies only within that build turn.
-    Only one simulator on this Mac at a time: before booting, check xcrun simctl list devices booted
-    and wait until it is empty. When done, pass or fail, run xcrun simctl shutdown <udid> and
+    Simulators are shared by lock: boot only this repo's own, through scripts/with-simulator.sh <name> -- <command>,
+    which waits for room and shuts it down after. When done, pass or fail, run xcrun simctl shutdown <udid> and
     xcrun simctl delete <udid> for every device you created, and make sure no xcodebuild/xctest
     you started is still running. Bound every xcodebuild test with a timeout.
 
