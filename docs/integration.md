@@ -1299,7 +1299,7 @@ Before an app turns it on:
   asks before it loses them, except those in `options.nothingToLose`.
 - **Stamp the build number and the commit** ([the rule](#updates)). Without a number nothing is ever "newer".
 
-An app that can run without a window calls `updater.start()` at launch. The modifier and the types exist in Mac builds
+Create the updater at launch. It reports busy work and starts watching even without a window. The modifier and the types exist in Mac builds
 only, so a root view shared with iOS wraps the line in `#if targetEnvironment(macCatalyst)`. Outside Applications the
 updater does nothing, so a copy run from Xcode or a test never restarts; `options.hook`
 (`BugKitMacUpdate.Hook.allowed`) lets a debug copy with another bundle id try it on its own bundle.

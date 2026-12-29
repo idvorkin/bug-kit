@@ -253,16 +253,18 @@ scripts/mac-update.sh unschedule
 
 - **What it takes:** from the Cockpit's `/builds/index.json?bundle=…&platform=mac`, the highest build of main that is
   `released`, or a `hotfix`, which it marks so that the app says "not fully tested". Only when its number is higher than
-  the installed one's.
+  the installed one's. When the installed hotfix's round passes, the helper clears its mark even if a newer build waits.
 - **What it refuses, changing nothing:** a package from another address or with another checksum; a signature that isn't
   valid, or is another team's; another app; other entitlements than the installed app's; another number than announced.
-  A refused package isn't fetched again until the offer or the installed build changes.
+  A refusal applies to the same build number, checksum, address and installed number.
 - **A build with changed entitlements is installed by hand,** with the app removed from Applications first: what an app may
   do doesn't change unseen.
 - **It never quits or opens an app.** The running one notices and restarts itself (stories 105 and 106). While the app
-  says that it is busy, nothing is put in its place.
+  says that it is busy, nothing is put in its place. The helper checks again just before the swap and keeps the package
+  if the app became busy.
 - **Going back** keeps the build that was left away for good; a newer one is installed as usual. The one version before is
-  kept in `~/Library/Application Support/BugKit Mac updates/<bundle id>`.
+  kept in `~/Library/Application Support/BugKit Mac updates/<bundle id>`. If a swap stopped before moving the old
+  version there, the next install or rollback recovers it first.
 - **Signing:** macOS lets a program replace an app only when both are signed by the same team. The script builds the
   helper and signs it with the Mac's "Apple Development" identity (`MAC_UPDATE_IDENTITY` for another), so each Mac needs
   one. The schedule runs the signed program and never signs. Run `schedule` again after an update of BugKit.

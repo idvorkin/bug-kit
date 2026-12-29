@@ -109,9 +109,6 @@
         }
         content
       }
-      // Not on the app's first activation: one that opens behind other windows, as after a restart by itself, has none
-      // until someone brings it to the front.
-      .onAppear(perform: updater.start)
       .sheet(isPresented: $showingWhatsNew) {
         NavigationStack {
           WhatsNewView(feed: updater.feedInPlace(), logger: updater.logger ?? { _, _ in }, from: "mac_update")

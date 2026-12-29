@@ -68,15 +68,15 @@
       self.logger = logger
       self.options = options ?? BugKitMacUpdateOptions()
       closed = defaults.string(forKey: Self.closedKey)
+      start()
     }
 
     private var idleSeconds: Double { options.hook?.idleSeconds ?? BugKitMacUpdate.idleSeconds }
 
     /// Looks once a minute, and when the app comes to the front. Only the app in Applications has a home the helper
     /// replaces; a hook has a test launch look at its own bundle, wherever it is, every 5 s when it may restart.
-    /// `.bugKitMacUpdates(_:)` calls it; an app that may run without a window calls it at launch.
-    public func start() {
-      guard watch == nil, running != nil,
+    private func start() {
+      guard running != nil,
         Bundle.main.bundleURL.deletingLastPathComponent().path == Self.home || options.hook != nil
       else { return }
       busyState = Bundle.main.bundleIdentifier.flatMap(MacBusyState.init(bundleID:))
@@ -99,12 +99,15 @@
 
     private func log(_ fields: [String: JSONValue]) { logger?("mac_update", fields) }
 
-    private func look() {
-      guard let running, !restarting else { return }
+    private func readInPlace() -> BugKitMacUpdate.Build? {
       let app = Bundle.main.bundleURL
       // Read from the disk each time: `Bundle` keeps what it read at launch.
-      let found = (try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")))
+      return (try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")))
         .flatMap { BugKitMacUpdate.Build(plist: $0, untested: MacUntestedMark.isSet(on: app)) }
+    }
+
+    private func refresh(_ running: BugKitMacUpdate.Build) -> BugKitMacUpdate.Build? {
+      let found = readInPlace()
       if found != inPlace {
         inPlace = found
         refusal = nil
@@ -115,7 +118,11 @@
           "untested": .bool(found?.untested ?? false),
         ])
       }
-      guard let found else { return }
+      return found
+    }
+
+    private func look() {
+      guard let running, !restarting, let found = refresh(running) else { return }
       let compared = BugKitMacUpdate.compare(running: running, inPlace: found)
       guard compared != .same else { return }
       if options.hook == .press, !hookPressed {
@@ -152,8 +159,10 @@
 
     /// What's new in the build in place, not the one that runs.
     func feedInPlace() -> WhatsNewFeed? {
-      WhatsNewFeed.decode(
+      guard let key = inPlace?.key, readInPlace()?.key == key else { return nil }
+      let feed = WhatsNewFeed.decode(
         try? Data(contentsOf: Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/whats-new.json")))
+      return readInPlace()?.key == key ? feed : nil
     }
 
     enum Source: String { case banner, menu, idle }
@@ -162,11 +171,13 @@
     public func pressMenu() { press(from: .menu) }
 
     func press(from source: Source) {
-      guard let inPlace else { return }
       if restarting {
         if let quitWaits { refuse(quitWaits, from: source) }
         return
       }
+      guard let running, let inPlace = refresh(running),
+        BugKitMacUpdate.compare(running: running, inPlace: inPlace) != .same
+      else { return }
       refusal = nil
       switch BugKitMacUpdate.press(now(inPlace), keeping: options.nothingToLose) {
       case .restart: restart(into: inPlace, as: placeNow, from: source, keeping: options.nothingToLose)
@@ -249,8 +260,6 @@
       problem = nil
       refusal = nil
       let tries = tries(of: build)
-      defaults.set(build.key, forKey: Self.triedKey)
-      defaults.set(tries + 1, forKey: Self.triesKey)
       log([
         "action": "restart", "into": .string(build.label), "place": .string(place.rawValue),
         "from": .string(source.rawValue), "tries": .int(tries + 1),
@@ -264,13 +273,15 @@
           cover: { self.cover($0) },
           save: { await self.options.save() },
           open: {
+            self.defaults.set(build.key, forKey: Self.triedKey)
+            self.defaults.set(tries + 1, forKey: Self.triesKey)
             self.options.flushLog()
-            Task {
-              let error = await MacAppKit.open(Bundle.main.bundleURL, as: place)
+            MacAppKit.open(Bundle.main.bundleURL, as: place) { error in
               if let error { opened = .failed(error) } else { opened = .open }
             }
           },
           opened: { opened },
+          stillInPlace: { self.readInPlace()?.key == build.key },
           waits: { self.wait($0, for: build) },
           quit: {
             self.log(["action": "quit", "into": .string(build.label)])
@@ -280,9 +291,9 @@
         switch end {
         case .quit: return
         case .held(let why):
-          defaults.set(tries, forKey: Self.triesKey)
           restarting = false
           if let why { refuse(why, from: source) }
+          if self.readInPlace()?.key != build.key { look() }
         case .failed(let error):
           restarting = false
           quitWaits = nil

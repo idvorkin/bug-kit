@@ -7,6 +7,8 @@
 
   #if targetEnvironment(macCatalyst)
     import UIKit
+  #else
+    import AppKit
   #endif
 
   @MainActor
@@ -52,6 +54,14 @@
       let seen: BugKitMacUpdate.Place = hidden ? .hidden : active ? .front : .behind
       if keepsWindows { return seen }
       guard !windows.contains(where: { flag($0, "miniaturized") }) else { return .unreturnable }
+      #if targetEnvironment(macCatalyst)
+        let several = UIApplication.shared.connectedScenes.count { $0 is UIWindowScene } > 1
+      #else
+        let several = hidden
+          ? windows.compactMap { $0 as? NSWindow }.count { $0.styleMask.contains(.titled) && !($0 is NSPanel) } > 1
+          : shownWindows.count > 1
+      #endif
+      if several { return .unreturnable }
       if hidden { return seen }
       let shown = shownWindows
       // A menu bar app (NSApplicationActivationPolicyAccessory, 1) has no window most of the time.
@@ -61,17 +71,13 @@
       let away = shown.contains {
         !flag($0, "onActiveSpace") || (($0.value(forKey: "styleMask") as? Int ?? fullScreen) & fullScreen) != 0
       }
-      #if targetEnvironment(macCatalyst)
-        // UIKit's scenes are the windows there; AppKit may keep more of its own for one.
-        let several = UIApplication.shared.connectedScenes.count { $0 is UIWindowScene } > 1
-      #else
-        let several = shown.count > 1
-      #endif
-      return away || several ? .unreturnable : seen
+      return away ? .unreturnable : seen
     }
 
     /// Opens the app at `url` as a new copy, hidden, behind or in front; nil once it runs, else why it doesn't.
-    static func open(_ url: URL, as place: BugKitMacUpdate.Place) async -> NSError? {
+    static func open(
+      _ url: URL, as place: BugKitMacUpdate.Place, completion: @escaping @MainActor @Sendable (NSError?) -> Void
+    ) {
       let missing = NSError(
         domain: "MacAppKit", code: 1, userInfo: [NSLocalizedDescriptionKey: "macOS offers no way to open an app here"])
       let selector = NSSelectorFromString("openApplicationAtURL:configuration:completionHandler:")
@@ -79,7 +85,7 @@
         let workspace = (NSClassFromString("NSWorkspace") as? NSObject.Type)?.value(forKey: "sharedWorkspace")
           as? NSObject, workspace.responds(to: selector),
         let configuration = (NSClassFromString("NSWorkspaceOpenConfiguration") as? NSObject.Type)?.init()
-      else { return missing }
+      else { return completion(missing) }
       configuration.setValue(true, forKey: "createsNewApplicationInstance")
       configuration.setValue(place == .front, forKey: "activates")
       configuration.setValue(place == .hidden, forKey: "hides")
@@ -87,8 +93,8 @@
       // `@escaping`: NSWorkspace keeps the block and calls it later, and Swift aborts the app for one it was told stays.
       typealias Method = @convention(c) (NSObject, Selector, NSURL, NSObject, @escaping Done) -> Void
       let method = unsafeBitCast(workspace.method(for: selector), to: Method.self)
-      return await withCheckedContinuation { continuation in
-        method(workspace, selector, url as NSURL, configuration) { _, error in continuation.resume(returning: error) }
+      method(workspace, selector, url as NSURL, configuration) { _, error in
+        Task { @MainActor in completion(error) }
       }
     }
 

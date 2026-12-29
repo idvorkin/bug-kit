@@ -246,7 +246,7 @@ public enum BugKitMacUpdate {
   public static func restart<Failure>(
     idleSeconds: Double?, keeping: Set<String>, pause: (Duration) async -> Void, now: () -> Now,
     cover: (Bool) -> Void, save: () async -> Void, open: () -> Void, opened: () -> Opened<Failure>?,
-    waits: (Wait) -> Void, quit: () -> Void
+    stillInPlace: () -> Bool = { true }, waits: (Wait) -> Void, quit: () -> Void
   ) async -> RestartEnd<Failure> {
     var covered = false
     func setCover(_ on: Bool) {
@@ -266,7 +266,7 @@ public enum BugKitMacUpdate {
     let state = now()
     let found = blocker(state, keeping: keeping)
     let held = idleSeconds.map { hold(.newer, state, idleSeconds: $0) != nil } ?? false
-    if found != nil || held {
+    if found != nil || held || !stillInPlace() {
       setCover(false)
       return .held(found?.refusal)
     }
@@ -301,6 +301,8 @@ public enum BugKitMacUpdate {
         said = found
         await pause(.seconds(1))
       } else if saved {
+        await save()
+        if blocker(now(), keeping: keeping) != nil { continue }
         quit()
         return .quit
       } else {

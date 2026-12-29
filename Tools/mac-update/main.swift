@@ -52,12 +52,12 @@ struct Outcome {
   let line: String
 }
 
-func isBusy(_ home: Home) -> Bool { MacBusyState(bundleID: home.bundleID)?.isBusy ?? false }
+func isBusy(_ home: Home) -> Bool { MacBusyState(bundleID: home.bundleID)?.isBusy ?? true }
 
 /// `dry`: only says what it would do.
 func update(_ app: Listed, from cockpit: Cockpit, dry: Bool) async throws -> Outcome {
   let home = app.home
-  try home.lock()
+  if !dry { try home.lock() }
   guard home.isInstalled else {
     return Outcome(key: "absent", line: "not in Applications yet; its first install is by hand")
   }
@@ -65,12 +65,12 @@ func update(_ app: Listed, from cockpit: Cockpit, dry: Bool) async throws -> Out
   guard let mine = Home.number(home.app) else {
     throw Stop(why: "\(installed) in Applications has no number to compare; install a numbered build by hand first")
   }
-  let (offer, untested) = try await cockpit.newest(home.bundleID)
+  let (offer, untested, released) = try await cockpit.newest(home.bundleID, installed: mine)
+  if !dry, released, MacUntestedMark.isSet(on: home.app) {
+    MacUntestedMark.set(false, on: home.app)
+  }
   let passed = untested.map { "; build \($0.build ?? "") had no test round, so it isn't taken" } ?? ""
   guard let offer, let number = offer.number, number > mine else {
-    if !dry, let offer, offer.number == mine, offer.isTested, MacUntestedMark.isSet(on: home.app) {
-      MacUntestedMark.set(false, on: home.app)  // a hotfix whose round has passed since
-    }
     return Outcome(key: "current \(mine)\(passed)", line: "\(installed) is the newest\(passed)")
   }
   let words = "build \(number)" + (offer.isHotfix ? " (a hotfix, not fully tested)" : "")
@@ -78,30 +78,35 @@ func update(_ app: Listed, from cockpit: Cockpit, dry: Bool) async throws -> Out
     return Outcome(key: "left \(number)", line: "\(words) isn't installed: you went back from build \(left)")
   }
   // A package that was refused once is not fetched every few minutes; another installed build may change the answer.
-  let attempt = "\(offer.sha256 ?? "") over \(mine)"
-  if let refused = home.note("refused"), refused.hasPrefix(attempt) {
-    return Outcome(key: refused, line: "\(words) was refused:\(refused.dropFirst(attempt.count))")
+  let attempt = "\(number) \(mine) \(String(reflecting: offer.sha256 ?? "")) \(String(reflecting: offer.url))"
+  if let refused = home.note("refused") {
+    let lines = refused.split(separator: "\n", maxSplits: 1)
+    if lines.count == 2, lines[0] == attempt {
+      return Outcome(key: refused, line: "\(words) was refused: \(lines[1])")
+    }
   }
   let waits = Outcome(key: "busy \(number)", line: "\(words) waits: the app is busy")
   if isBusy(home) { return waits }
   if dry { return Outcome(key: "would \(number)", line: "would install \(words) over \(installed)") }
 
+  struct Busy: Error {}
   let package: URL
   do {
     package = try await cockpit.package(offer, in: home.shelf)
     let unpacked = home.shelf.appendingPathComponent("unpacked")
     defer { try? files.removeItem(at: unpacked) }
     let built = try unpack(package, into: unpacked)
-    // The download may have taken minutes. The package stays for the next pass.
-    if isBusy(home) { return waits }
     try home.install(built, untested: offer.isHotfix) { copy in
       guard Home.number(copy) == number else {
         throw Stop(why: "the package holds \(Home.label(copy)), not build \(number)")
       }
+      if isBusy(home) { throw Busy() }
     }
+  } catch is Busy {
+    return waits
   } catch let stop as Stop where stop.code == 65 {
     try? files.removeItem(at: home.shelf.appendingPathComponent("package.zip"))
-    try home.setNote("refused", "\(attempt) \(stop.why)")
+    try home.setNote("refused", "\(attempt)\n\(stop.why)")
     throw stop
   }
   try files.removeItem(at: package)

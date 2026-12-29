@@ -6,21 +6,31 @@
   import Foundation
   import notify
 
-  /// Whether the running app is busy, for the helper. macOS keeps the state only while the app holds its token, so an
-  /// app that crashed or quit is not busy.
+  /// The busy app's process ID, for the helper.
   final class MacBusyState: @unchecked Sendable {
     private var token: Int32 = 0
 
     init?(bundleID: String) {
-      guard notify_register_check("\(bundleID).bugkit.busy", &token) == UInt32(NOTIFY_STATUS_OK) else { return nil }
+      let name = "user.uid.\(getuid()).\(bundleID).bugkit.busy"
+      guard notify_register_check(name, &token) == UInt32(NOTIFY_STATUS_OK) else { return nil }
     }
 
     var isBusy: Bool {
       get {
         var state: UInt64 = 0
-        return notify_get_state(token, &state) == UInt32(NOTIFY_STATUS_OK) && state != 0
+        guard notify_get_state(token, &state) == UInt32(NOTIFY_STATUS_OK) else { return true }
+        guard state != 0 else { return false }
+        guard let pid = pid_t(exactly: state) else { return true }
+        return kill(pid, 0) == 0 || errno == EPERM
       }
-      set { notify_set_state(token, newValue ? 1 : 0) }
+      set {
+        let pid = UInt64(getpid())
+        if !newValue {
+          var state: UInt64 = 0
+          guard notify_get_state(token, &state) == UInt32(NOTIFY_STATUS_OK), state == pid else { return }
+        }
+        notify_set_state(token, newValue ? pid : 0)
+      }
     }
 
     deinit { notify_cancel(token) }

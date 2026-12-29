@@ -4,6 +4,10 @@
 import Foundation
 import Testing
 
+#if os(macOS)
+  import notify
+#endif
+
 @testable import BugKit
 
 private typealias Rules = BugKitMacUpdate
@@ -188,6 +192,22 @@ private func quiet(_ change: (inout Rules.Now) -> Void = { _ in }) -> Rules.Now 
     app.check(opened: true)
   }
 
+  @Test(arguments: [nil, 600.0])
+  func wordsInTheLastQuarterSecondBeforeOpeningAreSaved(idle: Double?) async {
+    let app = PretendApp(quiet(), opensAfter: 3)
+    app.schedule(.words, at: 4.3, until: 4.4)
+    #expect(await app.restart(idle: idle) == "quit")
+    app.check(opened: true)
+  }
+
+  @Test(arguments: [nil, 600.0])
+  func aBuildReplacedDuringTheSaveIsNeverOpened(idle: Double?) async {
+    let app = PretendApp(quiet())
+    app.replaceBuild(at: 1)
+    #expect(await app.restart(idle: idle) == "held")
+    app.check(opened: false)
+  }
+
   @Test(arguments: PretendApp.Thing.allCases)
   func whatStartsInTheOldAppWhileItWaitsIsKept(thing: PretendApp.Thing) async throws {
     let app = PretendApp(quiet(), opensAfter: 3)
@@ -250,6 +270,7 @@ final class PretendApp {
   private var time = 0.0
   private var covered = false
   private var openedAt: Double?
+  private var build = new
   private var savedAt = -1.0
   private var wordsAt: Double?
   private var events: [(at: Double, run: () -> Void)] = []
@@ -294,6 +315,8 @@ final class PretendApp {
 
   func touch(at start: Double) { events.append((start, { [unowned self] in now.idle = 0 })) }
 
+  func replaceBuild(at start: Double) { events.append((start, { [unowned self] in build = old })) }
+
   func restart(idle: Double? = nil, keeping: Set<String> = []) async -> String {
     events.sort { $0.at < $1.at }
     let end: BugKitMacUpdate.RestartEnd<String> = await BugKitMacUpdate.restart(
@@ -323,6 +346,7 @@ final class PretendApp {
         guard let openedAt, time >= openedAt + opensAfter else { return nil }
         return fails ? .failed("no such app") : .open
       },
+      stillInPlace: { [self] in build.key == new.key },
       waits: { [self] in waits.append($0) },
       quit: { [self] in quitAt = time })
     switch end {
@@ -346,6 +370,18 @@ final class PretendApp {
 }
 
 #if os(macOS)
+  @Test func anIdleCopyPreservesTheBusyStateOfAnotherLiveCopy() throws {
+    let id = "com.example.other\(getpid())"
+    var token: Int32 = 0
+    let name = "user.uid.\(getuid()).\(id).bugkit.busy"
+    try #require(notify_register_check(name, &token) == UInt32(NOTIFY_STATUS_OK))
+    defer { notify_cancel(token) }
+    let idle = try #require(MacBusyState(bundleID: id))
+    try #require(notify_set_state(token, UInt64(getppid())) == UInt32(NOTIFY_STATUS_OK))
+    idle.isBusy = false
+    #expect(idle.isBusy)
+  }
+
   /// What the helper reads from outside the app; its own test plays the app with the same notification.
   @Test func anotherProcessSeesWhetherTheAppIsBusy() throws {
     let id = "com.example.app\(ProcessInfo.processInfo.processIdentifier)"

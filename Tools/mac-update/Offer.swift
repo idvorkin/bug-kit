@@ -39,7 +39,7 @@ struct Cockpit {
   }
 
   /// The newest build on offer that may be installed by itself. `untested`: a newer one that may not, for the log.
-  func newest(_ bundleID: String) async throws -> (offer: Offer?, untested: Offer?) {
+  func newest(_ bundleID: String, installed: Int) async throws -> (offer: Offer?, untested: Offer?, released: Bool) {
     struct Index: Decodable { let builds: [Offer] }
     var parts = URLComponents(url: base.appendingPathComponent("builds/index.json"), resolvingAgainstBaseURL: false)
     parts?.queryItems = [URLQueryItem(name: "bundle", value: bundleID), URLQueryItem(name: "platform", value: "mac")]
@@ -55,7 +55,8 @@ struct Cockpit {
       .sorted { ($0.number ?? 0) > ($1.number ?? 0) }
     let offer = mine.first { $0.isTested || $0.isHotfix }
     let untested = mine.first { !$0.isTested && !$0.isHotfix }
-    return (offer, (untested?.number ?? 0) > (offer?.number ?? 0) ? untested : nil)
+    let released = mine.contains { $0.number == installed && $0.isTested }
+    return (offer, (untested?.number ?? 0) > (offer?.number ?? 0) ? untested : nil, released)
   }
 
   /// The package in `folder`, checked against its checksum. One that is there already is not fetched again.
@@ -63,14 +64,14 @@ struct Cockpit {
     guard let sum = offer.sha256?.lowercased(), !sum.isEmpty else {
       throw Stop(why: "the Cockpit names no checksum for \(offer.name)")
     }
+    guard let url = URL(string: offer.url, relativeTo: base)?.absoluteURL,
+      url.scheme == base.scheme, url.host == base.host, url.port == base.port
+    else { throw Stop(why: "\(offer.name) is not at the Cockpit's own address") }
     let kept = folder.appendingPathComponent("package.zip")
     if files.fileExists(atPath: kept.path) {
       if try Self.sha256(kept) == sum { return kept }
       try files.removeItem(at: kept)
     }
-    guard let url = URL(string: offer.url, relativeTo: base)?.absoluteURL,
-      url.scheme == base.scheme, url.host == base.host, url.port == base.port
-    else { throw Stop(why: "\(offer.name) is not at the Cockpit's own address") }
     let (file, response) = try await answered {
       try await URLSession.shared.download(for: URLRequest(url: url, timeoutInterval: 60), delegate: noRedirects)
     }

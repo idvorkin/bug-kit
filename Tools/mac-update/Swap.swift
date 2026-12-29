@@ -190,22 +190,31 @@ struct Home {
     }
   }
 
+  private func recover() throws {
+    guard isRealFolder(next) else { return }
+    guard let old = Self.number(next), let installed = Self.number(app), old < installed,
+      (try? check(next, "the kept version")) != nil
+    else { return try discard(next) }
+    try discard(previous)
+    try files.moveItem(at: next, to: previous)
+  }
+
   /// Puts a copy of `built` in place whole and keeps the version that was there. `verify` sees the copy, so what is
   /// checked is what is installed.
   func install(_ built: URL, untested: Bool, verify: (URL) throws -> Void = { _ in }) throws {
     guard isRealFolder(built) else { throw Stop(why: "there is no app at \(built.path)", code: 66) }
     do {
-      try discard(next)  // a run that was cut off left it
+      try recover()
       try files.copyItem(at: built, to: next)
     } catch {
       throw Stop(why: "the build can't be copied to \(shelf.path): \(error.localizedDescription)", code: 74)
     }
     do {
       try check(next, "the build")
-      try verify(next)
       guard MacUntestedMark.set(untested, on: next) else {
         throw Stop(why: "the build can't be marked as not fully tested", code: 74)
       }
+      try verify(next)
       try swap()
     } catch {
       try? discard(next)
@@ -239,6 +248,7 @@ struct Home {
 
   /// The kept version in place, and the one that was there kept; again returns to it.
   func back() throws {
+    try recover()
     guard isRealFolder(previous), isInstalled else {
       throw Stop(why: "there is no kept version to go back to", code: 66)
     }
@@ -249,7 +259,7 @@ struct Home {
 
   /// A Catalyst app relaunched before macOS has read the new bundle is killed at its launch.
   private func register() {
-    if testing { return print("registered \(app.path)") }
+    if testing { return }
     let status = LSRegisterURL(app as CFURL, true)
     if status != noErr { print("mac-update: in place, but macOS didn't register \(app.path) (\(status))") }
   }

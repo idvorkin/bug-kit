@@ -582,6 +582,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** A press
 - **When:** I press *Restart to update*
 - **Then:** the app saves, opens the new build, and quits once that one is open
+- **And if:** the build in place changes while the app saves
+- **Then:** it cancels that attempt without opening a copy or counting a try, and refreshes the banner
 - **And given:** a screen with something half-written is open
 - **Then:** it asks before it loses that
 - **And given:** the app is busy (story 103)
@@ -615,6 +617,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** In doubt it stays
 - **Given:** a screen or dialog is open, the app has no window, several, or one in the Dock, full screen or on another desktop, or the build in place is not a newer one
 - **Then:** it doesn't restart by itself; the banner stays
+- **And given:** the app restores its own windows and sets `options.keepsWindows`
+- **Then:** the window arrangement alone can allow a restart, subject to the same checks for open screens and busy work
 
 - **Scenario:** Something starts during the restart
 - **Given:** the app has begun to restart
@@ -629,7 +633,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Summary:** Each Mac fetches the newest tested build of its apps, checks it, puts it in place and keeps the last one
 - **From:** apps that install their own updates; Context Grabber's stories 8008 to 8015; bead bug-skb8
 - **Status:**
-  - `scripts/mac-update.sh` and `Tools/mac-update`. Verified on the host by `scripts/tests/test_mac_update.py`: the real program with small signed apps in a scratch folder, against a stand-in that serves the Cockpit's list. Still to do: a run signed by the team that replaces an app in Applications, with the first app that uses it.
+  - `scripts/mac-update.sh` and `Tools/mac-update`. Verified on the host by `scripts/tests/test_mac_update.py`: the real program with small signed apps in a scratch folder, against a stand-in that serves the Cockpit's list. Still to do: with the first app that uses it, see a team-signed run replace the app in Applications and confirm that macOS registers the new copy for relaunch.
 
 #### Use Case:
 - **As someone** with the same apps on more than one Mac
@@ -649,10 +653,14 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** The app is busy
 - **Given:** the running app is busy (story 103)
 - **Then:** nothing is put in its place until a later pass finds it idle
+- **And when:** the installed hotfix passes its round
+- **Then:** the helper clears the mark even while the app is busy and a newer build waits
 
 - **Scenario:** Going back
 - **When:** I run `mac-update.sh back <app>`
 - **Then:** the version before is in place again, and the build I left isn't installed again by itself; a newer one is
+- **And if:** the last swap stopped with the older version still in `next`
+- **Then:** the helper verifies and recovers that version before going back or installing another build
 
 - **Scenario:** Not there yet, or not a real copy
 - **Given:** the app isn't in Applications, or is a link to a build folder

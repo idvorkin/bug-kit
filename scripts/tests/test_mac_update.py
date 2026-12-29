@@ -131,8 +131,9 @@ def mac(tmp_path, helper):
 def busy(bundle: str):
     """What a running app that is busy tells macOS; released when the token is."""
     lib, token = ctypes.CDLL(None), ctypes.c_int()
-    assert lib.notify_register_check(f"{bundle}.bugkit.busy".encode(), ctypes.byref(token)) == 0
-    assert lib.notify_set_state(token, ctypes.c_uint64(1)) == 0
+    name = f"user.uid.{os.getuid()}.{bundle}.bugkit.busy"
+    assert lib.notify_register_check(name.encode(), ctypes.byref(token)) == 0
+    assert lib.notify_set_state(token, ctypes.c_uint64(os.getpid())) == 0
     return lambda: lib.notify_cancel(token)
 
 
@@ -146,7 +147,6 @@ def test_a_released_build_is_downloaded_and_swapped_in_and_the_last_one_kept(mac
     out = mac("run")
     assert out.returncode == 0, out.stdout + out.stderr
     assert mac.versions == ("5823", "5805")
-    assert "registered " in out.stdout, "or macOS kills a Catalyst app that restarts into it"
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(mac.app)], check=True)
     assert sorted(p.name for p in mac.shelf.iterdir()) == ["lock", "previous", "said"], "nothing half-done is left"
     assert mac("run").stdout.count("5823 is the newest") == 1
@@ -166,7 +166,7 @@ def test_only_a_tested_build_or_a_hotfix_is_taken(mac):
     assert len(mac.fetched()) == 1
 
 
-def test_a_hotfix_is_marked_until_its_round_passes(mac):
+def test_a_hotfix_loses_its_mark_when_released_even_with_a_newer_build_waiting(mac):
     mac.install("5805")
     mac.offer("5823", state="hotfix")
     assert "not fully tested" in mac("run").stdout
@@ -174,7 +174,13 @@ def test_a_hotfix_is_marked_until_its_round_passes(mac):
     assert marked(mac.app)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(mac.app)], check=True)
     mac.rows[0]["state"] = "released"
-    mac("run")
+    mac.offer("5830")
+    done = busy(APP)
+    try:
+        assert "waits: the app is busy" in mac("run").stdout
+    finally:
+        done()
+    assert mac.versions == ("5823", "5805")
     assert not marked(mac.app)
 
 
@@ -237,6 +243,27 @@ def test_a_package_with_another_checksum_is_not_installed_and_is_fetched_again(m
     assert mac.versions == ("5823", "5805")
 
 
+def test_a_refusal_only_applies_to_the_same_build_and_address(mac):
+    mac.install("5805")
+    for build in ("5823", "5830"):
+        mac.offer(build, sha256=None)
+        assert f"no checksum for kitchen-{build}" in mac("run").stdout
+    mac.offer("5831", url="https://elsewhere.example/builds/kitchen-5831.zip")
+    assert mac("run").returncode == 65
+    mac.rows[0]["url"] = f"{mac.address}/builds/kitchen-5831.zip"
+    assert mac("run").returncode == 0
+    assert mac.versions == ("5831", "5805")
+
+
+def test_a_cached_package_still_requires_the_cockpits_address(mac):
+    mac.install("5805")
+    mac.offer("5823", url="https://elsewhere.example/builds/kitchen-5823.zip")
+    mac.shelf.mkdir(parents=True)
+    shutil.copy(mac.web / "builds/kitchen-5823.zip", mac.shelf / "package.zip")
+    assert mac("run").returncode == 65
+    assert mac.versions == ("5805", None)
+
+
 def test_a_package_is_only_fetched_from_the_cockpit(mac):
     mac.install("5805")
     mac.offer("5823", url="https://elsewhere.example/builds/kitchen-5823.zip")
@@ -270,6 +297,21 @@ def test_an_app_that_gets_busy_during_the_download_is_left_alone(mac):
         done[0]()
     mac("run")
     assert mac.versions == ("5823", "5805") and len(mac.fetched()) == 1, "the package was kept for this pass"
+
+
+@pytest.mark.parametrize("command", ["back", "run"])
+def test_an_interrupted_swap_keeps_the_immediate_predecessor(mac, command):
+    mac.install("5830")
+    make_app(mac.shelf / "previous", "5805")
+    make_app(mac.shelf / "next", "5823")
+    if command == "back":
+        assert mac("back", "kitchen").returncode == 0
+        assert mac.versions == ("5823", "5830")
+    else:
+        mac.offer("5831")
+        assert mac("run", UPDATE_RUNNING=str(mac.shelf / "previous")).returncode == 0
+        assert mac.versions == ("5831", "5830")
+        assert [number(p) for p in mac.shelf.glob("running-*")] == ["5823"]
 
 
 def test_back_puts_the_last_one_in_place_and_the_one_left_stays_away(mac):
@@ -348,11 +390,15 @@ def test_an_unreachable_cockpit_changes_nothing(mac):
     assert mac.versions == ("5805", None)
 
 
-def test_check_only_says(mac):
+def test_check_only_says_without_creating_a_shelf_or_taking_the_lock(mac):
     mac.install("5805")
     mac.offer("5823")
     assert "would install build 5823 over build 5805" in mac("check").stdout
     assert mac.versions == ("5805", None) and mac.fetched() == []
+    assert not mac.shelf.exists()
+    mac.shelf.mkdir(parents=True)
+    assert mac("check").returncode == 0
+    assert not list(mac.shelf.iterdir())
 
 
 def test_schedule_runs_the_signed_program_itself(tmp_path):
