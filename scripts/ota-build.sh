@@ -9,7 +9,8 @@
 #   5. copy <name>-<sha8>.ipa to the Cockpit's builds folder, staged then renamed, within a time limit (a pending
 #      Tailscale SSH check otherwise hangs it forever), and record the upload.
 # Preparation through export holds ~/tmp/agent/locks/xcode-signing.lock. Archive and export use the App Store Connect
-# key through signing-guard.sh, so they go ahead on a locked Mac (story 028). The whole run holds the build lane's lock.
+# key through signing-guard.sh, so they go ahead on a locked Mac (story 028). It waits for
+# no other build or simulator; a second run with the same --derived folder waits for the first.
 #
 #   ota-build.sh --project ios/App.xcodeproj --scheme App --name vkb [options]
 #     --project P | --workspace W   what to build (one of them)
@@ -20,20 +21,20 @@
 #     --before CMD                  a shell command run first, in the checkout (secrets, xcodegen, …)
 #     --setting K=V                 an extra build setting for the archive, repeatable
 #     --inputs PATHSPEC             scope untracked input checks, repeatable (default: whole checkout)
-#     --build-lock-held             the caller already holds ~/tmp/agent/locks/build.lock
+#     --build-lock-held             accepted and ignored: no build lock is taken any more
 #     --send-thread ID              post the package to this Cockpit thread (larry post) and use no ssh; default
 #                                   OTA_SEND_THREAD, which ota-watch.sh --send-thread sets
 # Where it copies: OTA_HOST and OTA_DIR, else "ota": {"host", "dir"} in ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG),
 # as ota-upload.sh. The copy uses python3 and OTA_REMOTE_TIMEOUT (default 120 seconds).
 #
 # Exits: 0 built and copied; 1 the build or package is wrong; 64 bad arguments; 65 uncommitted build inputs; 69 no
-# signing guard, python3 or larry; 75 the lane or the Cockpit was unavailable (an exported package stays built);
+# signing guard, python3 or larry; 75 a lock or the Cockpit was unavailable (an exported package stays built);
 # 78 a signing credential needs a person; otherwise a failed build's own code.
 set -uo pipefail
 kit=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 
 usage() { sed -n '/^#   ota-build\.sh/,/^# Where/{ /^# Where/d; p; }' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
-project="" workspace="" scheme="" name="" key_file=scripts/asc-key.local derived=build/ota before="" build_lock_held=0
+project="" workspace="" scheme="" name="" key_file=scripts/asc-key.local derived=build/ota before=""
 send_thread=${OTA_SEND_THREAD:-}
 settings=() inputs=()
 while [ $# -gt 0 ]; do
@@ -50,7 +51,7 @@ while [ $# -gt 0 ]; do
       case "$2" in BUGKIT_COMMIT=* | CURRENT_PROJECT_VERSION=*) usage ;; esac
       settings+=("$2"); shift 2 ;;
     --inputs) [ $# -ge 2 ] || usage; inputs+=("$2"); shift 2 ;;
-    --build-lock-held) build_lock_held=1; shift ;;
+    --build-lock-held) shift ;;
     --send-thread) [ $# -ge 2 ] && [ -n "$2" ] || usage; send_thread=$2; shift 2 ;;
     -h | --help) sed -n '2,/^set /{ /^set /d; p; }' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "ota-build: unknown argument $1" >&2; usage ;;
@@ -86,13 +87,14 @@ fi
 ota_remote_ready ota-build || exit $?
 
 locks=$HOME/tmp/agent/locks
-mkdir -p "$locks" || exit 1
-if [ "$build_lock_held" = 0 ]; then
-  exec 9<>"$locks/build.lock" || exit 1
-  lockf -t 3600 9 || { echo "ota-build: the build lane stayed busy" >&2; exit 75; }
-fi
+mkdir -p "$locks" "$derived" || exit 1
+# The signing lock ends at the export, before the copy: without this one, a second run of the same commit would delete
+# the package while the first is still sending it.
+exec 9<>"$derived/ota-build.lock" || exit 1
+lockf -t 3600 9 || { echo "ota-build: another run is still using $derived" >&2; exit 75; }
+# An hour: every app's over-the-air builds queue here, and each may take several minutes.
 exec 8<>"$locks/xcode-signing.lock" || exit 1
-lockf -t 900 8 || { echo "ota-build: the signing lane stayed busy" >&2; exit 75; }
+lockf -t 3600 8 || { echo "ota-build: the signing lane stayed busy" >&2; exit 75; }
 
 asc_key_load "$key_file"
 asc_key_flags
@@ -128,8 +130,8 @@ check_checkout() {
 }
 
 check_checkout
-# Both run while the build and signing locks are held, so each has a time limit (bug-44r): a stalled fetch must not
-# hold the Mac's build and signing lanes for good. BUG_KIT_BEFORE_TIMEOUT (default 1800 s) and
+# Both run while the signing lock is held, so each has a time limit (bug-44r): a stalled fetch must not hold the Mac's
+# signing lane for good. BUG_KIT_BEFORE_TIMEOUT (default 1800 s) and
 # BUG_KIT_RESOLVE_TIMEOUT (default 900 s).
 bounded=$kit/bounded.sh
 if [ -n "$before" ]; then

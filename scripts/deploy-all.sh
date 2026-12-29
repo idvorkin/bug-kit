@@ -14,7 +14,7 @@
 #   --dry-run    print the commands; build and install nothing
 #
 # Rules it keeps (sources in docs/ops):
-#   - one signing build at a time on this Mac: the whole run holds `lockf -k -t 900 ~/tmp/agent/locks/xcode-signing.lock`
+#   - one signing build at a time on this Mac: the whole run holds `lockf -k -t 3600 ~/tmp/agent/locks/xcode-signing.lock`
 #     (MM mmn-af8), and inside it waits for any unlocked `xcodebuild … -allowProvisioningUpdates` (anchored pgrep);
 #   - a failed build never installs the previous bundle: success is "BUILD SUCCEEDED" in the output (EA #43);
 #   - the app installed is the commit it names: a checkout pulled, switched or edited after the commit is read
@@ -52,11 +52,12 @@ while [ $# -gt 0 ]; do
 done
 
 # One signing build at a time: re-run this script under the lock (a kernel lock, dropped when the run ends; -k keeps
-# the file so a waiter never locks one just removed). A dry run builds nothing and takes no lock.
+# the file so a waiter never locks one just removed). The lock serves its waiters in no order, so an install can lose its
+# turn to several queued builds: hence an hour. A dry run builds nothing and takes no lock.
 if [ "$dry" = 0 ] && [ -z "${BUG_KIT_LOCKED:-}" ]; then
   mkdir -p "$(dirname "$LOCK")"
-  echo "waiting for the signing lock ($LOCK, up to 15 min)…"
-  BUG_KIT_LOCKED=1 exec lockf -k -t 900 "$LOCK" "$0" "$app" ${only:+--only "$only"} ${register:+--register "$register"} \
+  echo "waiting for the signing lock ($LOCK, up to an hour)…"
+  BUG_KIT_LOCKED=1 exec lockf -k -t 3600 "$LOCK" "$0" "$app" ${only:+--only "$only"} ${register:+--register "$register"} \
     $([ "$watch" = 1 ] && echo --watch)
 fi
 
