@@ -75,6 +75,7 @@
     @ViewBuilder private var buttons: some View {
       Button("What's new", action: whatsNew)
         .font(.subheadline)
+        .controlSize(.small)
         .fixedSize()
         .accessibilityIdentifier("bugkit-mac-update-whats-new")
       Button(words.button, action: restart)

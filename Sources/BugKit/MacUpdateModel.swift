@@ -28,7 +28,7 @@
     public var showWindow: () -> Void = {}
     /// Writes the session log out, before the app quits.
     public var flushLog: () -> Void = {}
-    /// This launch has settings the restarted app wouldn't, so it never restarts.
+    /// This launch has settings the restarted app may not have, so it never restarts.
     public var testLaunch = false
     /// For a test launch that tries this: see `BugKitMacUpdate.Hook.allowed`.
     public var hook: BugKitMacUpdate.Hook?

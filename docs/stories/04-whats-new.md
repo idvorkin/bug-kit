@@ -556,7 +556,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Summary:** A Mac app says that a newer build is ready, and restarts into it on a press
 - **From:** apps that install their own updates; Context Grabber's stories 6005 to 6017; bead bug-skb8
 - **Status:**
-  - `BugKitMacUpdate`, `BugKitMacUpdater`, `.bugKitMacUpdates(_:)` and `BugKitMacUpdateMenuItem`, for native and Catalyst apps. The rules and the restart's steps are verified on the host by `MacUpdateTests`; CI compiles both kinds of app. @TRIAL@
+  - `BugKitMacUpdate`, `BugKitMacUpdater`, `.bugKitMacUpdates(_:)` and `BugKitMacUpdateMenuItem`, for native and Catalyst apps. The rules and the restart's steps are verified on the host by `MacUpdateTests`; CI compiles both kinds of app. On a Mac (macOS 27.3, 2026-12-29), with the helper of story 107 and a native and a Catalyst sample app: each showed the banner for a released build and for a hotfix, and a press restarted each into the new build. Still to do: the question about an open screen and the menu's item, with the first app that adopts it.
 
 #### Use Case:
 - **As someone** with an app open on my Mac all day
@@ -595,7 +595,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Summary:** A Mac app restarts into a newer build by itself, only when nobody uses it
 - **From:** apps that install their own updates; Context Grabber's stories 6005 to 6017; bead bug-skb8
 - **Status:**
-  - `BugKitMacUpdate.hold` and `BugKitMacUpdate.restart`. Verified on the host by `MacUpdateTests`, the restart on a clock of the test's own. @TRIAL2@
+  - `BugKitMacUpdate.hold` and `BugKitMacUpdate.restart`. Verified on the host by `MacUpdateTests`, the restart on a clock of the test's own. On a Mac (macOS 27.3, 2026-12-29) a native and a Catalyst sample app that were on a call got no new build; once the call was over, each got it and restarted by itself, behind the other windows as before. The wait was set to one second there. Still to do: the full 10 minutes, with the first app that adopts it.
 
 #### Use Case:
 - **As someone** who leaves apps open for days

@@ -107,7 +107,7 @@ public enum BugKitMacUpdate {
       }
     }
 
-    /// The hook this launch may use. The copy a restart opens gets none of the launch's settings, so only a debug copy
+    /// The hook this launch may use. The copy a restart opens may lack the launch's settings, so only a debug copy
     /// under another bundle id than the real app's (`realBundleID`) may restart.
     public static func allowed(_ text: String?, bundleID: String?, realBundleID: String, debug: Bool) -> Hook? {
       guard let hook = text.flatMap(Hook.init) else { return nil }
@@ -147,7 +147,7 @@ public enum BugKitMacUpdate {
     public var open: [String]
     /// Something else of the app's that holds a restart by itself, but not a pressed one.
     public var holds: String?
-    /// The restarted app wouldn't have this launch's settings.
+    /// The restarted app may not have this launch's settings: macOS passes on no arguments.
     public var testLaunch: Bool
     /// How often this build was tried without opening.
     public var tried: Int
@@ -208,7 +208,7 @@ public enum BugKitMacUpdate {
   /// `keeping`: open screens with nothing to lose on them but the place.
   public static func press(_ now: Now, keeping: Set<String> = []) -> Press {
     if now.testLaunch {
-      return .refuse("This is a test launch: the restarted app would not have its settings. Quit it instead.")
+      return .refuse("This is a test launch: the restarted app may not have its settings. Quit it instead.")
     }
     if let busy = now.busy.first { return .refuse(Blocker.busy(busy).refusal) }
     let losing = now.open.filter { !keeping.contains($0) }
