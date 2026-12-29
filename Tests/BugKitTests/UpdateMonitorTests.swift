@@ -429,21 +429,39 @@ private let new = listed("app-cccc3333", sha: "cccc3333", number: "120", at: "20
   #expect(tapped.takeQuestion(openedAt: clock.now) == nil)
 }
 
-@Test func openingIsLaunchingOrComingBackFromTheBackground() {
+@MainActor @Test func openingIsLaunchingOrComingBackFromTheBackground() {
   let start = Date(timeIntervalSince1970: 1_800_000_000)
-  var opening = BugKitOpening()
-  opening.enter(.inactive, now: start)
-  #expect(opening.at == nil)
-  opening.enter(.active, now: start + 1)
-  #expect(opening.at == start + 1)
+  let opening = BugKitOpening()
+  #expect(opening.window(inFront: false, now: start) == nil)
+  #expect(opening.window(inFront: true, now: start + 1) == start + 1)
   // Control Center or iOS's own alert: not in front meanwhile, and not opened again after.
-  opening.enter(.inactive, now: start + 60)
-  #expect(opening.at == nil)
-  opening.enter(.active, now: start + 70)
-  #expect(opening.at == start + 1)
-  opening.enter(.inactive, now: start + 80)
-  opening.enter(.background, now: start + 81)
-  opening.enter(.inactive, now: start + 90)
-  opening.enter(.active, now: start + 91)
-  #expect(opening.at == start + 91)
+  #expect(opening.window(inFront: false, now: start + 60) == nil)
+  #expect(opening.window(inFront: true, now: start + 70) == start + 1)
+  // The whole app went to the background and came back.
+  #expect(opening.window(inFront: false, now: start + 80) == nil)
+  opening.leave()
+  #expect(opening.window(inFront: false, now: start + 90) == nil)
+  #expect(opening.window(inFront: true, now: start + 91) == start + 91)
+}
+
+@MainActor @Test func aSecondWindowDoesNotOpenAnAppInUse() async {
+  let clock = Clock()
+  let check = monitor(
+    Server([old, new]), running: running("aaaa1111", number: "100"), defaults: defaults(), clock: clock)
+  let opening = BugKitOpening()
+  let launched = clock.now
+  #expect(opening.window(inFront: true, now: clock.now) == launched)
+  // The Cockpit answers too late for this opening; the first window stays in use.
+  clock.now += 60
+  await check.checkIfDue(.launch)
+  // A second window opens beside it, goes to the background and comes back: no question.
+  #expect(check.takeQuestion(openedAt: opening.window(inFront: true, now: clock.now)) == nil)
+  clock.now += 60
+  #expect(opening.window(inFront: false, now: clock.now) == nil)
+  clock.now += 60
+  #expect(check.takeQuestion(openedAt: opening.window(inFront: true, now: clock.now)) == nil)
+  // The whole app goes to the background: the next window in front opens it.
+  opening.leave()
+  clock.now += 60
+  #expect(check.takeQuestion(openedAt: opening.window(inFront: true, now: clock.now))?.name == new.name)
 }

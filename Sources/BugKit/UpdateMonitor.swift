@@ -85,26 +85,23 @@ extension BugKitUpdates {
 }
 
 /// When the app was last opened, for the install question (story 104): launched, or brought back from the background.
-/// Coming back from Control Center, a system alert or iOS's own question is not opening it.
-struct BugKitOpening {
-  enum Phase { case active, inactive, background }
-  private var away = true
-  private var front = false
+/// One for the whole app (`shared`, UpdatesBanner.swift): a window that opens, closes or goes to the background while
+/// another is in use doesn't open the app, nor does coming back from Control Center, a system alert or iOS's own question.
+@MainActor
+final class BugKitOpening {
   private var opened: Date?
 
-  /// Nil while the app isn't in front, where iOS would show no question.
-  var at: Date? { front ? opened : nil }
-
-  mutating func enter(_ phase: Phase, now: Date = Date()) {
-    front = phase == .active
-    switch phase {
-    case .active:
-      if away { opened = now }
-      away = false
-    case .inactive: break
-    case .background: away = true
-    }
+  /// A window came to the front or left it. Returns when the app was opened, or nil for a window that isn't in front,
+  /// where iOS would show no question. The first window in front after `leave` is the app being opened.
+  func window(inFront: Bool, now: Date = Date()) -> Date? {
+    guard inFront else { return nil }
+    let at = opened ?? now
+    opened = at
+    return at
   }
+
+  /// The whole app went to the background.
+  func leave() { opened = nil }
 }
 
 /// The automatic check's state and steps, shared by every window of the app through `defaults` (stories 036, 037).

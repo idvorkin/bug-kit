@@ -66,6 +66,19 @@
   import BackgroundTasks
   import UserNotifications
 
+  extension BugKitOpening {
+    /// Watches the app itself, not a window's scenePhase, and for as long as the app runs.
+    static let shared: BugKitOpening = {
+      let opening = BugKitOpening()
+      NotificationCenter.default.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+      ) { _ in
+        MainActor.assumeIsolated { opening.leave() }
+      }
+      return opening
+    }()
+  }
+
   struct BugKitUpdatesBanner: ViewModifier {
     let cockpit: URL?
     let running: BugKitRunningBuild
@@ -78,7 +91,8 @@
     @Environment(\.openURL) private var openURL
     @State private var offer: CockpitBuild?
     @State private var shown: String?
-    @State private var opening = BugKitOpening()
+    /// When the app was opened, while this window is in front.
+    @State private var openedAt: Date?
     @State private var showingWhatsNew = false
     @StateObject private var installs = BugKitInstallTracker()
 
@@ -103,7 +117,7 @@
         }
         .task { await check(.launch) }
         .onChange(of: scenePhase, initial: true) { before, phase in
-          opening.enter(phase == .active ? .active : phase == .background ? .background : .inactive)
+          openedAt = BugKitOpening.shared.window(inFront: phase == .active)
           guard before != phase else { return }  // the initial call: `.task` checks at launch
           switch phase {
           case .active: Task { await check(.foreground) }
@@ -126,7 +140,7 @@
       offer = monitor.banner
       await monitor.checkIfDue(trigger)
       offer = monitor.banner
-      guard asksOnOpen, let build = monitor.takeQuestion(openedAt: opening.at) else { return }
+      guard asksOnOpen, let build = monitor.takeQuestion(openedAt: openedAt) else { return }
       installs.install(build, cockpit: cockpit, running: running, openURL: openURL, automatic: true) {
         logger?("updates", $0)
       }

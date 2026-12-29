@@ -494,7 +494,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** Busy, then done
 - **Given:** the banner offers build N
 - **When:** a call, a recording or a timer starts, or something is written but not sent or not saved
-- **Then:** the banner goes; in Updates, Install is off and a line says what it waits for; no notification is posted
+- **Then:** the banner goes; in Updates, Install and Install from Safari are off and a line says what it waits for, while an install error stays copyable; no notification is posted
 - **And when:** the last of them is over
 - **Then:** the banner is back
 
@@ -538,6 +538,11 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** Busy when opened
 - **Given:** the app is busy (story 103) when I open it
 - **Then:** no question, also not when it stops being busy; the next time I open it idle, it asks
+
+- **Scenario:** Another window (iPad)
+- **Given:** one window is in use
+- **When:** a second one opens, goes to the background or comes back
+- **Then:** no question: only launching the app, or bringing it back after the whole app was in the background, opens it
 
 - **Scenario:** Never late, never about a build taken back
 - **Given:** the Cockpit answers more than 10 seconds after I opened the app, or can't be reached

@@ -58,7 +58,7 @@
       case .installProblem:
         if installs.problem != nil {
           Section {
-            BugKitInstallProblemView(tracker: installs, logger: logger) { logger?("ui", $0) }
+            BugKitInstallProblemView(tracker: installs, logger: logger, waits: waitLine != nil) { logger?("ui", $0) }
           }
         }
       case .status:

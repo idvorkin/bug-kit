@@ -103,6 +103,8 @@
   struct BugKitInstallProblemView: View {
     @ObservedObject var tracker: BugKitInstallTracker
     let logger: BugLogger?
+    /// The app is busy (story 103): the error stays copyable, but nothing installs.
+    var waits = false
     let log: ([String: JSONValue]) -> Void
     @Environment(\.openURL) private var openURL
 
@@ -114,6 +116,7 @@
             Button("Install from Safari") { tracker.openBuildsPage(openURL: openURL, log: log) }
               .font(.footnote.weight(.semibold))
               .buttonStyle(.borderless)
+              .disabled(waits)
               .accessibilityIdentifier("bugkit-install-from-safari")
           }
         }
