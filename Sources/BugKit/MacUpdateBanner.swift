@@ -97,7 +97,8 @@
 
   private struct MacUpdateBannerHost: ViewModifier {
     @ObservedObject var updater: BugKitMacUpdater
-    @State private var showingWhatsNew = false
+    // Explicit wrapper storage: the @State macro needs a plugin the Command Line Tools don't ship (docs/integration.md).
+    private var showingWhatsNew = SwiftUI.State<Bool>(initialValue: false)
 
     func body(content: Content) -> some View {
       // Above the content, not a safe-area inset: a NavigationStack ignores one, and the banner covered its top.
@@ -105,16 +106,17 @@
         if let words = updater.banner {
           MacUpdateBanner(
             words: words, refusal: updater.refusal, problem: updater.problem, logger: updater.logger,
-            whatsNew: { showingWhatsNew = true }, restart: { updater.press(from: .banner) }, close: updater.close)
+            whatsNew: { showingWhatsNew.wrappedValue = true }, restart: { updater.press(from: .banner) },
+            close: updater.close)
         }
         content
       }
-      .sheet(isPresented: $showingWhatsNew) {
+      .sheet(isPresented: showingWhatsNew.projectedValue) {
         NavigationStack {
           WhatsNewView(feed: updater.feedInPlace(), logger: updater.logger ?? { _, _ in }, from: "mac_update")
             .toolbar {
               ToolbarItem(placement: .confirmationAction) {
-                Button("Done") { showingWhatsNew = false }.keyboardShortcut(.cancelAction)
+                Button("Done") { showingWhatsNew.wrappedValue = false }.keyboardShortcut(.cancelAction)
               }
             }
         }

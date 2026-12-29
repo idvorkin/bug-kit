@@ -30,7 +30,8 @@
     let problem: BugProblem
     let logger: BugLogger?
     let note: String?
-    @State private var copied = false
+    // Explicit wrapper storage: the @State macro needs a plugin the Command Line Tools don't ship (docs/integration.md).
+    private var copied = SwiftUI.State<Bool>(initialValue: false)
 
     public init(problem: BugProblem, logger: BugLogger? = nil, note: String? = nil) {
       self.problem = problem
@@ -43,9 +44,9 @@
         Label(problem.message, systemImage: "exclamationmark.triangle")
           .font(.footnote).foregroundStyle(.red).textSelection(.enabled)
         HStack(spacing: 16) {
-          Button(copied ? "Copied" : "Copy error") {
+          Button(copied.wrappedValue ? "Copied" : "Copy error") {
             putOnPasteboard(problem.copyText)
-            copied = true
+            copied.wrappedValue = true
             logger?("ui", ["action": "copy_error", "from": "tap", "where": .string(problem.context)])
           }
           .font(.footnote)
@@ -54,7 +55,7 @@
           if let note { CopyNoteButton(note: note, context: problem.context, logger: logger) }
         }
       }
-      .onChange(of: problem) { copied = false }
+      .onChange(of: problem) { copied.wrappedValue = false }
       // Keyed on what the problem is, not its state: a count in `extra` ticking does not file it again.
       .task(id: Filing(context: problem.context, message: problem.message)) {
         await BugProblemFiler.current?.file(problem)
@@ -69,18 +70,19 @@
     let note: String
     let context: String
     let logger: BugLogger?
-    @State private var copied = false
+    // Not @State: see BugProblemView's `copied`.
+    private var copied = SwiftUI.State<Bool>(initialValue: false)
 
     var body: some View {
-      Button(copied ? "Copied" : "Copy note") {
+      Button(copied.wrappedValue ? "Copied" : "Copy note") {
         putOnPasteboard(note)
-        copied = true
+        copied.wrappedValue = true
         logger?("ui", ["action": "copy_note", "from": "tap", "where": .string(context)])
       }
       .font(.footnote)
       .buttonStyle(.borderless)
       .accessibilityIdentifier("copy-note")
-      .onChange(of: note) { copied = false }
+      .onChange(of: note) { copied.wrappedValue = false }
     }
   }
 #endif
