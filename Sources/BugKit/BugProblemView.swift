@@ -73,6 +73,10 @@
     // Not @State: see BugProblemView's `copied`.
     private var copied = SwiftUI.State<Bool>(initialValue: false)
 
+    init(note: String, context: String, logger: BugLogger?) {
+      self.note = note; self.context = context; self.logger = logger
+    }
+
     var body: some View {
       Button(copied.wrappedValue ? "Copied" : "Copy note") {
         putOnPasteboard(note)

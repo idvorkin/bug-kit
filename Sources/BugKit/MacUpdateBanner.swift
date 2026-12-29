@@ -100,6 +100,8 @@
     // Explicit wrapper storage: the @State macro needs a plugin the Command Line Tools don't ship (docs/integration.md).
     private var showingWhatsNew = SwiftUI.State<Bool>(initialValue: false)
 
+    init(updater: BugKitMacUpdater) { self.updater = updater }
+
     func body(content: Content) -> some View {
       // Above the content, not a safe-area inset: a NavigationStack ignores one, and the banner covered its top.
       VStack(spacing: 0) {

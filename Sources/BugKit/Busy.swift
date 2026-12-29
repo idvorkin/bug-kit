@@ -90,9 +90,13 @@ public final class BugKitBusyMark: Sendable {
 
   struct BugKitBusyModifier: ViewModifier {
     let reason: BugKitBusyReason?
-    var signal: BugKitBusy = .shared
+    let signal: BugKitBusy
     // Explicit wrapper storage: the @State macro needs a plugin the Command Line Tools don't ship (docs/integration.md).
     private var mark = SwiftUI.State<BugKitBusyMark?>(initialValue: nil)
+
+    init(reason: BugKitBusyReason?, signal: BugKitBusy = .shared) {
+      self.reason = reason; self.signal = signal
+    }
 
     func body(content: Content) -> some View {
       content.onChange(of: reason, initial: true) { _, now in
