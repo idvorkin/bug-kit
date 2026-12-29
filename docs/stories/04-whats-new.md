@@ -492,7 +492,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 #### Acceptance Criteria:
 - **Scenario:** Busy, then done
-- **Given:** the banner offers build N
+- **Given:** the iOS banner offers build N
 - **When:** a call, a recording or a timer starts, or something is written but not sent or not saved
 - **Then:** the banner goes; in Updates, Install and Install from Safari are off and a line says what it waits for, while an install error stays copyable; no notification is posted
 - **And when:** the last of them is over

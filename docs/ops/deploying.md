@@ -238,25 +238,27 @@ The watcher and publisher require `larry` on the PATH for thread delivery (exit 
 
 ## Mac apps: `mac-update.sh`
 
-Story 107. A helper on each Mac keeps the listed apps on the newest build that passed its test round. In
+Story 107. A helper on each Mac keeps the listed apps on the newest released build or hotfix. In
 `~/.config/bug-kit/apps.json` (see `listener/apps.example.json`), `cockpit` at the top is the Cockpit's https address,
 and an app with a `mac` entry is listed: `"mac": {"app": "/Applications/Example.app"}`, plus `"bundle"` when the Mac app
 has another bundle id.
 
 ```sh
-scripts/mac-update.sh check                  # what it would do; changes nothing
+scripts/mac-update.sh check                  # preview the update without changing apps
+scripts/mac-update.sh run                    # check and update all listed apps once
 scripts/mac-update.sh schedule               # every 5 minutes from now on, with launchd
 scripts/mac-update.sh back example-app       # the version before; again returns to the newer one
 scripts/mac-update.sh install example-app Build/…/Example.app   # a build made here, or an app's first install
 scripts/mac-update.sh unschedule
 ```
 
-- **What it takes:** from the Cockpit's `/builds/index.json?bundle=…&platform=mac`, the highest build of main that is
+- **What it takes:** from the Cockpit's `/builds/index.json?bundle=…&platform=mac`, the highest clean build of main that is
   `released`, or a `hotfix`, which it marks so that the app says "not fully tested". Only when its number is higher than
   the installed one's. When the installed hotfix's round passes, the helper clears its mark even if a newer build waits.
 - **What it refuses, changing nothing:** a package from another address or with another checksum; a signature that isn't
   valid, or is another team's; another app; other entitlements than the installed app's; another number than announced.
-  A refusal applies to the same build number, checksum, address and installed number.
+  The helper remembers a refused package by build number, checksum, address and installed number. A checksum mismatch
+  can mean a short download, so the next pass fetches it again.
 - **A build with changed entitlements is installed by hand,** with the app removed from Applications first: what an app may
   do doesn't change unseen.
 - **It never quits or opens an app.** The running one notices and restarts itself (stories 105 and 106). The helper
@@ -264,7 +266,8 @@ scripts/mac-update.sh unschedule
   swap and keeps the package if it has to wait.
 - **Going back** keeps the build that was left away for good; a newer one is installed as usual. The one version before is
   kept in `~/Library/Application Support/BugKit Mac updates/<bundle id>`. If a swap stopped before moving the old
-  version there, the next install or rollback recovers it first. Both discard an interrupted copy in `staged`.
+  version there, the next install or rollback checks `next` first. It recovers that copy only if it is older than the
+  installed build and passes the signature, app and entitlement checks. Both discard an interrupted copy in `staged`.
 - **Signing:** macOS lets a program replace an app only when both are signed by the same team. The script builds the
   helper and signs it with the Mac's "Apple Development" identity (`MAC_UPDATE_IDENTITY` for another), so each Mac needs
   one. The schedule runs the signed program and never signs. Run `schedule` again after an update of BugKit.

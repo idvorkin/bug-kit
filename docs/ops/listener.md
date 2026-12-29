@@ -28,6 +28,9 @@ Optional: `log_dir` (default `Documents/logs`, for older reports whose `log` is 
 
 ### Local Mac apps
 
+For automatic updates, see [the Mac update helper](deploying.md#mac-apps-mac-updatesh). The listener uses
+`mac_dir` for reports.
+
 Set `mac_dir` on a Mac app entry to the **storage root containing `bugs.jsonl`**, not its `bugs` subdirectory:
 
 ```json

@@ -42,6 +42,21 @@ UI diagnostics, on by default (`richDiagnostics = false` turns them off), add `i
 
 Each `ui_scene` event in `interactions.jsonl` records whether the app is in front. Its Boolean `active` is true while any window is active. A window going to the background can therefore produce another `active: true` event when a second window stays active.
 
+## Mac update records
+
+With a logger, `BugKitMacUpdater` emits session log events with `type: "mac_update"`. The `action` determines the fields.
+
+| `action` | Fields |
+| --- | --- |
+| `in_place` | `build` (label or `unreadable`), `sha`, `is` (`same`, `newer`, `older`, `other` or empty), `untested` (Boolean) |
+| `hold` | `why` (reason or empty when the hold clears), `place` |
+| `restart` | `into` (build label), `place`, `from` (`banner`, `menu` or `idle`), `tries` (attempt number) |
+| `cover` | `on` (Boolean), plus `input_off` (Boolean) and `windows` (count) when on |
+| `quit_waits` | `why` (`opening`, `open` or a busy reason) |
+| `quit` | `into` (build label) |
+| `refused` | `why` (message), `from` |
+| `close` | `build` (label of the dismissed banner) |
+
 ## Dictation interruption records
 
 On iOS, each audio-session interruption notification delivered to an active dictation capture produces one
