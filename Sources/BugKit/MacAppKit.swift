@@ -57,7 +57,8 @@
       #if targetEnvironment(macCatalyst)
         let several = UIApplication.shared.connectedScenes.count { $0 is UIWindowScene } > 1
       #else
-        let several = hidden
+        let several =
+          hidden
           ? windows.compactMap { $0 as? NSWindow }.count { $0.styleMask.contains(.titled) && !($0 is NSPanel) } > 1
           : shownWindows.count > 1
       #endif
