@@ -97,7 +97,7 @@ Never run two `-allowProvisioningUpdates` builds at the same time on one Mac, ac
   Print the process ids, not the command lines (`-fl`): a signing build's command line carries the App Store Connect key's values (story 029).
 
   A bare `pgrep -f xcodebuild` also matches other agents' shells that merely mention the word. It once counted 30 "builds" and held a build for 20 minutes. To ask whether any xcodebuild is running at all, use `pgrep -x xcodebuild`.
-- **Don't run a simulator test while a signing build runs** (EA). Its waits fail under contention, and a check can read the previous result.
+- **A simulator test beside a signing build can fail on a busy Mac** (EA): its waits run out, or a check reads the previous result. Run it again alone before you trust a failure.
 - **Create build logs inside the lock.** A log file made before `lockf` is shared by every waiting run, so a failing build can read another run's `BUILD SUCCEEDED` (CG #298). Create it in the locked command, with a per-run name (`mktemp`). For a simulator, run the command through `scripts/with-simulator.sh` ([simulators.md](simulators.md)).
 
 ## Build once, install everywhere

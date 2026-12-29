@@ -93,7 +93,7 @@ Other build failures keep their original nonzero exit status.
 The display assertion prevents automatic display sleep; it cannot override a person manually locking
 the screen during a build. Leave the Mac unlocked until signing finishes. Host checks use fake ioreg,
 caffeinate and build tools. The real `=Yes` wait/unlock behavior and display assertion remain to verify
-in the next granted build turn, without starting a provisioning build while locked.
+at the next signing build, without starting a provisioning build while locked.
 
 ## Signing on a locked Mac with a key
 

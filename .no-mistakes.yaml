@@ -14,18 +14,18 @@ test:
   instructions: |
     Host rung only: run the touched module's host tests (swift test --filter / pytest) and read the diff.
     Do not build for, create, or boot a simulator, and do not run xcodebuild against a simulator or device;
-    the driving session owns live evidence under the build turn. List what only the simulator or phone can show
+    the driving session owns live evidence. List what only the simulator or phone can show
     as "to verify live" in the report. Do not run the full suite: CI runs it.
     BugKit host commands use Swift 6+ and uv:
       swift test --jobs 2 --filter <test-name>
       uv run --python 3.12 --with typer --with pytest pytest --import-mode=importlib listener/ Tests/ scripts/tests/ -k <case> -q
     Do not file real issues, send notifications, or deploy to devices;
     listener and deployment tests use fake tools for those effects.
-    Live simulator and device checks happen once in the driving session's build turn and are recorded in the PR body.
-    This rule does not authorize booting; it applies only within that build turn.
+    Live simulator and device checks happen once in the driving session and are recorded in the PR body.
+    This rule does not authorize this step to boot one; the lines below are for the driving session.
     Simulators are shared by lock: boot only this repo's own, through scripts/with-simulator.sh <name> -- <command>,
-    which waits for room and shuts it down after. When done, pass or fail, run xcrun simctl shutdown <udid> and
-    xcrun simctl delete <udid> for every device you created, and make sure no xcodebuild/xctest
+    which waits for room and shuts it down after. Delete a throwaway device you created with xcrun simctl delete
+    <udid> inside that same locked command, pass or fail, and make sure no xcodebuild/xctest
     you started is still running. Bound every xcodebuild test with a timeout.
 
 document:

@@ -18,6 +18,6 @@ One pipeline run per train: finish the whole stack before the first push. Do not
 
 Review ends by round 3. Round 1: fix every error and warning together. Round 2: fix errors only and decide the info findings in one pass. Round 3: fix nothing; file everything it raised as Beads issues and approve, but retain any unresolved errors as merge blockers. An ask-user finding is never yours to approve: it goes to whoever started you.
 
-The pipeline Test step is host-only. The driving session owns simulator/device checks, runs them once under its build turn, and records the evidence and remaining physical-device checks in the PR body.
+The pipeline Test step is host-only. The driving session owns simulator/device checks, runs them once, and records the evidence and remaining physical-device checks in the PR body.
 
 - **Apple docs and Simulator/Previews: follow the `ios-codev` skill**. It covers looking up Apple APIs on Sosumi before coding, and previews first, then the Simulator, from the CLI on the Mac only. Read [`skills/ios-codev/SKILL.md`](https://github.com/idvorkin/chop-conventions/blob/main/skills/ios-codev/SKILL.md) (lands with chop-conventions #275), or `~/.claude/skills/ios-codev/SKILL.md` once the skill is symlinked.
