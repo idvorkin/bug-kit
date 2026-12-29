@@ -64,9 +64,9 @@
     private var lastHold: String?
 
     /// One per app, kept as long as it runs.
-    public init(logger: BugLogger? = nil, options: BugKitMacUpdateOptions = .init()) {
+    public init(logger: BugLogger? = nil, options: BugKitMacUpdateOptions? = nil) {
       self.logger = logger
-      self.options = options
+      self.options = options ?? BugKitMacUpdateOptions()
       closed = defaults.string(forKey: Self.closedKey)
     }
 
