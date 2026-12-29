@@ -258,7 +258,8 @@ scripts/mac-update.sh unschedule
 - **What it refuses, changing nothing:** a package from another address or with another checksum; a signature that isn't
   valid, or is another team's; another app; other entitlements than the installed app's; another number than announced.
   The helper remembers a refused package by build number, checksum, address and installed number. A checksum mismatch
-  can mean a short download, so the next pass fetches it again.
+  can mean a short download, so the next pass fetches it again. A fault of the Mac itself, such as a full disk, is not
+  remembered either: the next pass tries the same package.
 - **A build with changed entitlements is installed by hand,** with the app removed from Applications first: what an app may
   do doesn't change unseen.
 - **It never quits or opens an app.** The running one notices and restarts itself (stories 105 and 106). The helper

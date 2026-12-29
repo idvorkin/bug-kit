@@ -115,7 +115,8 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
 
 private let noRedirects = NoRedirects()
 
-/// The one app in a package, unpacked into `folder`.
+/// The one app in a package, unpacked into `folder`. Its checksum matched, so a failure to unpack is taken for this
+/// Mac's (a full disk): 74, because a 65 is remembered and the build would not be tried again.
 func unpack(_ package: URL, into folder: URL) throws -> URL {
   try? files.removeItem(at: folder)
   try files.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -124,7 +125,7 @@ func unpack(_ package: URL, into folder: URL) throws -> URL {
   ditto.arguments = ["-x", "-k", package.path, folder.path]
   try ditto.run()
   ditto.waitUntilExit()
-  guard ditto.terminationStatus == 0 else { throw Stop(why: "the package can't be unpacked") }
+  guard ditto.terminationStatus == 0 else { throw Stop(why: "the package can't be unpacked", code: 74) }
   let apps = try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
     .filter { $0.pathExtension == "app" && isRealFolder($0) }
   guard apps.count == 1, let app = apps.first else { throw Stop(why: "the package doesn't hold exactly one app") }

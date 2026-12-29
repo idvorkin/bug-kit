@@ -261,6 +261,32 @@ def test_a_refusal_only_applies_to_the_same_build_and_address(mac):
     assert mac.versions == ("5831", "5805")
 
 
+@pytest.mark.parametrize("fault", ["full disk", "damaged installed app"])
+def test_a_fault_of_this_mac_does_not_block_a_good_build_for_later(mac, fault):
+    """A build that is ready is deployed (the rule of 2026-12-29), so only the package's own faults are remembered."""
+    mac.install("5805")
+    built = make_app(mac.tmp / "built-5823" / "Kitchen.app", "5823")
+    (built / "Contents/Resources/photos.bin").write_bytes(bytes(8 << 20))
+    subprocess.run(["codesign", "--force", "--sign", "-", "--preserve-metadata=entitlements", str(built)], check=True,
+                   capture_output=True)
+    mac.offer("5823", app=built)
+    recipes = mac.app / "Contents/Resources/recipes.txt"
+    if fault == "full disk":
+        # A 1 MB limit on files: the small package fits, its unpacked photos do not.
+        failed = subprocess.run(["/bin/sh", "-c", 'ulimit -f 2048; exec "$0" run', str(mac.helper)], env=mac.env,
+                                capture_output=True, text=True, timeout=60)
+        assert "can't be unpacked" in failed.stdout + failed.stderr
+    else:
+        recipes.write_text("changed\n")
+        failed = mac("run")
+        assert "the installed app" in failed.stdout + failed.stderr
+        recipes.write_text("recipes of 5805\n")
+    assert failed.returncode == 74
+    assert mac.versions == ("5805", None)
+    assert mac("run").returncode == 0
+    assert mac.versions == ("5823", "5805") and len(mac.fetched()) == 1
+
+
 def test_a_cached_package_still_requires_the_cockpits_address(mac):
     mac.install("5805")
     mac.offer("5823", url="https://elsewhere.example/builds/kitchen-5823.zip")

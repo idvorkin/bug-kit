@@ -45,9 +45,9 @@ func myTeam() throws -> String? {
   var code: SecStaticCode?
   guard SecCodeCopySelf([], &me) == errSecSuccess, let me, SecCodeCopyStaticCode(me, [], &code) == errSecSuccess,
     let code
-  else { throw Stop(why: "this program's own signature can't be read") }
+  else { throw Stop(why: "this program's own signature can't be read", code: 74) }
   guard let team = try information(code, "this program").team else {
-    throw Stop(why: "this program isn't signed by a team")
+    throw Stop(why: "this program isn't signed by a team", code: 74)
   }
   return team
 }
@@ -180,7 +180,10 @@ struct Home {
     let team = try myTeam()
     let new = try signed(candidate, name, bundleID: bundleID, team: team)
     guard isInstalled else { return }
-    let old = try signed(app, "the installed app", bundleID: bundleID, team: team)
+    let old: Signed
+    do { old = try signed(app, "the installed app", bundleID: bundleID, team: team) } catch let stop as Stop {
+      throw Stop(why: stop.why, code: 74)  // not the package's fault, so not remembered against it
+    }
     guard new.team == old.team else { throw Stop(why: "\(name) is another team's") }
     guard new.entitlements == old.entitlements else {
       throw Stop(why: "\(name) has other entitlements than the installed app")
