@@ -259,12 +259,12 @@ scripts/mac-update.sh unschedule
   A refusal applies to the same build number, checksum, address and installed number.
 - **A build with changed entitlements is installed by hand,** with the app removed from Applications first: what an app may
   do doesn't change unseen.
-- **It never quits or opens an app.** The running one notices and restarts itself (stories 105 and 106). While the app
-  says that it is busy, nothing is put in its place. The helper checks again just before the swap and keeps the package
-  if the app became busy.
+- **It never quits or opens an app.** The running one notices and restarts itself (stories 105 and 106). The helper
+  waits while any copy is busy or it can't read the process list or a busy signal. It checks again just before the
+  swap and keeps the package if it has to wait.
 - **Going back** keeps the build that was left away for good; a newer one is installed as usual. The one version before is
   kept in `~/Library/Application Support/BugKit Mac updates/<bundle id>`. If a swap stopped before moving the old
-  version there, the next install or rollback recovers it first.
+  version there, the next install or rollback recovers it first. Both discard an interrupted copy in `staged`.
 - **Signing:** macOS lets a program replace an app only when both are signed by the same team. The script builds the
   helper and signs it with the Mac's "Apple Development" identity (`MAC_UPDATE_IDENTITY` for another), so each Mac needs
   one. The schedule runs the signed program and never signs. Run `schedule` again after an update of BugKit.

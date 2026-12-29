@@ -6,12 +6,12 @@
   import Foundation
   import notify
 
-  /// The busy app's process ID, for the helper.
+  /// Each running copy holds its own busy signal for the helper.
   final class MacBusyState: @unchecked Sendable {
     private var token: Int32 = 0
 
-    init?(bundleID: String) {
-      let name = "user.uid.\(getuid()).\(bundleID).bugkit.busy"
+    init?(bundleID: String, pid: pid_t = getpid()) {
+      let name = "user.uid.\(getuid()).\(bundleID).\(pid).bugkit.busy"
       guard notify_register_check(name, &token) == UInt32(NOTIFY_STATUS_OK) else { return nil }
     }
 
@@ -19,18 +19,9 @@
       get {
         var state: UInt64 = 0
         guard notify_get_state(token, &state) == UInt32(NOTIFY_STATUS_OK) else { return true }
-        guard state != 0 else { return false }
-        guard let pid = pid_t(exactly: state) else { return true }
-        return kill(pid, 0) == 0 || errno == EPERM
+        return state != 0
       }
-      set {
-        let pid = UInt64(getpid())
-        if !newValue {
-          var state: UInt64 = 0
-          guard notify_get_state(token, &state) == UInt32(NOTIFY_STATUS_OK), state == pid else { return }
-        }
-        notify_set_state(token, newValue ? pid : 0)
-      }
+      set { notify_set_state(token, newValue ? 1 : 0) }
     }
 
     deinit { notify_cancel(token) }

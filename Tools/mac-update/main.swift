@@ -52,7 +52,10 @@ struct Outcome {
   let line: String
 }
 
-func isBusy(_ home: Home) -> Bool { MacBusyState(bundleID: home.bundleID)?.isBusy ?? true }
+func isBusy(_ home: Home) -> Bool {
+  guard let pids = try? runningPIDs() else { return true }
+  return pids.contains { MacBusyState(bundleID: home.bundleID, pid: $0)?.isBusy ?? true }
+}
 
 /// `dry`: only says what it would do.
 func update(_ app: Listed, from cockpit: Cockpit, dry: Bool) async throws -> Outcome {

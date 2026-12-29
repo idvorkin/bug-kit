@@ -79,7 +79,7 @@
       guard running != nil,
         Bundle.main.bundleURL.deletingLastPathComponent().path == Self.home || options.hook != nil
       else { return }
-      busyState = Bundle.main.bundleIdentifier.flatMap(MacBusyState.init(bundleID:))
+      busyState = Bundle.main.bundleIdentifier.flatMap { MacBusyState(bundleID: $0) }
       tellHelper()
       NotificationCenter.default.publisher(for: BugKitBusy.changed)
         .sink { [weak self] _ in MainActor.assumeIsolated { self?.tellHelper() } }.store(in: &watching)

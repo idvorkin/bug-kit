@@ -1217,7 +1217,8 @@ func callEnded() { busy.set(nil) }
 
 `BugKitBusy.shared` answers for anything else that would interrupt: `isBusy`, `reasons` (`call`, `recording`, `timer`,
 `unsent`, `unsaved`) and the `BugKitBusy.changed` notification, posted on the main thread. It knows this process only
-and is not written to disk; on a Mac, an app that updates itself also tells the helper whether it is busy, not with what. Host tests: `BusyTests`; the modifier in a real window: the simulator run of
+and is not written to disk. On a Mac, each running copy reports its own busy state to the helper by user, bundle ID
+and process ID. The signal carries no reason. Host tests: `BusyTests`; the modifier in a real window: the simulator run of
 `scripts/test-ios-diagnostics.sh`.
 
 #### iOS's install question by itself, once per build

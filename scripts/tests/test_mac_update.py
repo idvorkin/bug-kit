@@ -9,6 +9,7 @@ import http.server
 import json
 import os
 import plistlib
+import select
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "mac-update.sh"
 SOURCES = [*sorted((ROOT / "Tools" / "mac-update").glob("*.swift")), ROOT / "Sources/BugKit/MacUpdateShared.swift"]
-# macOS keeps an app's busy state by its bundle id for the whole Mac, so two runs of these tests must not share one.
+# Each test run uses its own bundle id across all its copies.
 APP = f"com.example.kitchen{os.getpid()}"
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS's codesign and swiftc")
 
@@ -131,10 +132,15 @@ def mac(tmp_path, helper):
 def busy(bundle: str):
     """What a running app that is busy tells macOS; released when the token is."""
     lib, token = ctypes.CDLL(None), ctypes.c_int()
-    name = f"user.uid.{os.getuid()}.{bundle}.bugkit.busy"
+    name = f"user.uid.{os.getuid()}.{bundle}.{os.getpid()}.bugkit.busy"
     assert lib.notify_register_check(name.encode(), ctypes.byref(token)) == 0
-    assert lib.notify_set_state(token, ctypes.c_uint64(os.getpid())) == 0
-    return lambda: lib.notify_cancel(token)
+    assert lib.notify_set_state(token, ctypes.c_uint64(1)) == 0
+
+    def done():
+        assert lib.notify_set_state(token, ctypes.c_uint64(0)) == 0
+        lib.notify_cancel(token)
+
+    return done
 
 
 def marked(app: Path) -> bool:
@@ -285,6 +291,35 @@ def test_nothing_is_put_in_a_busy_apps_place(mac):
     assert mac.versions == ("5823", "5805")
 
 
+def test_the_helper_waits_for_both_busy_copies_even_after_one_finishes(mac):
+    mac.install("5805")
+    mac.offer("5823")
+    first_done = busy(APP)
+    try:
+        child = """
+import sys
+from test_mac_update import busy
+done = busy(sys.argv[1])
+print("busy", flush=True)
+sys.stdin.read()
+done()
+"""
+        with subprocess.Popen([sys.executable, "-c", child, APP], cwd=Path(__file__).parent,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as second:
+            assert select.select([second.stdout], [], [], 10)[0]
+            assert second.stdout.readline().strip() == "busy"
+            assert "waits: the app is busy" in mac("run").stdout
+            assert mac.versions == ("5805", None)
+            second.stdin.close()
+            assert second.wait(timeout=10) == 0
+        assert mac("run").returncode == 0
+        assert mac.versions == ("5805", None) and mac.fetched() == []
+    finally:
+        first_done()
+    assert mac("run").returncode == 0
+    assert mac.versions == ("5823", "5805")
+
+
 def test_an_app_that_gets_busy_during_the_download_is_left_alone(mac):
     mac.install("5805")
     mac.offer("5823")
@@ -312,6 +347,15 @@ def test_an_interrupted_swap_keeps_the_immediate_predecessor(mac, command):
         assert mac("run", UPDATE_RUNNING=str(mac.shelf / "previous")).returncode == 0
         assert mac.versions == ("5831", "5830")
         assert [number(p) for p in mac.shelf.glob("running-*")] == ["5823"]
+
+
+def test_back_discards_an_interrupted_staged_build_and_restores_the_kept_one(mac):
+    mac.install("5830")
+    make_app(mac.shelf / "previous", "5805")
+    make_app(mac.shelf / "staged", "5700")
+    assert mac("back", "kitchen").returncode == 0
+    assert mac.versions == ("5805", "5830")
+    assert not (mac.shelf / "staged").exists()
 
 
 def test_back_puts_the_last_one_in_place_and_the_one_left_stays_away(mac):

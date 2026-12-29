@@ -4,10 +4,6 @@
 import Foundation
 import Testing
 
-#if os(macOS)
-  import notify
-#endif
-
 @testable import BugKit
 
 private typealias Rules = BugKitMacUpdate
@@ -370,18 +366,6 @@ final class PretendApp {
 }
 
 #if os(macOS)
-  @Test func anIdleCopyPreservesTheBusyStateOfAnotherLiveCopy() throws {
-    let id = "com.example.other\(getpid())"
-    var token: Int32 = 0
-    let name = "user.uid.\(getuid()).\(id).bugkit.busy"
-    try #require(notify_register_check(name, &token) == UInt32(NOTIFY_STATUS_OK))
-    defer { notify_cancel(token) }
-    let idle = try #require(MacBusyState(bundleID: id))
-    try #require(notify_set_state(token, UInt64(getppid())) == UInt32(NOTIFY_STATUS_OK))
-    idle.isBusy = false
-    #expect(idle.isBusy)
-  }
-
   /// What the helper reads from outside the app; its own test plays the app with the same notification.
   @Test func anotherProcessSeesWhetherTheAppIsBusy() throws {
     let id = "com.example.app\(ProcessInfo.processInfo.processIdentifier)"

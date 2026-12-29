@@ -651,8 +651,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** nothing changes, the log says why, and a refused package isn't fetched again on every pass
 
 - **Scenario:** The app is busy
-- **Given:** the running app is busy (story 103)
-- **Then:** nothing is put in its place until a later pass finds it idle
+- **Given:** any running copy of the app is busy (story 103)
+- **Then:** nothing is put in its place until a later pass finds every copy idle
 - **And when:** the installed hotfix passes its round
 - **Then:** the helper clears the mark even while the app is busy and a newer build waits
 

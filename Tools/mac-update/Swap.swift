@@ -93,14 +93,20 @@ private func rename(_ from: URL, _ to: URL, _ flags: Int32) throws {
   }
 }
 
+func runningPIDs() throws -> ArraySlice<pid_t> {
+  let estimate = proc_listallpids(nil, 0)
+  guard estimate > 0 else { throw CocoaError(.featureUnsupported) }
+  var pids = [pid_t](repeating: 0, count: Int(estimate) + 256)
+  let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+  guard count > 0, count < pids.count else { throw CocoaError(.featureUnsupported) }
+  return pids.prefix(Int(count))
+}
+
 /// Where each running copy's bundle is now: the kernel follows the files through a swap.
 private func runningApps() throws -> Set<String> {
   if testing { return Set((environment["UPDATE_RUNNING"] ?? "").split(separator: ":").map(String.init)) }
-  var pids = [pid_t](repeating: 0, count: Int(proc_listallpids(nil, 0)) + 256)
-  let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-  guard count > 0 else { throw CocoaError(.featureUnsupported) }
   var apps: Set<String> = []
-  for pid in pids.prefix(Int(count)) {
+  for pid in try runningPIDs() {
     var path = [CChar](repeating: 0, count: 4096)
     guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { continue }
     let file = String(cString: path)
@@ -118,6 +124,7 @@ struct Home {
   let app: URL
   let shelf: URL
   // No .app ending, so macOS doesn't offer them as apps.
+  private var staged: URL { shelf.appendingPathComponent("staged") }
   var next: URL { shelf.appendingPathComponent("next") }
   var previous: URL { shelf.appendingPathComponent("previous") }
   private let aside = "running-"
@@ -191,6 +198,7 @@ struct Home {
   }
 
   private func recover() throws {
+    try discard(staged)
     guard isRealFolder(next) else { return }
     guard let old = Self.number(next), let installed = Self.number(app), old < installed,
       (try? check(next, "the kept version")) != nil
@@ -205,18 +213,20 @@ struct Home {
     guard isRealFolder(built) else { throw Stop(why: "there is no app at \(built.path)", code: 66) }
     do {
       try recover()
-      try files.copyItem(at: built, to: next)
+      try files.copyItem(at: built, to: staged)
     } catch {
       throw Stop(why: "the build can't be copied to \(shelf.path): \(error.localizedDescription)", code: 74)
     }
     do {
-      try check(next, "the build")
-      guard MacUntestedMark.set(untested, on: next) else {
+      try check(staged, "the build")
+      guard MacUntestedMark.set(untested, on: staged) else {
         throw Stop(why: "the build can't be marked as not fully tested", code: 74)
       }
-      try verify(next)
+      try verify(staged)
+      try rename(staged, next, RENAME_EXCL)
       try swap()
     } catch {
+      try? discard(staged)
       try? discard(next)
       throw error
     }
