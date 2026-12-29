@@ -109,13 +109,4 @@
       }
     }
   #endif
-
-  #if DEBUG
-    #Preview("Restarting, over a window") {
-      ZStack {
-        List(0..<20) { Text("Row \($0)") }
-        MacRestartCover()
-      }
-    }
-  #endif
 #endif

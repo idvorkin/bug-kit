@@ -122,26 +122,4 @@
       }
     }
   }
-
-  #if DEBUG
-    #Preview("Mac update banner") {
-      let ready = BugKitMacUpdate.Words(title: "Build 5823 is ready", button: "Restart to update", menu: "")
-      let hotfix = BugKitMacUpdate.Words(
-        title: "Build 5824, not fully tested, is ready", button: "Restart to update", menu: "")
-      VStack {
-        MacUpdateBanner(words: ready, logger: nil, whatsNew: {}, restart: {}, close: {})
-        MacUpdateBanner(words: hotfix, logger: nil, whatsNew: {}, restart: {}, close: {})
-        MacUpdateBanner(
-          words: ready, refusal: "The app can restart once the call ends.", logger: nil, whatsNew: {}, restart: {},
-          close: {})
-        MacUpdateBanner(
-          words: ready,
-          problem: BugProblem(
-            message: "Build 5823 would not open, so this one stays open.", context: "BugKitMacUpdater.restart",
-            autoFile: false),
-          logger: nil, whatsNew: {}, restart: {}, close: {})
-      }
-      .frame(width: 520)
-    }
-  #endif
 #endif
