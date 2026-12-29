@@ -848,18 +848,17 @@ command-line build; opening the generated project in Xcode does not apply that o
 `bundle` and `container` from the local config. Do not register the example app IDs or containers, or use
 **Fix Issue** while placeholders are selected. Keep these GUI overrides local; regeneration replaces them.
 
-Building is heavy work: only one build or simulator runs on this Mac at a time. Wait for an explicit build turn,
-then run a standalone build under the shared build lock:
+A build runs beside other heavy jobs, as many as the Mac's CPU and memory hold; it needs no turn and no build lock.
+Run one reader build at a time in a checkout, because its builds share generated files:
 
 ```sh
 chmod 600 ~/.config/bug-kit/cloudkit.json
-lockf -k -t 3600 ~/tmp/agent/locks/build.lock python3 scripts/build-cloudkit-reader.py
+python3 scripts/build-cloudkit-reader.py
 # Compile without provisioning when setting up CI/development (cannot access CloudKit):
-lockf -k -t 3600 ~/tmp/agent/locks/build.lock python3 scripts/build-cloudkit-reader.py --unsigned
+python3 scripts/build-cloudkit-reader.py --unsigned
 ```
 
-Do not take `build.lock` again inside a command whose caller already holds it and says so;
-the nested `lockf` would wait for itself. The signed build additionally runs
+One signing build runs at a time: the signed build runs
 `lockf -k -t 900 ~/tmp/agent/locks/xcode-signing.lock scripts/signing-guard.sh xcodebuild ... -allowProvisioningUpdates`, uses two compiler
 workers, verifies the signature/profile and installs to the local config's `app` path. Generated signing
 settings and raw logs are ignored under `DerivedData/`; they can contain private identifiers. Do not commit
@@ -969,7 +968,7 @@ The `cloudkit_fetch_report` event reports:
 
 Append `--diagnostics` for raw error details on stderr, keeping that output private. `--environment`
 validates the executable's signed environment; it cannot switch Development/Production at runtime.
-Build and live-run this diagnostic only in the assigned build turn.
+Only the driving session builds and live-runs this diagnostic.
 
 ### Igor's setup and real acceptance check
 
@@ -1085,8 +1084,8 @@ After that metadata setup, each app's Settings adoption is one line:
 `modelName` and `modelVersion` are the app's own strings; BugKit does not infer or load a model. Extra rows
 remain in the supplied order, and duplicate titles are allowed. `BugKitAboutInfo(bundle:)` defaults to the
 main bundle; pass a different bundle explicitly when the Settings screen represents a different app target.
-Host tests cover metadata fallback, short/dirty commits and repository/commit URL construction. Once the
-build turn is granted, verify the actual built Info.plist and open both links in each adopting app's Settings.
+Host tests cover metadata fallback, short/dirty commits and repository/commit URL construction. After those
+pass, verify the actual built Info.plist and open both links in each adopting app's Settings.
 
 ## Updates
 

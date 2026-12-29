@@ -65,8 +65,8 @@ Every app's signing recipe must run the shared guard **inside** `xcode-signing.l
 not exempt a command that passes `-allowProvisioningUpdates`: it can still read the account keychain. The guard checks
 `ioreg -n Root -d1` for `"CGSSessionScreenIsLocked" = Yes` and waits up to 2 minutes for the person to unlock the
 Mac before starting the build. If the Mac is still locked, it exits 80 with "Mac locked, gave up the build turn" and
-builds nothing, so the caller releases `build.lock` instead of holding every other build turn; unlock the Mac and
-requeue. It runs `caffeinate -d -w $$` for its lifetime, including the build, then cleans up the
+builds nothing, so the caller releases the signing lock instead of holding every other signing build; unlock the
+Mac and requeue. It runs `caffeinate -d -w $$` for its lifetime, including the build, then cleans up the
 assertion. `caffeinate -i` alone does not prevent display sleep and the immediate screen lock. The guard
 refuses to start if the lock-state query fails or the display assertion process exits.
 
@@ -78,8 +78,8 @@ and install only after it succeeds (substitute its BugKit checkout and build arg
 out=$("$BUG_KIT/scripts/signing-guard.sh" xcodebuild <existing-build-args>) || exit $?   # inside the held lock
 ```
 
-Create the lock directory first. Keep the outer build turn and `build.lock` rules; do not reacquire either
-lock if the caller already holds it. `scripts/deploy-all.sh` and the signed
+Create the lock directory first. Do not reacquire the signing lock if the caller already holds it.
+`scripts/deploy-all.sh` and the signed
 `python3 scripts/build-cloudkit-reader.py` path already invoke the guard inside their signing lock;
 calling recipes must not add a second signing lock around them. The unsigned reader path needs no guard.
 
@@ -93,7 +93,7 @@ Other build failures keep their original nonzero exit status.
 The display assertion prevents automatic display sleep; it cannot override a person manually locking
 the screen during a build. Leave the Mac unlocked until signing finishes. Host checks use fake ioreg,
 caffeinate and build tools. The real `=Yes` wait/unlock behavior and display assertion remain to verify
-in the next granted build turn, without starting a provisioning build while locked.
+at the next signing build, without starting a provisioning build while locked.
 
 ## Signing on a locked Mac with a key
 

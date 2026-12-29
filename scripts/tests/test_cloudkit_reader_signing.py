@@ -1,6 +1,6 @@
 """Reader environment preflight and Development build configuration regressions.
 
-The Swift fixture compiles during validation; run only during a granted build turn.
+The Swift fixture compiles during validation.
 """
 import json
 import plistlib

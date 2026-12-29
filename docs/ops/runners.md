@@ -49,11 +49,10 @@ The local Test step is host-only: run the touched module's targeted host tests a
 regression suite runs once in CI. Repositories with no CI workflows may use `no_ci: true`; BugKit has CI.
 Do not run the full `just test` immediately before the gate, or repeat live checks inside it.
 
-The driving session owns simulator/device checks, performs them once during its explicit build turn,
+The driving session owns simulator/device checks, performs them once,
 and records the evidence and remaining physical-device checks in the PR body. The Test agent must not
-boot a simulator, run xcodebuild, deploy, or file real reports. Run heavy commands under
-`lockf -k -t 3600 ~/tmp/agent/locks/build.lock`; if an outer driver already holds that lock, do not
-reacquire it in nested commands. Signing builds also take the signing lock described in `AGENTS.md`.
+boot a simulator, run xcodebuild, deploy, or file real reports. Heavy commands run side by side, as many as the Mac's
+CPU and memory hold. Signing builds run one at a time, under the signing lock described in `AGENTS.md`.
 
 Gotchas from runs on 2026-10-07:
 - **`axi status` reports only the checked-out branch.** After a branch switch use `axi status --run <id>`. A watcher left polling `status` looped for an hour.
