@@ -17,6 +17,8 @@
     /// The list the status came from, for the branch-build wording (bug-0fb).
     @State private var index: CockpitBuildIndex?
     @StateObject private var installs = BugKitInstallTracker()
+    /// Why no build may be installed now (story 103); nil when nothing is busy.
+    @State private var waitLine: String?
 
     /// `cockpit`: the Cockpit's base URL (the app's own setting); nil shows "Can't reach the Cockpit".
     /// `about`: merges About into this page, for an app that wants one page rather than two: the update first, then
@@ -38,6 +40,9 @@
       .accessibilityIdentifier("bugkit-updates")
       .refreshable { await refresh() }
       .task { await refresh() }
+      .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in
+        waitLine = BugKitBusy.shared.waitLine
+      }
     }
 
     @ViewBuilder private func part(_ part: BugKitUpdatesPage.Part) -> some View {
@@ -53,10 +58,13 @@
       case .installProblem:
         if installs.problem != nil {
           Section {
-            BugKitInstallProblemView(tracker: installs, logger: logger) { logger?("ui", $0) }
+            BugKitInstallProblemView(tracker: installs, logger: logger, waits: waitLine != nil) { logger?("ui", $0) }
           }
         }
       case .status:
+        if let waitLine {
+          Section { Text(waitLine).accessibilityIdentifier("bugkit-updates-waits") }
+        }
         switch result {
         case nil:
           Section {
@@ -178,14 +186,17 @@
       if build.installURL != nil {
         Button(title) {
           logger?("ui", ["action": .string("install_update"), "build": .string(build.name)])
+          BugKitUpdateMonitor(cockpit: cockpit, running: running).markAsked(build)
           installs.install(build, cockpit: cockpit, running: running, openURL: openURL) { logger?("ui", $0) }
         }
         .buttonStyle(.borderless)
+        .disabled(waitLine != nil)
         .accessibilityIdentifier(id ?? "bugkit-updates-install-\(build.name)")
       }
     }
 
     private func refresh() async {
+      waitLine = BugKitBusy.shared.waitLine
       let fetched = await BugKitUpdates.fetchIndex(cockpit: cockpit, running: running, load: load)
       index = try? fetched.get()
       let outcome = fetched.map { BugKitUpdates.status(running: running, index: $0) }

@@ -31,9 +31,11 @@
       if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
+    /// `automatic`: iOS's question opened by itself (story 104), so a refusal shows its error but doesn't take the
+    /// person to Safari, which they didn't ask for.
     func install(
       _ build: CockpitBuild, cockpit: URL?, running: BugKitRunningBuild, openURL: OpenURLAction,
-      log: @escaping ([String: JSONValue]) -> Void
+      automatic: Bool = false, log: @escaping ([String: JSONValue]) -> Void
     ) {
       guard let url = build.installURL else { return }
       let page = BugKitUpdates.buildsPage(cockpit: cockpit)
@@ -63,7 +65,7 @@
           let outcome = BugKitInstallOutcome.refused
           self.problem = outcome.problem(build: build, running: running, buildsPage: page)
           self.buildsPage = page
-          guard let page else {
+          guard let page, !automatic else {
             log(BugKitUpdates.installOpenFields(build: build, accepted: false))
             return
           }
@@ -101,6 +103,8 @@
   struct BugKitInstallProblemView: View {
     @ObservedObject var tracker: BugKitInstallTracker
     let logger: BugLogger?
+    /// The app is busy (story 103): the error stays copyable, but nothing installs.
+    var waits = false
     let log: ([String: JSONValue]) -> Void
     @Environment(\.openURL) private var openURL
 
@@ -112,6 +116,7 @@
             Button("Install from Safari") { tracker.openBuildsPage(openURL: openURL, log: log) }
               .font(.footnote.weight(.semibold))
               .buttonStyle(.borderless)
+              .disabled(waits)
               .accessibilityIdentifier("bugkit-install-from-safari")
           }
         }

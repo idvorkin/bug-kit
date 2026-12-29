@@ -1,8 +1,8 @@
 //  The automatic update check's SwiftUI side (stories 036, 037): `.bugKitUpdates(…)` on the app's root view checks
 //  the Cockpit on launch and on each return to the foreground (at most every 30 minutes, `BugKitUpdateMonitor`) and
-//  shows "Build N is ready: What's new · Install" until the person installs or closes it. `.bugKitUpdateNotifications`
-//  on the app's scene adds the optional background notification. Both compile on every platform and act only on an
-//  iPhone or iPad: an over-the-air install (`itms-services://`) exists only there.
+//  shows "Build N is ready: What's new · Install" until the person installs or closes it, but not while the app is busy
+//  (story 103). `.bugKitUpdateNotifications` on the app's scene adds the optional background notification. Both compile
+//  on every platform and act only on an iPhone or iPad: an over-the-air install (`itms-services://`) exists only there.
 
 #if canImport(SwiftUI)
   import SwiftUI
@@ -12,26 +12,30 @@
     /// value nothing is checked or shown. `backgroundRefresh`: story 037's task identifier, to post a notification when
     /// a newer build lands while the app is in the background (default off; see `bugKitUpdateNotifications`).
     /// `about` and `extraRows`: what the app's Updates row carries, so *What's new* opens the same page.
+    /// `asksOnOpen` (story 104, default off): iOS's install question opens by itself, once per build, when the app is
+    /// opened and nothing is busy (`BugKitBusy`). Turn it on only once the app's builds are tested before they are served.
     public func bugKitUpdates(
       logger: BugLogger? = nil, bundle: Bundle = .main, backgroundRefresh: String? = nil,
-      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = []
+      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = [], asksOnOpen: Bool = false
     ) -> some View {
       bugKitUpdates(
         cockpit: BugKitUpdates.cockpitURL(infoDictionary: bundle.infoDictionary ?? [:]),
         running: BugKitRunningBuild(bundle: bundle), logger: logger, backgroundRefresh: backgroundRefresh,
-        about: about, extraRows: extraRows)
+        about: about, extraRows: extraRows, asksOnOpen: asksOnOpen)
     }
 
     /// Story 036, for an app whose Cockpit address is its own setting: nil checks nothing and shows nothing.
+    /// `asksOnOpen`: see the settings-only form.
     public func bugKitUpdates(
       cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
-      backgroundRefresh: String? = nil, about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = []
+      backgroundRefresh: String? = nil, about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = [],
+      asksOnOpen: Bool = false
     ) -> some View {
       #if os(iOS) && !targetEnvironment(macCatalyst)
         return modifier(
           BugKitUpdatesBanner(
             cockpit: cockpit, running: running, logger: logger, backgroundRefresh: backgroundRefresh, about: about,
-            extraRows: extraRows))
+            extraRows: extraRows, asksOnOpen: asksOnOpen))
       #else
         return self
       #endif
@@ -62,6 +66,19 @@
   import BackgroundTasks
   import UserNotifications
 
+  extension BugKitOpening {
+    /// Watches the app itself, not a window's scenePhase, and for as long as the app runs.
+    static let shared: BugKitOpening = {
+      let opening = BugKitOpening()
+      NotificationCenter.default.addObserver(
+        forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+      ) { _ in
+        MainActor.assumeIsolated { opening.leave() }
+      }
+      return opening
+    }()
+  }
+
   struct BugKitUpdatesBanner: ViewModifier {
     let cockpit: URL?
     let running: BugKitRunningBuild
@@ -69,10 +86,13 @@
     let backgroundRefresh: String?
     let about: BugKitAboutInfo?
     let extraRows: [BugKitAboutRow]
+    let asksOnOpen: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var offer: CockpitBuild?
     @State private var shown: String?
+    /// When the app was opened, while this window is in front.
+    @State private var openedAt: Date?
     @State private var showingWhatsNew = false
     @StateObject private var installs = BugKitInstallTracker()
 
@@ -96,7 +116,9 @@
           }
         }
         .task { await check(.launch) }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { before, phase in
+          openedAt = BugKitOpening.shared.window(inFront: phase == .active)
+          guard before != phase else { return }  // the initial call: `.task` checks at launch
           switch phase {
           case .active: Task { await check(.foreground) }
           case .background:
@@ -107,13 +129,21 @@
           }
         }
         .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { _ in
-          offer = monitor.offer
+          offer = monitor.banner
+        }
+        .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in
+          offer = monitor.banner
         }
     }
 
     @MainActor private func check(_ trigger: BugKitUpdateTrigger) async {
-      offer = monitor.offer
-      offer = await monitor.checkIfDue(trigger)
+      offer = monitor.banner
+      await monitor.checkIfDue(trigger)
+      offer = monitor.banner
+      guard asksOnOpen, let build = monitor.takeQuestion(openedAt: openedAt) else { return }
+      installs.install(build, cockpit: cockpit, running: running, openURL: openURL, automatic: true) {
+        logger?("updates", $0)
+      }
     }
 
     private func banner(_ build: CockpitBuild) -> some View {
@@ -150,6 +180,7 @@
         if build.installURL != nil {
           Button("Install") {
             monitor.log("install_update", build)
+            monitor.markAsked(build)
             installs.install(build, cockpit: cockpit, running: running, openURL: openURL) { logger?("updates", $0) }
           }
           .font(.subheadline.weight(.semibold))

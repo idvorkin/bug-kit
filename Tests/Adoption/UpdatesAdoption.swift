@@ -60,7 +60,26 @@ import Foundation
       .bugKitUpdates(logger: log.logger, about: BugKitAboutInfo())
     }
   }
+
+  /// Story 104, for an app whose builds are tested before they are served; story 103's marks keep it quiet meanwhile.
+  struct RootThatAsksOnOpen: View {
+    let log: SessionLog
+    @State private var draft = ""
+
+    var body: some View {
+      TextField("Message", text: $draft)
+        .bugKitBusy(draft.isEmpty ? nil : .unsent)
+        .bugKitUpdates(logger: log.logger, asksOnOpen: true)
+    }
+  }
 #endif
+
+/// Work that outlives its view keeps its own mark.
+final class CallModel {
+  private let busy = BugKitBusyMark()
+  func started() { busy.set(.call) }
+  func ended() { busy.set(nil) }
+}
 
 func checkForUpdates(cockpit: URL?) async -> String {
   switch await BugKitUpdates.check(cockpit: cockpit, running: BugKitRunningBuild()) {

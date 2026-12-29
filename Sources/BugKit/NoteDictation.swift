@@ -137,19 +137,22 @@ public struct DictationJoin: Equatable, Sendable {
   @MainActor
   public final class NoteDictation: ObservableObject {
     @Published public private(set) var listening = false {
-      didSet { if !listening { meter.reset(); level.set(0) } }
+      didSet {
+        if !listening { meter.reset(); level.set(0) }
+        markBusy()
+      }
     }
     /// How loud the microphone is while listening, in its own object so only the meter redraws 20 times a second,
     /// not every view that observes the dictation. `BugInputLevelMeter(level:)` draws it.
     public let level = DictationInputLevel()
     /// From the tap until the microphone's first audio: only then is it `listening`, so words are never said to nothing.
-    @Published public private(set) var starting = false
+    @Published public private(set) var starting = false { didSet { markBusy() } }
     /// The microphone has been opening for 5 s and no audio has come (bug-11qz): show `noSoundNotice`. It goes on trying
     /// and ends as a failed start at 15 s; `finish` and `stop` end it at any time.
     @Published public private(set) var noSoundYet = false
     public static let noSoundNotice = "No sound from the microphone yet"
     @Published public private(set) var refreshingMicrophones = false
-    @Published public private(set) var processing = false
+    @Published public private(set) var processing = false { didSet { markBusy() } }
     @Published public private(set) var problem: String?
     @Published public private(set) var problemState: [String: JSONValue] = [:]
     /// A dictation stopped for something that is not a bug (bk-983: another app, such as a dictation keyboard, took
@@ -167,6 +170,9 @@ public struct DictationJoin: Equatable, Sendable {
       microphones.first { $0.id == selectedMicrophoneID }?.name
         ?? (selectedMicrophoneID == nil ? "Automatic" : "Saved microphone")
     }
+    /// Story 103: no install and no question from the tap until the last words are in.
+    private let busyMark: BugKitBusyMark
+    private func markBusy() { busyMark.set(starting || listening || processing ? .recording : nil) }
     private static let microphoneKey = "bugkit.dictation_microphone"
     private let logger: BugLogger
     private let factory: @MainActor @Sendable () -> any BugDictationProvider
@@ -223,8 +229,10 @@ public struct DictationJoin: Equatable, Sendable {
       firstAudioWait: (notice: Duration, limit: Duration) = (
         .seconds(DictationSettling.firstAudioNotice), .seconds(DictationSettling.firstAudioLimit)
       ),
-      audioQueue: DictationAudioQueue = .shared, drawn: @escaping @MainActor () async -> Void = {}
+      audioQueue: DictationAudioQueue = .shared, drawn: @escaping @MainActor () async -> Void = {},
+      busySignal: BugKitBusy = .shared
     ) {
+      busyMark = BugKitBusyMark(in: busySignal)
       self.finishCap = finishCap; self.firstAudioWait = firstAudioWait; self.drawn = drawn
       self.hostAcquireMicrophone = hostAcquireMicrophone; self.hostReleaseMicrophone = hostReleaseMicrophone
       self.logger = logger; self.factory = providerFactory; self.capture = capture

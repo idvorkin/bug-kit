@@ -1198,6 +1198,52 @@ hides that build (by commit) for good; a later build shows again.
 - It compiles on every platform and does nothing off the iPhone and iPad (Mac Catalyst included), so the line needs no
   `#if`.
 
+#### Say when the app is busy
+
+Story 103. A call, a recording, a timer, something unsent or something unsaved: mark it, and BugKit neither offers an
+install nor asks about one until it is over. The banner goes away and comes back, *Install* in Updates is off (as is
+*Install from Safari* under an install error, which stays copyable) and says what it waits for, and no notification is
+posted. An app that marks nothing is never busy, except for what BugKit marks itself: a dictation (`NoteDictation`) and
+a written note in the report dialog.
+
+```swift
+// In a view that knows: the mark lasts as long as the view exists, also while another screen covers it.
+TextField("Message", text: $draft).bugKitBusy(draft.isEmpty ? nil : .unsent)
+
+// In a model whose work outlives its view. Any thread; a mark that is released is cleared.
+private let busy = BugKitBusyMark()
+func callStarted() { busy.set(.call) }
+func callEnded() { busy.set(nil) }
+```
+
+`BugKitBusy.shared` answers for anything else that would interrupt: `isBusy`, `reasons` (`call`, `recording`, `timer`,
+`unsent`, `unsaved`) and the `BugKitBusy.changed` notification, posted on the main thread. It knows this process only
+and is not written anywhere. Host tests: `BusyTests`; the modifier in a real window: the simulator run of
+`scripts/test-ios-diagnostics.sh`.
+
+#### iOS's install question by itself, once per build
+
+Story 104, off by default. **Turn it on only once the app's builds are tested before they are served, and its busy work
+is marked.**
+
+```swift
+ContentView().bugKitUpdates(logger: log.logger, asksOnOpen: true)
+```
+
+When the app is launched or brought back from the background and a newer build is served, BugKit opens the build's
+install link, so iOS asks "… would like to install …" without a tap on *Install*. iOS still needs the person's yes.
+
+- **Once per build.** After Cancel the banner stays and the question doesn't come back for that build. A tap on
+  *Install* counts as asked, and a closed banner is never asked about.
+- **Only when idle.** A busy app isn't asked, not even when it stops being busy: the next time it is opened it is.
+- **Opened means the whole app.** On an iPad, a second window that opens or comes back while another is in use doesn't
+  ask; the first window in front after the whole app was in the background does.
+- **Only right after opening, about a build just confirmed.** The Cockpit has to have named the build in the last 30
+  minutes and answered within 10 seconds of opening; otherwise it waits for the next opening.
+- **If iOS refuses**, the copyable error shows under the banner with *Install from Safari*; Safari doesn't open by itself.
+- **Logged** as `updates` events: `ask_install`, or `ask_install_waits` with `busy`, then `install_open` and
+  `install_prompt` as for a tap.
+
 **Optional: a notification when a build lands while the app is in the background** (story 037, off by default). It
 needs background refresh, so three pieces rather than one line:
 

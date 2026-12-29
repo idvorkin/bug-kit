@@ -8,7 +8,9 @@ opens the Updates screen.
 - An app that names its Cockpit finds out by itself, without the person opening Settings, that a newer build of it
   is on the Cockpit, and offers to install it with one tap.
 - The offer is small and easy to ignore: one banner, dismissed per build, never a dialog and never an error on screen
-  when the Cockpit can't be reached.
+  when the Cockpit can't be reached. Changed December 29 (story 104): an app whose builds are tested first may also let
+  iOS's own install question open by itself, once per build. Off by default.
+- Nothing is offered or asked while the app is busy (story 103).
 - One line to adopt, in every app, on every platform the app builds for.
 
 ## Non-goals

@@ -478,6 +478,79 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **When:** the Cockpit lists a newer build (story 036's rule) that I haven't dismissed and that wasn't announced before
 - **Then:** one local notification, "Build N of <app> is ready"; tapping it opens the app, where the banner offers it; the same build is never announced twice
 
+### User Story 103:
+
+- **Summary:** An app says when it is busy, and no update offers, asks or installs then
+- **From:** apps that install their own updates; bead bug-4wqy
+- **Status:**
+  - `BugKitBusy`, `BugKitBusyMark` and `.bugKitBusy(_:)`; the banner, Updates and the background notification obey it; `NoteDictation` and the report dialog's note mark themselves. Verified on the host by `BusyTests`, `UpdateMonitorTests` and `NoteDictationTests`. On an iPhone simulator (iOS 27.3, 2026-12-29): the modifier in a real window, and a sample app whose draft hid the banner, turned Install in Updates off and gave both back. Still to do: a real call or recording, with the first app that marks one.
+
+#### Use Case:
+- **As someone** on a call, recording, timing something or halfway through writing
+- **I want** the app to keep its new version to itself until I am done
+- **so that** an update never costs me what I was doing
+
+#### Acceptance Criteria:
+- **Scenario:** Busy, then done
+- **Given:** the banner offers build N
+- **When:** a call, a recording or a timer starts, or something is written but not sent or not saved
+- **Then:** the banner goes; in Updates, Install and Install from Safari are off and a line says what it waits for, while an install error stays copyable; no notification is posted
+- **And when:** the last of them is over
+- **Then:** the banner is back
+
+- **Scenario:** What was busy goes away
+- **Given:** a screen or a model that marked itself busy
+- **When:** it is gone without saying so
+- **Then:** it no longer counts; a screen that is only covered by another still does
+
+- **Scenario:** BugKit's own work
+- **Given:** a dictation is on, or the report dialog holds a note that isn't logged yet
+- **Then:** the app is busy, without the app saying so
+
+### User Story 104:
+
+- **Summary:** iOS's install question opens by itself, once per build, when an idle app is opened
+- **From:** apps that install their own updates; bead bug-4wqy
+- **Status:**
+  - `BugKitUpdateMonitor.takeQuestion`, `BugKitOpening` and `.bugKitUpdates(asksOnOpen:)`, off by default. The rules are verified on the host by `UpdateMonitorTests`. On an iPhone simulator (iOS 27.3, 2026-12-29) a sample app opened the install link by itself once, not again after a relaunch, and not while a draft was written; brought back from the background once the draft was gone, it did. iOS took the link, but the simulator shows no install question. Still to do: iOS's own question on a real device, with the first app that turns it on.
+
+#### Use Case:
+- **As someone** whose builds are tested before I am offered them
+- **I want** iOS to ask me to install a new one when I open the app
+- **so that** updating is one tap and I needn't look for a button
+
+#### Acceptance Criteria:
+- **Scenario:** Off until the app turns it on
+- **Given:** an app that adopted story 036 and didn't turn this on
+- **Then:** the banner is all it shows
+
+- **Scenario:** Once per build
+- **Given:** the app turned it on, and the Cockpit serves a newer build
+- **When:** I launch the app, or bring it back from the background, and it isn't busy
+- **Then:** iOS's question opens by itself
+- **And when:** I tap Cancel
+- **Then:** the banner stays, and the question doesn't open by itself for that build again, also after a relaunch; a later build asks once
+
+- **Scenario:** Already answered
+- **Given:** I closed the build's banner, or tapped Install
+- **Then:** the question doesn't open by itself for that build
+
+- **Scenario:** Busy when opened
+- **Given:** the app is busy (story 103) when I open it
+- **Then:** no question, also not when it stops being busy; the next time I open it idle, it asks
+
+- **Scenario:** Another window (iPad)
+- **Given:** one window is in use
+- **When:** a second one opens, goes to the background or comes back
+- **Then:** no question: only launching the app, or bringing it back after the whole app was in the background, opens it
+
+- **Scenario:** Never late, never about a build taken back
+- **Given:** the Cockpit answers more than 10 seconds after I opened the app, or can't be reached
+- **Then:** no question now; it waits for an opening with an answer from the last 30 minutes
+
+- **Scenario:** iOS refuses the link
+- **Then:** the copyable error of story 036 shows under the banner, and Safari doesn't open by itself
+
 ### User Story 038:
 
 - **Summary:** Every app's main is published to the Cockpit after its merges, so an installed build can offer it
