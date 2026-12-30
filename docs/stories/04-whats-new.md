@@ -653,6 +653,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** The app is busy
 - **Given:** any running copy of the app is busy (story 103)
 - **Then:** nothing is put in its place until a later pass finds every copy idle
+- **And if:** a copy starts a timer, a recording or other such work while the helper gets the swap ready
+- **Then:** the swap doesn't happen, and the build waits for a later pass
 - **And when:** the installed hotfix passes its round
 - **Then:** the helper clears the mark even while the app is busy and a newer build waits
 

@@ -37,10 +37,55 @@ def helper(tmp_path_factory):
     return out
 
 
-def make_app(path: Path, number: str, bundle: str = APP, entitlement: str = "com.apple.security.app-sandbox") -> Path:
+@pytest.fixture(scope="session")
+def late(tmp_path_factory):
+    """A program that stays open, for the app, and a library that starts the app's work at a moment inside the helper's
+    run. The library only wraps two calls the helper makes, so the helper itself has no part for this."""
+    folder = tmp_path_factory.mktemp("late")
+    (folder / "stays-open.c").write_text("#include <unistd.h>\nint main(void) { return pause(); }\n")
+    (folder / "starts-work.c").write_text(r"""
+#include <notify.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void reached(const char *moment) {
+  static int token;
+  if (token || strcmp(moment, getenv("WORK_STARTS"))) return;
+  notify_register_check(getenv("BUSY_SIGNAL"), &token);
+  notify_set_state(token, 1);
+}
+
+static int renames(const char *from, const char *to, unsigned int flags) {
+  int result = renamex_np(from, to, flags);
+  if (!strcmp(strrchr(to, '/'), "/next")) reached("build beside the app");
+  return result;
+}
+
+// launchd is among the last processes macOS lists, so the app has been asked by then. The helper asks everyone before
+// the download and again before the swap.
+static uint32_t asks(const char *name, int *token) {
+  static int launchd;
+  if (strstr(name, ".1.bugkit.busy") && ++launchd == 2) reached("others being asked");
+  return notify_register_check(name, token);
+}
+
+__attribute__((used, section("__DATA,__interpose"))) static const struct { const void *mine, *theirs; } calls[] = {
+  {renames, renamex_np}, {asks, notify_register_check}};
+""")
+    program, library = folder / "stays-open", folder / "starts-work.dylib"
+    subprocess.run(["xcrun", "clang", str(folder / "stays-open.c"), "-o", str(program)], check=True, timeout=60)
+    subprocess.run(["xcrun", "clang", "-dynamiclib", str(folder / "starts-work.c"), "-o", str(library)], check=True,
+                   timeout=60)
+    return program, library
+
+
+def make_app(path: Path, number: str, bundle: str = APP, entitlement: str = "com.apple.security.app-sandbox",
+             program: Path = Path("/usr/bin/true")) -> Path:
     (path / "Contents/MacOS").mkdir(parents=True)
     (path / "Contents/Resources").mkdir()
-    shutil.copy("/usr/bin/true", path / "Contents/MacOS/Kitchen")
+    shutil.copy(program, path / "Contents/MacOS/Kitchen")
     (path / "Contents/Resources/recipes.txt").write_text(f"recipes of {number}\n")
     (path / "Contents/Info.plist").write_bytes(plistlib.dumps({
         "CFBundleIdentifier": bundle, "CFBundleExecutable": "Kitchen", "CFBundlePackageType": "APPL",
@@ -101,8 +146,8 @@ class Mac:
             {"name": "phone-only", "bundle": "com.example.phone"},
             {"name": "kitchen", "bundle": bundle, "mac": {"app": str(self.app)}}]}))
 
-    def install(self, build: str):
-        make_app(self.app, build)
+    def install(self, build: str, **options):
+        make_app(self.app, build, **options)
 
     def offer(self, build: str, state: str = "released", app: Path | None = None, **row):
         """The Cockpit's newest row, as its docs/builds-contract.md shows a Mac build."""
@@ -135,11 +180,14 @@ def mac(tmp_path, helper):
     mac.server.shutdown()
 
 
+def busy_signal(bundle: str, pid: int) -> str:
+    return f"user.uid.{os.getuid()}.{bundle}.{pid}.bugkit.busy"
+
+
 def busy(bundle: str):
     """What a running app that is busy tells macOS; released when the token is."""
     lib, token = ctypes.CDLL(None), ctypes.c_int()
-    name = f"user.uid.{os.getuid()}.{bundle}.{os.getpid()}.bugkit.busy"
-    assert lib.notify_register_check(name.encode(), ctypes.byref(token)) == 0
+    assert lib.notify_register_check(busy_signal(bundle, os.getpid()).encode(), ctypes.byref(token)) == 0
     assert lib.notify_set_state(token, ctypes.c_uint64(1)) == 0
 
     def done():
@@ -364,6 +412,29 @@ def test_an_app_that_gets_busy_during_the_download_is_left_alone(mac):
         done[0]()
     mac("run")
     assert mac.versions == ("5823", "5805") and len(mac.fetched()) == 1, "the package was kept for this pass"
+
+
+@pytest.mark.parametrize("moment", ["others being asked", "build beside the app"])
+def test_an_app_that_starts_work_just_before_the_swap_is_left_alone(mac, late, moment):
+    """No app's file is replaced under a countdown or a recording that has begun (story 107, "The app is busy"). The
+    second build comes while the app still runs from the shelf, not restarted since the first."""
+    program, library = late
+    mac.install("5805", program=program)
+    with subprocess.Popen([str(mac.app / "Contents/MacOS/Kitchen")]) as kitchen:
+        try:
+            for build, before in [("5823", ("5805", None)), ("5831", ("5823", "5805"))]:
+                mac.offer(build)
+                out = mac("run", DYLD_INSERT_LIBRARIES=str(library), WORK_STARTS=moment,
+                          BUSY_SIGNAL=busy_signal(APP, kitchen.pid))
+                assert f"build {build} waits: the app is busy" in out.stdout, out.stdout + out.stderr
+                assert mac.versions == before
+                assert not (mac.shelf / "next").exists() and not (mac.shelf / "staged").exists()
+                # The work ends with that run of the helper, so the next one finds the app idle.
+                mac("run", UPDATE_RUNNING=str(mac.shelf / "previous"))
+                assert mac.versions == (build, before[0])
+        finally:
+            kitchen.kill()
+    assert len(mac.fetched()) == 2, "each package was kept for the pass after"
 
 
 @pytest.mark.parametrize("command", ["back", "run"])

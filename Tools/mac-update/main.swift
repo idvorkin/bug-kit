@@ -52,9 +52,12 @@ struct Outcome {
   let line: String
 }
 
+/// Whether any copy is busy. Asking every process takes about 0.1 s, in which a copy already asked can start a
+/// recording, so the app's own copies are asked again at the end.
 func isBusy(_ home: Home) -> Bool {
-  guard let pids = try? runningPIDs() else { return true }
-  return pids.contains { MacBusyState(bundleID: home.bundleID, pid: $0)?.isBusy ?? true }
+  func busy(_ pid: pid_t) -> Bool { MacBusyState(bundleID: home.bundleID, pid: pid)?.isBusy ?? true }
+  guard let all = try? runningPIDs(), !all.contains(where: busy), let copies = try? home.copies() else { return true }
+  return copies.contains(where: busy)
 }
 
 /// `dry`: only says what it would do.
@@ -103,6 +106,7 @@ func update(_ app: Listed, from cockpit: Cockpit, dry: Bool) async throws -> Out
       guard Home.number(copy) == number else {
         throw Stop(why: "the package holds \(Home.label(copy)), not build \(number)")
       }
+    } lastLook: {
       if isBusy(home) { throw Busy() }
     }
   } catch is Busy {
