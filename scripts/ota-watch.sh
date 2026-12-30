@@ -19,7 +19,7 @@
 #                  Not for an app with a test round: its packages go straight to the Cockpit
 #
 # Environment: OTA_WATCH_POLL (seconds between passes, 60), OTA_WATCH_QUIET (seconds main must be unchanged before
-# building, 600), OTA_WATCH_QUIET_MAX (seconds it waits for that at most, 1800), OTA_WATCH_MAX_LOAD (60),
+# building, 600; it waits for that 30 minutes at most), OTA_WATCH_MAX_LOAD (60),
 # OTA_WATCH_STATE (~/tmp/agent/ota-watch: per app, the last built or failed commit and the worktree), OTA_WATCH_NOW
 # (seconds since the epoch, tests only); for the test rounds, test-rounds.py --help.
 #
@@ -48,7 +48,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ ${#repos[@]} -gt 0 ] || { echo "ota-watch: name at least one app checkout (--help)" >&2; exit 64; }
-poll=${OTA_WATCH_POLL:-60} quiet=${OTA_WATCH_QUIET:-600} quiet_max=${OTA_WATCH_QUIET_MAX:-1800} max_load=${OTA_WATCH_MAX_LOAD:-60}
+poll=${OTA_WATCH_POLL:-60} quiet=${OTA_WATCH_QUIET:-600} quiet_max=1800 max_load=${OTA_WATCH_MAX_LOAD:-60}
 state=${OTA_WATCH_STATE:-$HOME/tmp/agent/ota-watch}
 log=${OTA_UPLOAD_LOG:-$HOME/tmp/agent/notes/ota-uploads.log}
 if [ -n "$send_thread" ]; then
@@ -189,7 +189,7 @@ waiting_send() {
 }
 
 discover() { # <checkout>
-  local repo name dir head when last wt since recipes
+  local repo name dir head when last wt since
   local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
   repo=$(cd "$1" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || repo=""
   name=$(basename -- "${repo:-$1}") dir=$state/$name
@@ -238,8 +238,9 @@ discover() { # <checkout>
   git -C "$wt" checkout -q --detach -f "$head" && git -C "$wt" clean -fdq ||
     { state_is "checkout $head" "can't check out ${head:0:8}"; return; }
   # Unknown recipes are a failure, not "no round": that would offer an untested build.
-  recipes=$(cd "$wt" && just --summary 2>"$dir/ota.log") || { record_failed 1; return; }
-  if [[ " $recipes " = *" test-release "* ]]; then
+  (cd "$wt" && just --summary) >/dev/null 2>"$dir/ota.log" || { record_failed 1; return; }
+  # --show, because --summary leaves out a [private] recipe.
+  if (cd "$wt" && just --show test-release) >/dev/null 2>&1; then
     if ! rounds ready 2>"$dir/ota.log"; then
       state_is "no-cockpit" "it has a test-release recipe, so its build must be held, and this machine can't: $(tail -1 "$dir/ota.log")"
       return
@@ -303,8 +304,8 @@ record_failed() { # <exit code>
 # The build of an app with a test round, and the round beside it.
 held() {
   # An ota-build.sh from before OTA_HOLD would publish by itself. That host can't exist (RFC 2606), so its copy fails
-  # and it names the finished package, as for any upload that failed.
-  build -u OTA_SEND_THREAD OTA_HOLD=1 OTA_HOST=held.invalid OTA_DIR=held
+  # and it names the finished package, as for any upload that failed. held/larry does the same for a thread.
+  build -u OTA_SEND_THREAD PATH="$kit/held:$PATH" OTA_HOLD=1 OTA_HOST=held.invalid OTA_DIR=held
   rc=$?
   if [ "$rc" = 0 ] || [ "$rc" = 75 ]; then
     rounds built "$name" "$head" "$wt" "$dir/ota.log" "$rc" 2>>"$dir/ota.log"

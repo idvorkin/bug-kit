@@ -42,7 +42,7 @@ def setup(tmp_path: Path):
     bin_dir.mkdir()
     # A fake `just`: records where it ran and at which commit, exits with $FAKE_RC.
     (bin_dir / "just").write_text(
-        '#!/bin/bash\n[ "$1" = --summary ] && { echo ota; exit 0; }\n'
+        '#!/bin/bash\n[ "$1" = --summary ] && { echo ota; exit 0; }\n[ "$1" = --show ] && exit 1\n'
         'echo "$PWD $(git rev-parse HEAD) $*" >> "$JUST_LOG"\nexit "${FAKE_RC:-0}"\n')
     (bin_dir / "just").chmod(0o755)
     env = {
@@ -99,7 +99,7 @@ def test_merges_that_never_pause_are_built_after_30_minutes(tmp_path):
                         "--amend", "--no-edit", "--allow-empty"], env={**os.environ, "GIT_COMMITTER_DATE": f"{when} +0000"}, check=True)
         git(seed, "push", "-q", "origin", "main")
         assert builds(tmp_path) == [], f"built after {minute} minutes"
-        watch(app, env, now=when + 1)
+        watch(app, {**env, "OTA_WATCH_QUIET_MAX": "7200"}, now=when + 1)
     [line] = builds(tmp_path)
     assert line.split(" ")[1] == git(seed, "rev-parse", "HEAD")
 
@@ -185,6 +185,8 @@ FAKE_JUST = r"""#!/usr/bin/env python3
 import os, plistlib, subprocess, sys, zipfile
 if sys.argv[1:] == ["--summary"]:
     sys.exit(print("ota"))
+if sys.argv[1] == "--show":
+    sys.exit(1)
 head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 with open(os.environ["JUST_LOG"], "a") as f:
     f.write(f"{os.getcwd()} {head} {' '.join(sys.argv[1:])}\n")
@@ -415,7 +417,7 @@ def test_the_watcher_reads_the_real_ota_builds_words(waits, thread):
     _, _, env, _ = ota_setup(waits.tmp / "real")
     key = waits.tmp / "real" / "secrets" / "AuthKey_TEST.p8"
     just = waits.tmp / "bin" / "just"
-    just.write_text(f'#!/bin/bash\n[ "$1" = --summary ] && {{ echo ota; exit 0; }}\necho "$PWD $(git rev-parse HEAD) $*" >> "$JUST_LOG"\n'
+    just.write_text(f'#!/bin/bash\n[ "$1" = --summary ] && {{ echo ota; exit 0; }}\n[ "$1" = --show ] && exit 1\necho "$PWD $(git rev-parse HEAD) $*" >> "$JUST_LOG"\n'
                     f'export PATH="{waits.tmp}/bin:{waits.tmp}/real/bin:$PATH"\n'
                     f'export ASC_KEY_ID=K ASC_ISSUER_ID=I ASC_KEY_PATH="{key}"\n'
                     f'exec /bin/bash "{SCRIPT.parent}/ota-build.sh" --project D.xcodeproj --scheme Demo --name demo\n')

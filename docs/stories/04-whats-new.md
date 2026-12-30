@@ -687,7 +687,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** A build that fails
 - **Then:** it is never offered, and one notice names what failed and where the log is
 - **And given:** it was already out as a hotfix
-- **Then:** the notice says that it was taken off the builds page and how to go back
+- **Then:** one notice for each package that was out says at once that it was taken off the builds page and how to go back
 
 - **Scenario:** Merges during a round
 - **Given:** a round runs
@@ -706,11 +706,11 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** A shaky test
 - **Given:** a test passed only when tried again, or could not run
-- **Then:** the build is released, and one notice names the test
+- **Then:** the build is released if nothing else failed, and one notice names the test
 
 - **Scenario:** Nothing can slip out untested
-- **Given:** an app pins an older `ota-build.sh`, or the machine has no Cockpit token
-- **Then:** the older one publishes nothing by itself, and without a token nothing is built
+- **Given:** an app pins an older `ota-build.sh`, also with a thread in its own recipe, or its `test-release` is private, or the machine has no Cockpit token
+- **Then:** the older one publishes nothing by itself, a private recipe counts like any other, and without a token nothing is built
 
 ### User Story 038:
 
