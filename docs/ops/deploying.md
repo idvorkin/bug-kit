@@ -80,8 +80,8 @@ stale. In `~/tmp/agent/locks`, unless named otherwise:
 | `xcode-signing.lock` | `signing-guard.sh`, during a build that would use Xcode's Apple ID: `-allowProvisioningUpdates` without a usable key; also with `BUGKIT_SIGN_ALONE=1`, since an app's older recipe holds only this one | such builds were never tried side by side, and one can cost the account ([signing.md](signing.md#no-provisioning-builds-while-the-mac-is-locked)) |
 | `signing-alone.lock` | `signing-guard.sh` and `ota-build.sh`: shared by every signing build, held alone with `BUGKIT_SIGN_ALONE=1` | adding a device or a capability beside another signing build was not tried |
 | `<derived data>/bugkit-build.lock` | `deploy-all.sh`, `ota-build.sh` and `build-cloudkit-reader.py`, for the whole run | two builds in one folder stop with Xcode's "database is locked" |
-| `install-<bundle-id>.lock` | an install recipe and `deploy-all.sh`, from generation to launch | an older build of the app, also one from another worktree, never lands last |
-| `device-<udid>.lock` | the same two, around each `devicectl device install` | one install at a time on a device; `<udid>` is its hardware UDID, as in `-destination id=` |
+| `install-<bundle-id>.lock` | an install recipe and `deploy-all.sh`, from generation to launch; `bugkit-device-update.py`, for its install | an older build of the app, also one from another worktree, never lands last |
+| `device-<udid>.lock` | the same three, around each `devicectl device install` | one install at a time on a device; `<udid>` is its hardware UDID, as in `-destination id=` |
 
 - **An app's recipe never takes `xcode-signing.lock`.** The guard knows whether the build has the key. A recipe that still
   wraps the guard in it works, but holds back every build without the key, and waits for them.
@@ -350,6 +350,47 @@ scripts/mac-update.sh unschedule
   one. The schedule runs the signed program and never signs. Run `schedule` again after an update of BugKit.
 - **Log:** `~/Library/Logs/bugkit-mac-update.log`, one line when an app's outcome changes. Exit codes are in the
   script's header; 77 means macOS refused the change, so stop and ask the person.
+
+## iPhone and iPad with no tap: `bugkit-device-update.py`
+
+Story 109. One Mac installs the newest released build or hotfix of each listed app on every paired iPhone and iPad it can
+reach. In `~/.config/bug-kit/apps.json`, `cockpit` at the top is the Cockpit's https address, and an app with
+`"auto_install": true` is listed.
+
+```sh
+scripts/bugkit-device-update.py check          # fetch the packages and say what it would install; installs nothing
+scripts/bugkit-device-update.py run            # one pass over the listed apps and the devices
+scripts/bugkit-device-update.py schedule       # every 5 minutes from now on, with launchd
+scripts/bugkit-device-update.py unschedule
+```
+
+- **List an app only when it marks its calls, recordings, timers and unsaved work**
+  ([busy](../integration.md#say-when-the-app-is-busy)). One that marks nothing looks idle as soon as it is off screen.
+- **What it takes:** from `/builds/index.json?bundle=…&platform=ios`, the highest clean build of main that is `released`
+  or a `hotfix`, when its number is higher than the installed one's. The package must have the announced checksum, app and
+  number, come from the Cockpit's own address, and list the device in its profile.
+- **When it installs:** the app is not running, or it is off screen and says that it isn't busy. The app says so in a file
+  in its own folder ([what it holds](../report-format.md#running-state)), which the script reads with `devicectl`. A running app
+  whose file is missing, unreadable or from another launch or build is left alone. So an app's first build with this BugKit
+  arrives only while the app is closed, or by hand.
+- **Parts of the app** that run by themselves, such as a keyboard or a share sheet, hold an install too. Widgets don't.
+- **Opened during the copy:** the script looks again every second or so while the build is copied, and stops the copy when
+  the app comes on screen or becomes busy, or when the device doesn't answer (10 s for each question). The next pass tries
+  again. An app opened in the last seconds before iOS swaps it can still be closed once: a look takes that long.
+- **It never opens, quits or deletes the app,** and a first install is by hand. iOS ends an app that was off screen when
+  it is replaced; it opens as usual.
+- **Going back:** install the older build from the builds page. The script leaves it there until a build newer than the
+  one that was left is released.
+- **Not reachable:** a device that is away, or that nobody unlocked for a while (`devicectl` error 10003), is asked again at
+  the next pass. A locked one that was unlocked recently takes the build.
+- **After a failed install** of a build it tries that build again after an hour, so a device that refuses it doesn't get a
+  large copy on every pass.
+- **Locks:** it takes the app's `install-<bundle-id>.lock` and the device's lock, as `deploy-all.sh` does, but doesn't wait for
+  them: the next pass tries again.
+- **Log:** `~/Library/Logs/bugkit-device-update.log`, one line when what it says about an app or a device changes. Its
+  memory and the package being installed are in `~/Library/Application Support/BugKit device updates`.
+- **Schedule it from the main checkout.** launchd runs the script where it lies, so an update of that checkout is in use at
+  the next pass.
 
 ## Destination errors
 

@@ -151,6 +151,9 @@
         copySessionLog: options.copySessionLog, writeReportJSON: options.writeReportJSON, delivery: delivery)
       dismissWatcher.onDismiss = { [weak self] in self?.dismissedBySwipe() }
       BugProblemFiler.current = BugProblemFiler { [weak self] problem in await self?.autoReport(problem: problem) }
+      #if !targetEnvironment(macCatalyst)
+        BugKitRunningState.start()
+      #endif
     }
 
     /// Captures the screen first, then presents the dialog from the topmost view controller, so it opens over any

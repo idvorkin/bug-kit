@@ -722,6 +722,50 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **And given:** a clean build of main was installed over a cable
 - **Then:** it isn't copied to the builds page; a build of a branch or of uncommitted changes still is, marked as such
 
+### User Story 109:
+
+- **Summary:** A tested build installs itself on my iPhone and iPad at home, with no tap, while I don't use the app
+- **From:** apps that install their own updates; bead bug-wt86
+- **Status:**
+  - `BugKitRunningState`, kept by `BugReporter`, and `scripts/bugkit-device-update.py`. Verified on the host by `RunningStateTests` and, with a stand-in for `devicectl` whose answers are shaped like a real iPhone's, by `scripts/tests/test_device_update.py`. In a simulator a sample app's file was right on screen, off screen and with a recording marked off screen. Still to do: reading that file from a real device, and a real install on an iPhone and an iPad.
+
+#### Use Case:
+- **As someone** with the same apps on an iPhone and an iPad
+- **I want** the Mac at home to put each build that passed its tests on both
+- **so that** I use the newest one without a tap, and never lose a call, a recording or a sentence to it
+
+#### Acceptance Criteria:
+- **Scenario:** A released build
+- **Given:** the Cockpit offers a build that passed its test round, or a hotfix, with a higher number than the installed one
+- **When:** the Mac's next pass comes, the device is paired and in reach, and the app is closed
+- **Then:** the build is installed; the app isn't opened
+
+- **Scenario:** The app runs
+- **Given:** the app is on screen, or it is off screen and busy (story 103), or it doesn't say
+- **Then:** nothing is installed; each later pass tries again
+- **And given:** it is off screen and says that it isn't busy
+- **Then:** the build is installed
+
+- **Scenario:** Opened while the build is copied
+- **Then:** the copy is stopped, the app goes on, and a later pass tries again; opened in the copy's last seconds, the app can still be closed once
+- **And given:** the device stops answering during the copy, so nobody knows whether the app was opened
+- **Then:** the copy is stopped too, and a later pass tries again
+
+- **Scenario:** A keyboard or a share sheet of the app is in use
+- **Then:** the build waits; a widget on the Home Screen doesn't hold it
+
+- **Scenario:** Out of reach
+- **Given:** a device is away, or hasn't been unlocked for a while
+- **Then:** the other devices get the build, and this one at a later pass
+
+- **Scenario:** An older build put back
+- **Given:** I installed an older build over the one that was there
+- **Then:** the one I left isn't installed again; a newer one is
+
+- **Scenario:** What it refuses
+- **Given:** a build that didn't pass its round and is no hotfix, with a lower number, of another app, with another checksum or from another address, or not made for this device
+- **Then:** nothing changes, and the log says why
+
 ### User Story 038:
 
 - **Summary:** Every app's main is published to the Cockpit after its merges, so an installed build can offer it
