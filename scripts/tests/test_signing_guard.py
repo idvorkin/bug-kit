@@ -76,7 +76,7 @@ sys.exit(int(os.environ.get('GUARD_TEST_EXIT', '0')))
     return env
 
 
-# Ends a test that hangs, and measures nothing: one lsof takes seven seconds on a Mac busy with other builds.
+# Ends a test that hangs, and measures nothing: starting a program takes a second or more on a Mac busy with other builds.
 HANGS = 60
 
 

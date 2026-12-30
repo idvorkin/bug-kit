@@ -2,6 +2,7 @@
 serves its contract's rows, with small signed bundles in a scratch Applications. Nothing here reads or changes
 /Applications, a keychain or what macOS has registered."""
 
+import contextlib
 import ctypes
 import fcntl
 import functools
@@ -12,6 +13,7 @@ import os
 import plistlib
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -521,8 +523,13 @@ def test_two_runs_build_the_helper_one_after_the_other_beside_a_signing_build(tm
     with (home / "tmp/agent/locks/xcode-signing.lock").open("w") as signing:
         fcntl.flock(signing, fcntl.LOCK_EX)
         runs = [subprocess.Popen(["/bin/bash", str(SCRIPT), "schedule"], env=env, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True) for _ in range(2)]
-        for run in runs:
-            out = run.communicate(timeout=30)[0]
-            assert "couldn't be built" not in out, out
+                                 stderr=subprocess.STDOUT, text=True, start_new_session=True) for _ in range(2)]
+        try:
+            for run in runs:
+                out = run.communicate(timeout=60)[0]
+                assert "couldn't be built" not in out, out
+        finally:
+            for run in runs:  # without the folder's lock both compiles wait for ever, and outlive the test
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(run.pid, signal.SIGKILL)
     assert log.read_text().splitlines() == ["compiling", "signed"]  # the second run found the helper built
