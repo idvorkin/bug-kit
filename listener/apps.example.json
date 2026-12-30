@@ -1,5 +1,6 @@
 {
   "poll_seconds": 300,
+  "cockpit": "https://cockpit.example.com",
   "ota": {
     "host": "developer@builds-host",
     "dir": "cockpit-data/builds"
@@ -13,6 +14,9 @@
       "pull_extra": [
         "Documents/Inbox/com.apple.watchconnectivity"
       ],
+      "mac": {
+        "app": "/Applications/Example.app"
+      },
       "tracker": {
         "kind": "github",
         "repo": "OWNER/example-app"

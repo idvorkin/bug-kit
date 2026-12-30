@@ -612,8 +612,9 @@ its `crashes` child to `CrashReports.install(folder:logger:)`. Updating does not
 reports from `~/Documents`. If an app previously used the old defaults, retain an explicit old root while
 draining it, or move its owned evidence deliberately before switching all three writers together.
 
-The What's new views remain available to Mac apps. Their Mac dismissal state uses explicit SwiftUI wrapper
-storage to avoid requiring the `@State` macro plugin that Command Line Tools-only SDKs do not ship.
+The What's new views, the Mac update banner and the busy mark are available to Mac apps. What compiles for native
+macOS keeps its state in explicit SwiftUI wrapper storage and has no `#Preview`: Command Line Tools-only SDKs do not
+ship the plugins that `@State` and `#Preview` need. Code native macOS never compiles may use both.
 `WhatsNewSeen` remains a Foundation API. CI builds and runs the CLT-only consumer in `Tools/CLTConsumer`.
 A desktop-only GUI test presses the Mac row's ✕ and checks the row disappears and stays hidden; headless CI
 skips it, so run it on a logged-in Mac with `BUGKIT_GUI_TESTS=1 swift test --filter WhatsNewMacDismissTests`.
@@ -1195,11 +1196,11 @@ hides that build (by commit) for good; a later build shows again.
   (never filed automatically) with *Install from Safari* (`open_builds_page`). An app that sets its own `openURL`
   action above the root view must pass `itms-services` links to the system.
 - It compiles on every platform and does nothing off the iPhone and iPad (Mac Catalyst included), so the line needs no
-  `#if`.
+  `#if`. A Mac app has [an update of its own](#mac-apps-that-update-themselves).
 
 #### Say when the app is busy
 
-Story 103. A call, a recording, a timer, something unsent or something unsaved: mark it, and BugKit neither offers an
+Story 103. Mark a call, a recording, a timer, something unsent or something unsaved. On iOS, BugKit neither offers an
 install nor asks about one until it is over. The banner goes away and comes back, *Install* in Updates is off (as is
 *Install from Safari* under an install error, which stays copyable) and says what it waits for, and no notification is
 posted. An app that marks nothing is never busy, except for what BugKit marks itself: a dictation (`NoteDictation`) and
@@ -1217,7 +1218,9 @@ func callEnded() { busy.set(nil) }
 
 `BugKitBusy.shared` answers for anything else that would interrupt: `isBusy`, `reasons` (`call`, `recording`, `timer`,
 `unsent`, `unsaved`) and the `BugKitBusy.changed` notification, posted on the main thread. It knows this process only
-and is not written anywhere. Host tests: `BusyTests`; the modifier in a real window: the simulator run of
+and is not written to disk. On a Mac, each running copy with a [Mac updater](#mac-apps-that-update-themselves)
+reports its own busy state to the helper by user, bundle ID and process ID. The signal carries no reason.
+Host tests: `BusyTests`; the modifier in a real window: the simulator run of
 `scripts/test-ios-diagnostics.sh`.
 
 #### iOS's install question by itself, once per build
@@ -1263,6 +1266,52 @@ The first time the app goes to the background it asks to notify and asks iOS for
 
 `BugKitUpdateMonitor` and `BugKitUpdates.offer(running:index:)` are the same logic without the view. Host tests:
 `UpdateMonitorTests`.
+
+### Mac apps that update themselves
+
+Stories 105 to 107, for native and Mac Catalyst apps. Two halves:
+
+- **A helper on each Mac** (`scripts/mac-update.sh`) checks the newest eligible build and puts it in the app's
+  place in Applications while the old one runs. It works for sandboxed apps too, which can't replace themselves. Setting
+  it up, going back and what it refuses: [Mac apps](ops/deploying.md#mac-apps-mac-updatesh).
+- **The app** checks the bundle on disk every minute and when it comes to the front. For a newer build it shows
+  *Build N is ready* with *What's new* and *Restart to update*. A hotfix adds *not fully tested*. Closing the banner
+  hides it for that build, while the menu item stays. The app can restart itself after 10 minutes of Mac inactivity
+  if it is idle and can restore its windows. A rollback offers a manual restart.
+
+```swift
+@main struct ExampleApp: App {
+  @StateObject private var updater = BugKitMacUpdater(logger: log.logger, options: updateOptions)
+
+  var body: some Scene {
+    WindowGroup {
+      ContentView().bugKitMacUpdates(updater)
+    }
+    .commands {
+      CommandGroup(after: .appInfo) { BugKitMacUpdateMenuItem(updater) }
+    }
+  }
+}
+```
+
+Before an app turns it on:
+
+- **Mark what must not be interrupted** with `.bugKitBusy(_:)` or a `BugKitBusyMark`. While [busy](#say-when-the-app-is-busy),
+  the app keeps the banner and blocks both automatic and manual restarts. A press shows what it waits for.
+- **Write what isn't on disk yet in `options.save`.** It is called before the new copy opens and again before this one
+  quits. What can't be written is marked busy instead.
+- **Name the open screens in `options.open`** ("Chat", "Settings"). Any of them holds a restart by itself; a pressed one
+  asks before it loses them, except those in `options.nothingToLose`.
+- **Stamp the build number and the commit** ([the rule](#updates)). Without a number nothing is ever "newer".
+
+Create the updater at launch. It reports busy work and starts watching even without a window. The modifier and the types exist in Mac builds
+only, so a root view shared with iOS wraps the line in `#if targetEnvironment(macCatalyst)`. Outside Applications the
+updater does nothing, so a copy run from Xcode or a test never restarts; `options.hook`
+(`BugKitMacUpdate.Hook.allowed`) lets a debug copy with another bundle id try it on its own bundle.
+
+See the [Mac update records](report-format.md#mac-update-records) for the session log fields.
+CI compiles this snippet from `Tests/Adoption/MacUpdateAdoption.swift`; host tests:
+`MacUpdateTests`.
 
 ### A Keychain item of your own (`BugKitKeychain`)
 
