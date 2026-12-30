@@ -24,7 +24,7 @@ import Testing
         .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
     }
     let of = { (type: String) in lines().filter { $0["type"] as? String == type } }
-    // Wait for both lines, not a fixed time: a busy CI runner can hold a utility-QoS timer for longer (bug-ej9).
+    // Wait for both lines, not a fixed time: a busy CI runner can be late with them (bug-ej9).
     let deadline = ContinuousClock.now + .seconds(10)
     while of("with_memory").isEmpty || of("without_memory").isEmpty, ContinuousClock.now < deadline {
       try await Task.sleep(for: .milliseconds(50))

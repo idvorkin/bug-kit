@@ -272,8 +272,23 @@ private final class Events: @unchecked Sendable {
     return ((try? String(contentsOf: log.url, encoding: .utf8)) ?? "").components(separatedBy: "\"type\":\"status\"")
       .count - 1
   }
-  // Wait for the lines, not a fixed time: a busy CI runner can hold a utility-QoS timer for longer (bug-ej9).
+  // Wait for the lines, not a fixed time: a busy CI runner can be late with them (bug-ej9).
   let deadline = ContinuousClock.now + .seconds(10)
   while statuses() < 2, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
   #expect(statuses() >= 2)
+}
+
+// bug-tw61: on the shared pool ("com.apple.root.utility-qos") a line waits until the cores are free, so an app that is
+// stuck or busy (story 012) logs none. Which queue it runs on says so without having to keep every core busy here.
+@Test func theStatusLineDoesNotWaitForTheSharedPool() async throws {
+  let docs = try tempDir()
+  defer { try? FileManager.default.removeItem(at: docs) }
+  let log = SessionLog(prefix: "app", documents: docs)
+  let queues = AsyncStream<String>.makeStream()
+  log.status(every: 0.05) {
+    queues.continuation.yield(String(cString: __dispatch_queue_get_label(nil)))
+    return [:]
+  }
+  let queue = try #require(await queues.stream.first { _ in true })
+  #expect(queue == "bugkit.session-log.status")
 }

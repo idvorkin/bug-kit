@@ -192,6 +192,8 @@ public struct DictationJoin: Equatable, Sendable {
     private let finishCap: Duration
     /// How long the microphone may give no audio before the screen says so, and before the start has failed.
     private let firstAudioWait: (notice: Duration, limit: Duration)
+    /// Waits out `firstAudioWait`'s times. Replaced in tests.
+    private let sleep: @MainActor @Sendable (Duration) async throws -> Void
     /// Returns once the screen shows what was last published.
     private let drawn: @MainActor () async -> Void
     private var meter = DictationLevel()
@@ -216,7 +218,7 @@ public struct DictationJoin: Equatable, Sendable {
     /// failures are logged and keep the notice, and never become a `problem`.
     private var micTaken = false
     /// The audio session and route while no sound came, for the copied error; empty while the audio queue is held up.
-    private var silentState: [String: JSONValue] = [:]
+    private(set) var silentState: [String: JSONValue] = [:]
     private var typed = ""
     private var onText: (@MainActor @Sendable (String) -> Void)?
 
@@ -229,11 +231,14 @@ public struct DictationJoin: Equatable, Sendable {
       firstAudioWait: (notice: Duration, limit: Duration) = (
         .seconds(DictationSettling.firstAudioNotice), .seconds(DictationSettling.firstAudioLimit)
       ),
+      sleep: @escaping @MainActor @Sendable (Duration) async throws -> Void = {
+        try await Task.sleep(for: $0, clock: .suspending)
+      },
       audioQueue: DictationAudioQueue = .shared, drawn: @escaping @MainActor () async -> Void = {},
       busySignal: BugKitBusy = .shared
     ) {
       busyMark = BugKitBusyMark(in: busySignal)
-      self.finishCap = finishCap; self.firstAudioWait = firstAudioWait; self.drawn = drawn
+      self.finishCap = finishCap; self.firstAudioWait = firstAudioWait; self.sleep = sleep; self.drawn = drawn
       self.hostAcquireMicrophone = hostAcquireMicrophone; self.hostReleaseMicrophone = hostReleaseMicrophone
       self.logger = logger; self.factory = providerFactory; self.capture = capture
       self.permissions = permissions; self.defaults = defaults
@@ -489,11 +494,11 @@ public struct DictationJoin: Equatable, Sendable {
     /// gives none is said on screen, then ends as a failed start, also when a call to the system never returns.
     private func waitForAudio(_ generation: UUID, provider name: String) {
       let wait = firstAudioWait
-      waitTask = Task { [weak self] in
-        try? await Task.sleep(for: wait.notice, clock: .suspending)
+      waitTask = Task { [weak self, sleep] in
+        try? await sleep(wait.notice)
         guard !Task.isCancelled else { return }
         self?.saySilent(generation)
-        try? await Task.sleep(for: wait.limit - wait.notice, clock: .suspending)
+        try? await sleep(wait.limit - wait.notice)
         guard !Task.isCancelled else { return }
         self?.failSilent(generation, provider: name)
       }
