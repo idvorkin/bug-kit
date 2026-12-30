@@ -5,31 +5,34 @@
 # (docs/ops/deploying.md, "Which lock a build takes")
 SIGNING_LOCKS=$HOME/tmp/agent/locks
 
-# signing_lock <fd> <SH|EX> <what it waits for>: lock the open file <fd> and keep it until the caller closes it or ends.
+# signing_lock <fd> <SH|EX> <file> <what it waits for>: lock <file>, open as <fd>, until the caller closes it or ends.
 # 75 when it stayed busy for BUG_KIT_SIGNING_WAIT seconds (3600). perl, because lockf(1) takes no shared lock.
+# A lock the caller, or a process that started it, holds already counts as taken: a recipe that wraps the guard in
+# `lockf xcode-signing.lock`, and ota-build.sh, hold theirs, and waiting for it again would never end. That is asked only
+# once the lock is busy, since ps and lsof take seconds on a busy Mac.
 signing_lock() {
   perl -MFcntl=:flock -e '
-    my ($fd, $mode, $what, $wait) = @ARGV;
+    my ($fd, $mode, $file, $what, $wait) = @ARGV;
     $mode = $mode eq "SH" ? LOCK_SH : LOCK_EX;
     open(my $lock, "<&=", $fd) or die "signing_lock: $!\n";
     exit 0 if flock($lock, $mode | LOCK_NB);
+    my %parent = map { split } `ps -axo pid=,ppid=`;
+    my $caller = getppid;
+    my @line;
+    for (my $pid = $caller; $pid && $pid > 1; $pid = $parent{$pid}) { push @line, $pid; }
+    open(my $open, "-|", "lsof", "-w", "-a", "-p", join(",", @line), "-F", "pf", "--", $file) or die "signing_lock: $!\n";
+    my $pid = 0;
+    while (<$open>) {
+      $pid = $1 if /^p(\d+)/;
+      # The caller has the file open as <fd> only to ask for this lock.
+      exit 0 if /^f(\d+)/ && !($pid == $caller && $1 == $fd);
+    }
     print STDERR "waiting up to $wait s for $what\n";
-    $SIG{ALRM} = sub { print STDERR "gave up waiting for $what; nothing built\n"; exit 75 };
-    alarm $wait;
-    flock($lock, $mode) or die "signing_lock: $!\n";
-  ' "$1" "$2" "$3" "${BUG_KIT_SIGNING_WAIT:-3600}"
-}
-
-# signing_lock_inherited <file>: this process or one that started it has <file> open. A recipe that wraps the guard in
-# `lockf xcode-signing.lock`, and ota-build.sh, hold theirs already; waiting for it again would never end.
-signing_lock_inherited() {
-  local holders pid=$$
-  holders=" $(lsof -w -t -- "$1" 2>/dev/null | tr '\n' ' ') "
-  while [ "${pid:-0}" -gt 1 ]; do
-    case "$holders" in *" $pid "*) return 0 ;; esac
-    pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
-  done
-  return 1
+    # Asks again each second: an alarm that comes just before a blocking flock starts would be lost, and it never ends.
+    for (1 .. $wait) { sleep 1; exit 0 if flock($lock, $mode | LOCK_NB); }
+    print STDERR "gave up waiting for $what; nothing built\n";
+    exit 75;
+  ' "$1" "$2" "$3" "$4" "${BUG_KIT_SIGNING_WAIT:-3600}"
 }
 
 # signing_locks_take <1 when the build would use the Apple ID, else 0>: on descriptors 6 and 7, for this process to close.
@@ -39,15 +42,14 @@ signing_locks_take() {
   local alone=${BUGKIT_SIGN_ALONE:-0} first=$SIGNING_LOCKS/xcode-signing.lock second=$SIGNING_LOCKS/signing-alone.lock
   mkdir -p "$SIGNING_LOCKS" || return 1
   # A build that must be alone takes this one too: an app's older recipe holds only this.
-  if { [ "$1" = 1 ] || [ "$alone" != 0 ]; } && ! signing_lock_inherited "$first"; then
+  if [ "$1" = 1 ] || [ "$alone" != 0 ]; then
     exec 6<>"$first" || return 1
-    signing_lock 6 EX "the signing lock (a build without the key, or one that adds a device or a capability)" || return $?
+    signing_lock 6 EX "$first" "the signing lock (a build without the key, or one that adds a device or a capability)" || return $?
   fi
-  signing_lock_inherited "$second" && return 0
   exec 7<>"$second" || return 1
   if [ "$alone" != 0 ]; then
-    signing_lock 7 EX "the signing builds now running, to sign alone"
+    signing_lock 7 EX "$second" "the signing builds now running, to sign alone"
   else
-    signing_lock 7 SH "a build that adds a device or a capability"
+    signing_lock 7 SH "$second" "a build that adds a device or a capability"
   fi
 }
