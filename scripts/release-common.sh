@@ -19,13 +19,47 @@ release_commit_count() {
 # never offered as the newer one. No remote main known, or no checkout: "branch", the safe answer.
 release_channel() {
   local repo=$1 commit=$2 ref
-  [ -n "$repo" ] && [ -n "$commit" ] || { echo branch; return 0; }
+  [ -n "$repo" ] && [ -n "$commit" ] && ref=$(release_main_ref "$repo") &&
+    git -C "$repo" merge-base --is-ancestor "$commit" "$ref" 2>/dev/null || { echo branch; return 0; }
+  echo main
+}
+
+release_main_ref() {
+  local ref
   for ref in refs/remotes/origin/main refs/remotes/origin/HEAD; do
-    git -C "$repo" rev-parse --verify --quiet "$ref" >/dev/null 2>&1 || continue
-    if git -C "$repo" merge-base --is-ancestor "$commit" "$ref" 2>/dev/null; then echo main; else echo branch; fi
-    return 0
+    git -C "$1" rev-parse --verify --quiet "$ref" >/dev/null 2>&1 && echo "$ref" && return 0
   done
-  echo branch
+  return 1
+}
+
+# Whether the app in this folder has a full test round, a `test-release` recipe (story 108). 0: yes; 1: no; 2: can't
+# tell, with just's own words on stderr. --show, because --summary leaves out a [private] recipe; --summary before it,
+# because --show ends the same way for a justfile that can't be read.
+release_has_round() { # <folder>
+  (cd "$1" && just --summary) >/dev/null || return 2
+  (cd "$1" && just --show test-release) >/dev/null 2>&1 || return 1
+}
+
+# The same for the checkout's remote main, whatever the checkout itself is on by now. Just can import a file of any name
+# and silently skips a missing optional import, so take the whole tree out of the commit. No justfile at all is 1.
+release_main_has_round() { # <checkout>
+  local ref tmp rc
+  ref=$(release_main_ref "$1") && tmp=$(mktemp -d) || return 2
+  (
+    export GIT_INDEX_FILE=$tmp/index
+    cd "$1" && git read-tree "$ref" && mkdir "$tmp/tree" &&
+      git checkout-index -a --prefix="$tmp/tree/"
+  ) || { rm -rf "$tmp"; return 2; }
+  rc=1
+  if find "$tmp/tree" -maxdepth 1 \( -iname justfile -o -iname .justfile \) | grep -q .; then
+    (
+      unset JUST_JUSTFILE JUST_JUSTFILE_NAME JUST_WORKING_DIRECTORY
+      release_has_round "$tmp/tree"
+    )
+    rc=$?
+  fi
+  rm -rf "$tmp"
+  return "$rc"
 }
 
 release_commit_marker() {

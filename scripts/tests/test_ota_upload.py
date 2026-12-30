@@ -10,6 +10,19 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "ota-upload.sh"
 SHA = "89c1cabbf2217ce2abf1c3ff875a985fe502aa0c"
+# `just` as far as the script asks it, including optional imports in the selected justfile.
+JUST = r"""#!/bin/bash
+file=${JUST_JUSTFILE:-justfile}
+files=("$file")
+while IFS= read -r path; do
+    imported=$(dirname "$file")/$path
+    if [ -f "$imported" ]; then
+        files+=("$imported")
+    fi
+done < <(sed -n "s/^import? '\([^']*\)'$/\1/p" "$file")
+grep -q '^<<<<<<<' "${files[@]}" && { echo "error: Unknown start of token '<'" >&2; exit 1; }
+[ "$1" != --show ] || grep -q "^$2:" "${files[@]}"
+"""
 
 
 def setup(tmp_path: Path, info: dict, signed: bool = True):
@@ -28,7 +41,8 @@ def setup(tmp_path: Path, info: dict, signed: bool = True):
     (bin_dir / "scp").write_text(
         f'#!/bin/bash\nn=$#; src=${{@:n-1:1}}; dest=${{@:n:1}}\ncp "$src" "{remote}/${{dest#*:}}"\n'
     )
-    for f in ("ssh", "scp"):
+    (bin_dir / "just").write_text(JUST)
+    for f in ("ssh", "scp", "just"):
         (bin_dir / f).chmod(0o755)
     env = {
         **os.environ,
@@ -261,3 +275,105 @@ def test_without_a_repo_a_build_is_marked_branch(tmp_path):
     out = run(app, env)
     assert out.returncode == 0, out.stdout + out.stderr
     assert [p.name for p in builds.iterdir()] == ["demo-89c1cabb-branch.ipa"]
+
+
+# bug-0k4o (story 108): only a build that passed its app's full test round is offered, also after a cable install.
+
+OTA = "ota:\n    kit/ota-build.sh --name demo\n"
+ROUND = "\ntest-release:\n    scripts/full-round.sh\n"
+
+
+def commit_justfile(repo: Path, text: str) -> str:
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=test@localhost"]
+    (repo / "justfile").write_text(text)
+    subprocess.run([*git, "add", "justfile"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "justfile"], check=True)
+    return subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def merge(repo: Path):
+    subprocess.run(["git", "-C", str(repo), "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+
+
+def test_a_main_build_of_an_app_with_a_test_round_is_not_published(tmp_path):
+    repo, _ = make_repo(tmp_path, dirty=False)
+    head = commit_justfile(repo, OTA + ROUND)
+    merge(repo)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": head})
+    out = run(app, env, "--repo", str(repo), "--force")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert not list(builds.iterdir())
+    assert f"demo-{head[:8]}.ipa is not published" in (tmp_path / "ota.log").read_text()
+
+
+def test_a_main_build_from_before_the_app_got_its_test_round_is_not_published(tmp_path):
+    # The checkout is still on that older commit, so its own justfile has no such recipe.
+    repo, _ = make_repo(tmp_path, dirty=False)
+    before = commit_justfile(repo, OTA)
+    commit_justfile(repo, OTA + ROUND)
+    merge(repo)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--detach", before], check=True)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": before})
+    out = run(app, env, "--repo", str(repo))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert not list(builds.iterdir())
+
+
+def test_a_main_build_is_not_published_when_an_optional_import_defines_the_round(tmp_path):
+    repo, _ = make_repo(tmp_path, dirty=False)
+    (repo / "scripts").mkdir()
+    (repo / "scripts/release.recipes").write_text(ROUND)
+    subprocess.run(["git", "-C", str(repo), "add", "scripts/release.recipes"], check=True)
+    head = commit_justfile(repo, "import? 'scripts/release.recipes'\n" + OTA)
+    merge(repo)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": head})
+    out = run(app, env, "--repo", str(repo))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert not list(builds.iterdir())
+
+
+def test_an_inherited_justfile_cannot_hide_mains_test_round(tmp_path):
+    repo, _ = make_repo(tmp_path, dirty=False)
+    before = commit_justfile(repo, OTA)
+    commit_justfile(repo, OTA + ROUND)
+    merge(repo)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--detach", before], check=True)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": before})
+    env["JUST_JUSTFILE"] = str(repo / "justfile")
+    out = run(app, env, "--repo", str(repo))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert not list(builds.iterdir())
+
+
+def test_a_main_build_is_not_published_when_the_recipes_cannot_be_read(tmp_path):
+    repo, _ = make_repo(tmp_path, dirty=False)
+    head = commit_justfile(repo, f"<<<<<<< HEAD\n{OTA}=======\n{OTA}{ROUND}>>>>>>> round\n")
+    merge(repo)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": head})
+    out = run(app, env, "--repo", str(repo))
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert not list(builds.iterdir())
+    assert "error: Unknown start of token" in (tmp_path / "ota.log").read_text()
+
+
+def test_a_main_build_of_an_app_without_a_test_round_is_published(tmp_path):
+    repo, _ = make_repo(tmp_path, dirty=False)
+    head = commit_justfile(repo, OTA)
+    merge(repo)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": head})
+    out = run(app, env, "--repo", str(repo))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert [p.name for p in builds.iterdir()] == [f"demo-{head[:8]}.ipa"]
+
+
+@pytest.mark.parametrize("kind", ["dirty", "branch"])
+def test_a_build_that_is_never_offered_as_newer_is_published_beside_a_test_round(tmp_path, kind):
+    repo, _ = make_repo(tmp_path, dirty=False)
+    head = commit_justfile(repo, OTA + ROUND)
+    merge(repo)
+    if kind == "branch":
+        head = commit_justfile(repo, OTA + ROUND + "\nlint:\n    scripts/lint.sh\n")
+    app, builds, env = setup(tmp_path, {"BugKitCommit": head + ("-dirty" if kind == "dirty" else "")})
+    out = run(app, env, "--repo", str(repo))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert [p.name for p in builds.iterdir()] == [f"demo-{head[:8]}-{kind}.ipa"]

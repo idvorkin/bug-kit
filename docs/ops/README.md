@@ -22,7 +22,7 @@ Pulling and deployment use `~/.config/bug-kit/apps.json`, the listener's file. W
 - `scripts/pull-reports.sh [--check] [app]`, or `[--roles] --dest <folder> <app>`: pulls logs, reports and crash files from every device ([pulling-and-filing.md](pulling-and-filing.md)).
 - `scripts/inbox-monitor.sh [app]`: prints what the listener files as it lands, for an agent's Monitor ([pulling-and-filing.md](pulling-and-filing.md#watching-what-the-listener-filed)).
 - `scripts/deploy-all.sh <app> [--only …] [--register dev] [--watch] [--dry-run]`: builds once and installs on every device, beside other apps' builds.
-- `scripts/ota-upload.sh <App.app> --name <prefix> [--repo dir]`: publishes an installed bundle to the over-the-air builds folder; `deploy-all.sh` runs it after every install ([deploying.md](deploying.md)).
+- `scripts/ota-upload.sh <App.app> --name <prefix> [--repo dir]`: [over-the-air publication after a cable install](deploying.md#over-the-air-after-a-cable-install).
 - `scripts/ota-build.sh`: builds an app's committed HEAD and publishes it over the air; it and the other shared release scripts (signing key, build numbers) are in [deploying.md](deploying.md#over-the-air-without-an-install-ota-buildsh-and-the-shared-release-scripts).
 - `scripts/ota-watch.sh [--once] [--thread ID] [--send-thread ID] <app checkout>…`: publishes each app's main with its `just ota` after its merges, and sends an unconfirmed package again without building it again ([deploying.md](deploying.md#every-merge-on-builds-ota-watchsh)).
 - [Mac updates and rollback](deploying.md#mac-apps-mac-updatesh) with `scripts/mac-update.sh`.

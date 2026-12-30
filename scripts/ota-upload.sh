@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Publish a built, development-signed .app to the over-the-air builds folder (the Cockpit's /builds page), so the
-# page is never behind what was just installed on a device. It packages the very bundle the install used, so no
-# second build or signing runs. The page writes the install manifest itself from the ipa's Info.plist: only the ipa
-# goes. See docs/ops/deploying.md "Over the air".
+# Publish a built, development-signed .app to the over-the-air builds folder (the Cockpit's /builds page).
+# It packages the installed bundle without rebuilding or signing again. The page writes the install manifest
+# from the ipa's Info.plist: only the ipa goes. See docs/ops/deploying.md "Over the air after a cable install".
 #
 #   scripts/ota-upload.sh <App.app> --name <prefix> [--repo <checkout>] [--built-dirty 0|1] [--force] [--dry-run]
 #
@@ -24,8 +23,11 @@
 # it never passes for the clean commit. A clean build of a commit not on the repository's main (origin/main, from
 # --repo; without --repo, unknown) is published as <prefix>-<sha8>-branch.ipa, so it is never offered as newer than
 # main's (bug-e2b). Each run appends one line to ~/tmp/agent/notes/ota-uploads.log.
-# Exits: 0 published, already there, or nowhere configured; 64 usage; 66 not a signed device build; 69 no python3;
-# 75 the upload timed out; 1 the copy failed.
+# A clean build of main is not published when the app has a full test round, a `test-release` recipe in main's justfile
+# (story 108): ota-watch.sh sends main's builds held, and they are offered once their round passed.
+# Exits: 0 published, already there, nowhere configured, or left to the app's test round; 64 usage; 66 not a signed
+# device build; 69 no python3; 75 the upload timed out; 1 the copy failed, or it can't tell whether the app has a
+# test round.
 set -uo pipefail
 kit=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 . "$kit/release-common.sh"
@@ -39,7 +41,7 @@ while [ $# -gt 0 ]; do
     --built-dirty) [ $# -ge 2 ] && [[ "$2" =~ ^[01]$ ]] || usage; built_dirty=$2; shift 2 ;;
     --force) force=1; shift ;;
     --dry-run) dry=1; shift ;;
-    -h | --help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,/^set /{ /^set /d; p; }' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "ota-upload: unknown option $1" >&2; exit 64 ;;
     *) app=$1; shift ;;
   esac
@@ -87,6 +89,17 @@ suffix=""
 [ "$dirty" = 0 ] && [ "$channel" != main ] && suffix=-branch
 file=$name-$sha$suffix.ipa
 published=$dir/$file
+
+# Not sent held either: the Cockpit takes one package for each name, so this one would keep the tested one of the same
+# commit out (409).
+if [ -z "$suffix" ]; then
+  why=$(release_main_has_round "$repo" 2>&1)
+  case $? in
+    0) note "$file is not published from here: the app has a test-release recipe, so main's builds are offered only after their full test round"; exit 0 ;;
+    1) ;;
+    *) note "$file is not published: can't tell whether the app has a test-release recipe ($(head -1 <<<"$why"))"; exit 1 ;;
+  esac
+fi
 
 if [ "$dry" = 1 ]; then
   echo "ota-upload: dry run: would package $app as $host:$published"
