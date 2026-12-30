@@ -40,20 +40,22 @@ release_has_round() { # <folder>
   (cd "$1" && just --show test-release) >/dev/null 2>&1 || return 1
 }
 
-# The same for the checkout's remote main, whatever the checkout itself is on by now. Only the files just reads are taken
-# out of the commit: an app's whole tree can be 150 MB. No justfile at all is 1.
+# The same for the checkout's remote main, whatever the checkout itself is on by now. Just can import a file of any name
+# and silently skips a missing optional import, so take the whole tree out of the commit. No justfile at all is 1.
 release_main_has_round() { # <checkout>
   local ref tmp rc
   ref=$(release_main_ref "$1") && tmp=$(mktemp -d) || return 2
   (
     export GIT_INDEX_FILE=$tmp/index
     cd "$1" && git read-tree "$ref" && mkdir "$tmp/tree" &&
-      git ls-files -z -- ':(top,icase,glob)**/justfile' ':(top,icase,glob)**/.justfile' ':(top,icase,glob)**/*.just' |
-      git checkout-index -z --stdin --prefix="$tmp/tree/"
+      git checkout-index -a --prefix="$tmp/tree/"
   ) || { rm -rf "$tmp"; return 2; }
   rc=1
   if find "$tmp/tree" -maxdepth 1 \( -iname justfile -o -iname .justfile \) | grep -q .; then
-    release_has_round "$tmp/tree"
+    (
+      unset JUST_JUSTFILE JUST_JUSTFILE_NAME JUST_WORKING_DIRECTORY
+      release_has_round "$tmp/tree"
+    )
     rc=$?
   fi
   rm -rf "$tmp"

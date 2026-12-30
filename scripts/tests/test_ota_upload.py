@@ -10,10 +10,18 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "ota-upload.sh"
 SHA = "89c1cabbf2217ce2abf1c3ff875a985fe502aa0c"
-# `just` as far as the script asks it: like the real one, it answers from the justfile of the folder it is in.
+# `just` as far as the script asks it, including optional imports in the selected justfile.
 JUST = r"""#!/bin/bash
-grep -q '^<<<<<<<' justfile && { echo "error: Unknown start of token '<'" >&2; exit 1; }
-[ "$1" != --show ] || grep -q "^$2:" justfile
+file=${JUST_JUSTFILE:-justfile}
+files=("$file")
+while IFS= read -r path; do
+    imported=$(dirname "$file")/$path
+    if [ -f "$imported" ]; then
+        files+=("$imported")
+    fi
+done < <(sed -n "s/^import? '\([^']*\)'$/\1/p" "$file")
+grep -q '^<<<<<<<' "${files[@]}" && { echo "error: Unknown start of token '<'" >&2; exit 1; }
+[ "$1" != --show ] || grep -q "^$2:" "${files[@]}"
 """
 
 
@@ -306,6 +314,32 @@ def test_a_main_build_from_before_the_app_got_its_test_round_is_not_published(tm
     merge(repo)
     subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--detach", before], check=True)
     app, builds, env = setup(tmp_path, {"BugKitCommit": before})
+    out = run(app, env, "--repo", str(repo))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert not list(builds.iterdir())
+
+
+def test_a_main_build_is_not_published_when_an_optional_import_defines_the_round(tmp_path):
+    repo, _ = make_repo(tmp_path, dirty=False)
+    (repo / "scripts").mkdir()
+    (repo / "scripts/release.recipes").write_text(ROUND)
+    subprocess.run(["git", "-C", str(repo), "add", "scripts/release.recipes"], check=True)
+    head = commit_justfile(repo, "import? 'scripts/release.recipes'\n" + OTA)
+    merge(repo)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": head})
+    out = run(app, env, "--repo", str(repo))
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert not list(builds.iterdir())
+
+
+def test_an_inherited_justfile_cannot_hide_mains_test_round(tmp_path):
+    repo, _ = make_repo(tmp_path, dirty=False)
+    before = commit_justfile(repo, OTA)
+    commit_justfile(repo, OTA + ROUND)
+    merge(repo)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--detach", before], check=True)
+    app, builds, env = setup(tmp_path, {"BugKitCommit": before})
+    env["JUST_JUSTFILE"] = str(repo / "justfile")
     out = run(app, env, "--repo", str(repo))
     assert out.returncode == 0, out.stdout + out.stderr
     assert not list(builds.iterdir())
