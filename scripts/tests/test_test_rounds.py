@@ -199,6 +199,26 @@ class Kitchen:
                     "OTA_COCKPIT_DIR": str(tmp / "sign-in"), "OTA_WATCH_QUIET": "600"}
         self.t0 = int(time.time()) + 601
 
+    def step(self, minutes):
+        """What a person runs by hand, or the watcher beside a build."""
+        subprocess.run([sys.executable, str(SCRIPT.parent / "test-rounds.py"), "step"], check=True, timeout=30,
+                       env={**self.env, "OTA_WATCH_THREAD": "t-1", "OTA_WATCH_NOW": str(self.t0 + minutes * 60)})
+        self.settle()
+
+    @contextlib.contextmanager
+    def another_watchers_round(self):
+        path = self.tmp / "home/tmp/agent/locks/test-release.lock"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def load(self, number):
+        """The load ota-watch.sh reads before a build; test-rounds.py asks the system itself."""
+        sysctl = self.tmp / "bin/sysctl"
+        sysctl.write_text(f"#!/bin/bash\necho '{{ 1.00 {number}.00 1.00 }}'\n")
+        sysctl.chmod(0o755)
+
     def app(self, name):
         origin, seed = self.tmp / f"{name}.git", self.tmp / f"{name}-seed"
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
@@ -741,12 +761,18 @@ def test_a_release_while_the_next_round_runs_keeps_its_clock(kitchen):
     assert (kitchen.dir / "overdue").read_text() == "1"
 
 
-def test_a_failed_build_alone_stops_the_clock(kitchen):
-    kitchen.tell("build-rc", "1")
+@pytest.mark.parametrize("what", ["build-rc", "round-rc"])
+def test_only_a_release_stops_the_12_hour_clock(kitchen, what):
+    kitchen.tell(what, "1")
     kitchen.at(0)
-    kitchen.untell("build-rc")
+    kitchen.at(1)
+    kitchen.untell(what)
     kitchen.merge()
-    kitchen.at(800)
+    kitchen.at(730)
+    assert (kitchen.dir / "overdue").read_text() == "1"
+    kitchen.at(731)
+    kitchen.merge()
+    kitchen.at(1500)
     assert (kitchen.dir / "overdue").read_text() == "0"
 
 
@@ -890,3 +916,132 @@ def test_a_package_lost_after_main_moved_does_not_keep_its_build_waiting(kitchen
     assert kitchen.cockpit.states() == {file(newer): "released"}
     st = json.loads((kitchen.tmp / "state/rounds.json").read_text())["apps"]["timer"]
     assert st["builds"] == [] and st["untested_since"] is None
+
+
+def test_a_package_lost_before_the_next_build_is_queued_still_gets_its_verdict(kitchen):
+    lost = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.cockpit.answers[file(lost)] = (503, {})
+    kitchen.tell("round-rc", "1")
+    kitchen.at(0)
+    kitchen.step(1)
+    [package] = (kitchen.tmp / "state/timer/checkout/build/ota").glob(f"*{lost[:8]}.ipa")
+    package.unlink()
+    newer = kitchen.merge()
+    kitchen.step(10)  # the watcher has not seen the merge yet
+    assert kitchen.notices() == {}
+    kitchen.tell("round-rc", "0")
+    kitchen.at(20)
+    kitchen.at(21)
+    [text] = kitchen.notices().values()
+    assert f"{lost[:8]} failed its full test round" in text
+    assert kitchen.cockpit.states() == {file(newer): "released"}
+
+
+def test_a_build_put_off_for_the_load_gets_no_round_until_it_is_built(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.load(200000)
+    with kitchen.another_watchers_round():
+        assert "load 200000 is at or over 100000" in kitchen.at(0)
+    kitchen.step(1)
+    assert kitchen.did("ota") == kitchen.did("test-release") == []
+    kitchen.load(1)
+    kitchen.at(2)
+    kitchen.at(3)
+    assert kitchen.did("ota") == kitchen.did("test-release") == [("timer", commit)]
+    assert kitchen.cockpit.states() == {file(commit): "released"}
+
+
+def test_a_build_whose_round_has_begun_is_made_whatever_the_load(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.load(200000)
+    kitchen.at(0)
+    kitchen.at(1)
+    assert kitchen.cockpit.states() == {file(commit): "released"}
+
+
+@pytest.mark.parametrize("begun", [True, False])
+def test_main_moves_while_another_app_builds(kitchen, begun):
+    # "The tested build goes out even if main has moved", and "each round takes only the newest build".
+    kitchen.apps.append(kitchen.app("oven"))  # equal so far, so the first round is oven's, by name
+    second = "oven" if begun else "timer"
+    if not begun:
+        kitchen.apps.reverse()
+    old = git(kitchen.tmp / second, "rev-parse", "HEAD")
+    kitchen.tell("build-waits")
+    with contextlib.nullcontext() if begun else kitchen.another_watchers_round():
+        watcher = subprocess.Popen(kitchen.command(), env={**kitchen.env, "OTA_WATCH_NOW": str(kitchen.t0)})
+        try:
+            until(lambda: kitchen.did("ota") and (kitchen.did("tested") or not begun), "the first build and round")
+            new = kitchen.merge(second)
+        finally:
+            kitchen.untell("build-waits")
+            watcher.wait(60)
+    kitchen.settle()
+    assert ((second, old) in kitchen.did("ota")) == begun
+    for minute in (20, 21, 22):
+        kitchen.at(minute)
+    states = kitchen.cockpit.states()
+    assert states.get(file(old, app=second)) == ("released" if begun else None)
+    assert states[file(new, app=second)] == "released"
+    assert ((second, old) in kitchen.did("test-release")) == begun
+
+
+def test_a_mac_too_busy_to_build_is_reported_and_its_wait_counts(kitchen):
+    kitchen.at(0, OTA_WATCH_MAX_LOAD="0")
+    kitchen.merge()
+    kitchen.at(100, OTA_WATCH_MAX_LOAD="0")
+    kitchen.at(179, OTA_WATCH_MAX_LOAD="0")
+    assert kitchen.notices() == {}
+    kitchen.at(181, OTA_WATCH_MAX_LOAD="0")
+    kitchen.merge()
+    kitchen.at(300, OTA_WATCH_MAX_LOAD="0")
+    [text] = kitchen.notices().values()
+    assert text.count("---") == 1 and "waited 3 hours" in text and "the Mac is busy (load" in text
+    assert kitchen.did("ota") == kitchen.did("test-release") == []
+    kitchen.at(721)
+    assert (kitchen.dir / "overdue").read_text() == "1"
+
+
+def test_the_apps_own_round_is_not_a_wait_for_one(kitchen):
+    kitchen.tell("round-waits")
+    kitchen.at(0, settle=False)
+    kitchen.merge()
+    kitchen.at(170, settle=False)
+    kitchen.at(181, settle=False)
+    assert kitchen.notices() == {}
+    kitchen.untell("round-waits")
+    kitchen.settle()
+    with kitchen.another_watchers_round():
+        kitchen.at(182)
+        kitchen.at(349)
+        assert kitchen.notices() == {}
+        kitchen.at(351)
+    [text] = kitchen.notices().values()
+    assert "waited 3 hours" in text and "another watcher's round is running" in text
+
+
+def test_a_newer_build_takes_over_the_wait_of_one_whose_round_found_no_room(kitchen):
+    kitchen.tell("round-rc", "75")
+    kitchen.tell("round-waits")
+    kitchen.at(0, settle=False)
+    kitchen.merge()
+    kitchen.at(100, settle=False)
+    kitchen.untell("round-waits")
+    kitchen.settle()
+    with kitchen.another_watchers_round():
+        kitchen.at(101)
+        assert kitchen.notices() == {}
+        kitchen.at(181)
+    [text] = kitchen.notices().values()
+    assert "waited 3 hours" in text
+
+
+def test_a_wait_for_another_apps_round_names_that_app(kitchen):
+    kitchen.apps.append(kitchen.app("oven"))
+    kitchen.tell("round-waits")
+    kitchen.at(0, settle=False)
+    kitchen.at(181, settle=False)
+    [text] = kitchen.notices().values()
+    assert text.startswith("timer: ") and "oven's round is running" in text
+    kitchen.untell("round-waits")
+    kitchen.settle()

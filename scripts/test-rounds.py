@@ -12,14 +12,16 @@ running round is never restarted by a merge, and goes on when the watcher stops;
 ota-watch.sh calls these; only `step` is for a person, to see what waits:
   test-rounds.py ready                          0 when this machine's Cockpit address and token are here
   test-rounds.py queue <app> <repo> <commit>    record a build for the next step
+  test-rounds.py put-off <app> <commit> <why>   0: not built now, and no round until it is queued again; 1: its round has
+                                                begun, so build it
   test-rounds.py built <app> <commit> <worktree> <log> <exit of just ota>
                                                 0: packages found in the log; 75: a busy lane, nothing built; 1: neither
   test-rounds.py failed <app> <commit>          its build failed
   test-rounds.py step                           send, release or refuse, start a round, post notices: whatever is due
 
 Environment: OTA_WATCH_STATE, OTA_WATCH_MAX_LOAD and OTA_WATCH_NOW as in ota-watch.sh; OTA_WATCH_THREAD (its --thread);
-OTA_COCKPIT_DIR (~/.config/cockpit-mate: config.json with `url`, and `token`); OTA_COCKPIT_TIMEOUT (900 s for a call);
-OTA_ROUND_TIMEOUT (21600 s: a round that takes longer has failed); OTA_ROUND_LATE (10800 s without a round is reported).
+OTA_COCKPIT_DIR (~/.config/cockpit-mate: config.json with `url`, and `token`);
+OTA_ROUND_TIMEOUT (21600 s: a round that takes longer has failed).
 """
 
 import contextlib
@@ -49,6 +51,8 @@ THREAD = os.environ.get("OTA_WATCH_THREAD", "")
 BUSY = 75
 BUSY_AGAIN = 300
 OVERDUE = 12 * 3600
+LATE = 3 * 3600
+CALL_LIMIT = 900
 ASK_EVERY = 300
 FORGET = 2 * 86400  # the Cockpit keeps a build that isn't on offer this long
 
@@ -104,16 +108,15 @@ def cockpit():
 def call(method, path, body=None, package=None):
     """(status, answer), or NoAnswer."""
     url, token = cockpit()
-    limit = seconds("OTA_COCKPIT_TIMEOUT", 900)
     request = urllib.request.Request(url + path, method=method, headers={"Authorization": f"Bearer {token}"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
 
     def late(*_):
-        raise NoAnswer(f"no answer within {limit} s")
+        raise NoAnswer(f"no answer within {CALL_LIMIT} s")
 
     # The socket's own timeout starts again with every piece that moves, so it can't bound a slow upload.
     before = signal.signal(signal.SIGALRM, late)
-    signal.alarm(limit)
+    signal.alarm(CALL_LIMIT)
     try:
         with contextlib.ExitStack() as stack:
             if package:
@@ -182,14 +185,16 @@ def find(app, commit):
     return next((b for b in app["builds"] if b["commit"] == commit), None)
 
 
-def update_clock(app, released=False):
-    waiting = [b["queued"] for b in app["builds"] if not b["round"] and not b["skipped"]]
-    app["late_since"] = min(waiting, default=None)
-    app["late_told"] = False
-    outstanding = waiting + [b["queued"] for b in app["builds"]
-                             if b["round"] in ("running", "passed") and not b.get("released")]
-    if released or not outstanding:
-        app["untested_since"] = min(outstanding, default=None)
+def newer(app, build):
+    return app["builds"][app["builds"].index(build) + 1:]
+
+
+def undecided(app, build):
+    """Its round ended without a verdict. A newer build that came meanwhile takes its place, and its age."""
+    build["round"] = None
+    if not build.get("hotfix"):
+        for b in newer(app, build):
+            b["since"] = min(b["since"], build["since"])
 
 
 def pending(app):
@@ -387,7 +392,7 @@ def collect(st):
         name, commit = running["app"], running["commit"]
         build = find(st["apps"][name], commit)
         if build:
-            build["round"] = None
+            undecided(st["apps"][name], build)
             say(f"{name}: the round of {commit[:8]} was cut off; it starts again, on the newest build")
     if not result:
         return False
@@ -399,13 +404,13 @@ def collect(st):
     build["skipped"] = False
     short = commit[:8]
     if result["rc"] == BUSY:
-        build.update(round=None, not_before=now() + BUSY_AGAIN)
+        undecided(app, build)
+        build["not_before"] = now() + BUSY_AGAIN
         app["wait"] = result["why"] or "its test-release found the Mac busy (75)"
         said(app, name, f"busy {build['commit']}",
              f"{short} waits for its test round: {app['wait']}; trying every 5 minutes")
         return False
     app["seconds"] = result["seconds"]
-    app["wait"] = None
     build.update(round="failed" if result["rc"] else "passed", rc=result["rc"], why=result["why"],
                  notes=result["notes"])
     return False
@@ -437,14 +442,16 @@ def send(st, name, app, build, p):
     except OSError:
         intact = False
     if not intact:
-        if build["build"] == "built":
-            say(f"{name}: {p['file']} is missing or changed; it is not sent")
-            last = STATE / name / "last"
-            if last.exists() and last.read_text().split(" ")[0] == build["commit"]:
-                last.unlink()  # still main: ota-watch.sh builds it again
-                build["build"] = "building"
-            else:
-                p["decided"] = True
+        last = STATE / name / "last"
+        recorded = last.read_text().split(" ")[0] if last.exists() else build["commit"]
+        if app["newest"] == recorded == build["commit"]:
+            if build["build"] == "building":
+                return
+            last.unlink(missing_ok=True)  # still main: ota-watch.sh builds it again
+            build["build"] = "building"
+        else:
+            p["decided"] = True
+        say(f"{name}: {p['file']} is missing or changed; it is not sent")
         return
     p["tried"] = True
     write_json(FILE, st)
@@ -510,7 +517,8 @@ def decide(st, name, app, build, p):
         offered = status == 200 and got.get("state") == "released"
         if offered:
             build["released"] = True
-            update_clock(app, released=True)
+            app["untested_since"] = min((b["since"] for b in newer(app, build) if not b["skipped"]
+                                         and b["round"] != "failed" and not b.get("released")), default=None)
         text = "released: its full test round passed" if offered else (
             f"not released: {got.get('error') or 'its state there is ' + str(got.get('state'))}")
         ledger(name, f"{p['file']} {text}")
@@ -531,7 +539,6 @@ def finish(st, name, app, build):
     if build["round"]:
         app["told"] = named(build, "flaky") + named(build, "skipped")
     app["builds"].remove(build)
-    update_clock(app)
 
 
 def left_to_do(app, build):
@@ -596,23 +603,26 @@ def supersede(st):
 def begin(st):
     """Start the round whose turn it is, or say why none can start."""
     turn = [(not b.get("hotfix"), not is_overdue(app), app["seconds"], name, b)
-            for name, app in st["apps"].items() for b in pending(app) if b["not_before"] <= now()]
+            for name, app in st["apps"].items() for b in pending(app)
+            if b["due"] and b["not_before"] <= now()]
     for *_, name, build in sorted(turn, key=lambda t: t[:4]):
         app = st["apps"][name]
-        app["wait"] = start(st, name, app, build)
-        if not app["wait"]:
+        why = start(st, name, app, build)
+        if not why:
             return
+        app["wait"] = why
         said(app, name, f"waits {build['commit']} {app['wait'].split('(')[0]}",
              f"{build['commit'][:8]} waits for its test round: {app['wait']}")
 
 
 def late(st):
+    running = st["running"]["app"] if st["running"] else None
     for name, app in st["apps"].items():
-        since = app["late_since"]
-        if since is None or app["late_told"] or not pending(app) or now() - since < seconds("OTA_ROUND_LATE", 10800):
+        since = min((b["since"] for b in pending(app)), default=None)
+        if since is None or running == name or app["late_told"] == since or now() - since < LATE:
             continue
-        app["late_told"] = True
-        why = app["wait"] or "another app's round is running"
+        app["late_told"] = since
+        why = f"{running}'s round is running" if running else app["wait"] or "a round is still running"
         notice(st, name, pending(app)[-1], "round-late",
                f"new builds have waited {(now() - since) // 3600} hours for a full test round: {why}. They stay held.")
 
@@ -666,7 +676,7 @@ def main(argv):
     if verb == "ready" and not args:
         cockpit()
         return 0
-    if (verb, len(args)) not in (("queue", 3), ("built", 5), ("failed", 2), ("step", 0)):
+    if (verb, len(args)) not in (("queue", 3), ("put-off", 3), ("built", 5), ("failed", 2), ("step", 0)):
         print("test-rounds: unknown command (--help)", file=sys.stderr)
         return 64
     if verb == "step" and not FILE.exists():
@@ -676,15 +686,27 @@ def main(argv):
         if verb == "queue":
             name, repo, commit = args
             app = st["apps"].setdefault(name, {"builds": [], "seconds": 0, "told": [], "untested_since": None,
-                                               "late_since": None, "late_told": False, "wait": None})
-            app["repo"] = repo
+                                               "late_told": None, "wait": None})
+            app.update(repo=repo, newest=commit)
+            before = app["builds"][-1] if app["builds"] else None
             app["builds"] = [b for b in app["builds"] if b["packages"] or b["commit"] == commit]
             if not find(app, commit):
+                superseded = before and not (before["round"] or before["skipped"] or before.get("hotfix"))
                 app["builds"].append({"commit": commit, "queued": now(), "build": "building", "packages": [],
+                                      "since": before["since"] if superseded else now(),
                                       "round": None, "skipped": False, "not_before": 0})
-                for since in ("untested_since", "late_since"):
-                    if app[since] is None:
-                        app[since] = now()
+                if app["untested_since"] is None:
+                    app["untested_since"] = now()
+            for b in app["builds"]:
+                b["due"] = True
+        elif verb == "put-off":
+            name, commit, why = args
+            app = st["apps"][name]
+            build = find(app, commit)
+            if build["round"]:
+                return 1
+            build["due"] = False
+            app["wait"] = why
         elif verb == "built":
             name, commit, worktree, log, code = args
             app = st["apps"][name]
@@ -711,7 +733,6 @@ def main(argv):
                 build.update(build="built", packages=[p for p in build["packages"] if p["sent"]])
                 if not build["packages"]:
                     app["builds"].remove(build)
-            update_clock(app)
         else:
             step(st)
     return rc

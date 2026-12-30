@@ -224,10 +224,8 @@ discover() { # <checkout>
       state_is "quiet $head" "${head:0:8} merged $(($(now) - when)) s ago; building once main is quiet for $quiet s, or in $quiet_max s"
       return
     fi
-  fi
-  if [ "$(load5)" -ge "$max_load" ]; then
-    state_is "load $head" "load $(load5) is at or over $max_load; building once it is under"
-    return
+  else
+    rm -f "$dir/unquiet"
   fi
   wt=$dir/checkout
   if [ ! -e "$wt/.git" ]; then
@@ -255,9 +253,22 @@ discover() { # <checkout>
 }
 
 one() { # <index in this pass>
-  local name=${due[$1]} head=${heads[$1]} dir wt rc
+  local name=${due[$1]} head=${heads[$1]} dir wt rc key="" why=""
   local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
   dir=$state/$name wt=$state/$name/checkout
+  # The builds before this one may have taken hours since discover().
+  if ! git -C "$wt" fetch -q origin main 2>/dev/null; then
+    key=fetch why="fetching origin/main failed; trying each pass"
+  elif [ "$(git -C "$wt" rev-parse --verify --quiet refs/remotes/origin/main)" != "$head" ]; then
+    why="main moved before its build"
+  elif [ "$(load5)" -ge "$max_load" ]; then
+    key="load $head" why="load $(load5) is at or over $max_load; building once it is under"
+  fi
+  # A build whose round has begun is made all the same: that round's verdict needs its package.
+  if [ -n "$why" ] && { [ "${modes[$1]}" != held ] || rounds put-off "$name" "$head" "$why"; }; then
+    [ -z "$key" ] || state_is "$key" "$why"
+    return
+  fi
   # A lane that stays busy is one state, however many passes try it.
   [ "$(cat "$dir/said" 2>/dev/null)" = "busy $head" ] || state_is "publishing $head" "publishing ${head:0:8} ($dir/ota.log)"
   if [ "${modes[$1]}" = held ]; then

@@ -104,6 +104,54 @@ def test_merges_that_never_pause_are_built_after_30_minutes(tmp_path):
     assert line.split(" ")[1] == git(seed, "rev-parse", "HEAD")
 
 
+def fake_load(tmp_path, number):
+    sysctl = tmp_path / "bin" / "sysctl"
+    sysctl.write_text(f"#!/bin/bash\necho '{{ 1.00 {number}.00 1.00 }}'\n")
+    sysctl.chmod(0o755)
+
+
+def test_the_30_minutes_count_only_while_main_keeps_moving(tmp_path):
+    seed, app, env = setup(tmp_path)
+    start = int(time.time())
+    fake_load(tmp_path, 200000)
+    assert "quiet" in watch(app, env, now=start + 1).stdout
+    assert "load 200000" in watch(app, env, now=start + 700).stdout
+    fake_load(tmp_path, 1)
+    when = start + 3600
+    subprocess.run(["git", "-C", str(seed), "-c", "user.name=t", "-c", "user.email=test@localhost", "commit", "-q",
+                    "--allow-empty", "-m", "two"], env={**os.environ, "GIT_COMMITTER_DATE": f"{when} +0000"}, check=True)
+    git(seed, "push", "-q", "origin", "main")
+    assert "quiet" in watch(app, env, now=when + 1).stdout
+    assert builds(tmp_path) == []
+
+
+@pytest.mark.parametrize("change", ["main", "load"])
+def test_each_app_is_checked_again_right_before_its_own_build(tmp_path, change):
+    seed, app, env = setup(tmp_path)
+    old = git(seed, "rev-parse", "HEAD")
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True)
+    fake_load(tmp_path, 1)
+    during = {"main": f'git -C "{seed}" -c user.name=t -c user.email=test@localhost commit -q --allow-empty -m two\n'
+                      f'git -C "{seed}" push -q origin main\n',
+              "load": "echo \"echo '{ 1.00 200000.00 1.00 }'\" > \"$(command -v sysctl)\"\n"}[change]
+    just = tmp_path / "bin" / "just"
+    just.write_text(just.read_text().replace("exit \"${FAKE_RC:-0}\"", during + 'exit "${FAKE_RC:-0}"'))
+    later = int(time.time()) + 700
+    out = subprocess.run(["/bin/bash", str(SCRIPT), "--once", str(app), str(other)], capture_output=True, text=True,
+                         env={**env, "OTA_WATCH_NOW": str(later)}, timeout=60)
+    assert out.returncode == 0, out.stdout + out.stderr
+    [line] = builds(tmp_path)
+    assert "/state/app/checkout" in line and line.split(" ")[1] == old
+    assert not (tmp_path / "state" / "other" / "last").exists()
+    assert ("other: load 200000" in out.stdout) == (change == "load")
+    fake_load(tmp_path, 1)
+    newest = git(seed, "rev-parse", "HEAD")
+    assert (newest != old) == (change == "main")
+    watch(other, env, now=later + 700)
+    assert builds(tmp_path)[-1].split(" ")[1] == newest
+
+
 def test_a_missing_checkout_is_logged_once_until_it_recovers(tmp_path):
     _, app, env = setup(tmp_path)
     missing = tmp_path / "missing"

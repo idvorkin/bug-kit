@@ -199,7 +199,8 @@ scripts/ota-watch.sh --thread <cockpit thread> ~/gits/example-app ~/gits/other-a
 Each pass (every `OTA_WATCH_POLL`, 60 s) fetches each app's `origin/main`. Once main has been unchanged for
 `OTA_WATCH_QUIET` (600 s, so a merge batch is one build), or has kept moving for 30 minutes, and
 the Mac's 5-minute load is under `OTA_WATCH_MAX_LOAD` (60), it checks main out into `~/tmp/agent/ota-watch/<app>/checkout`, a worktree of its own, and runs the app's
-`just ota` there, one app at a time. 0 records the commit as published; 75 is a wait (below); any other exit
+`just ota` there, one app at a time. Right before each build it fetches and looks at the load again: a commit that is no
+longer main is left to the next pass. 0 records the commit as published; 75 is a wait (below); any other exit
 (78: a signing credential needs a person) is recorded as a failure and that commit isn't retried until main moves.
 `--thread` posts failure notices and the [test rounds'](#tested-before-it-is-offered-test-release). Use `--send-thread`
 for the packages of apps without a test round.
@@ -257,14 +258,16 @@ recipe decides that and exits 0. It tells the watcher about tests by name, one l
 - `skipped: <test> (<why>)`: not run, such as a microphone test on a locked Mac. Named once, to be run later.
 
 `TEST_RELEASE_OVERDUE=1` says that new builds have waited 12 hours without one that passed, so a recipe that shares
-lanes with branch work can take them first.
+lanes with branch work can take them first. Only a release ends those 12 hours: a failed round, or a build that failed
+to build, leaves them running.
 
 **Which round runs:** one at a time over all apps and watchers (`~/tmp/agent/locks/test-release.lock`), and only while
 the Mac's load is under `OTA_WATCH_MAX_LOAD`. A hotfix that is already out goes first, then an app that is overdue, then
 the shortest by its last run. The watcher queues the due heads of all its apps before choosing a round for that pass.
 A round takes the app's newest build; older ones that had none stay held. A merge never
-restarts a running round, and a build that passed is released even when main has moved. If builds wait 3 hours
-(`OTA_ROUND_LATE`), one notice says why.
+restarts a running round, and a build that passed is released even when main has moved. A build whose round has begun is
+made whatever the load is and although main moved; any other is put off, and gets no round until the watcher queues it
+again. If builds wait 3 hours without a round, one notice says why, also when the Mac was too busy to build them.
 
 **After a restart:** a round goes on without the watcher, and the next watcher reads its result. One that was cut off
 starts again on the newest build, without a new build of the package.
