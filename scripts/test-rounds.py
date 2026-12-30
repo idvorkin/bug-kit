@@ -11,6 +11,8 @@ running round is never restarted by a merge, and goes on when the watcher stops;
 
 ota-watch.sh calls these; only `step` is for a person, to see what waits:
   test-rounds.py ready                          0 when this machine's Cockpit address and token are here
+  test-rounds.py unfinished <app> <main>        print the commit to build before main's: one that was put back after its
+                                                round had begun. Its messages go to stderr
   test-rounds.py queue <app> <repo> <commit>    record a build for the next step
   test-rounds.py put-off <app> <commit> <why>   0: not built now, and no round until it is queued again; 1: its round has
                                                 begun, so build it
@@ -376,6 +378,15 @@ def is_overdue(app):
 # ---- One step ----
 
 
+def take_in(st):
+    """collect(), with what it took kept before the result is deleted."""
+    busy = collect(st)
+    if not busy and RESULT.exists():
+        write_json(FILE, st)
+        RESULT.unlink()
+    return busy
+
+
 def collect(st):
     """Take in the round that ended. True while one still runs."""
     running = st["running"]
@@ -572,6 +583,25 @@ def hotfix_failed(st, name, app, build, p, got):
          back, *what_failed(name, app, build)]))
 
 
+def unfinished(st, name, main):
+    """The build that was put back and must be made before main's newer commit, or None: without its package, the round
+    that runs for it or passed is lost. One that failed needs no package, so it is told now. One without a round waits
+    for main's to take its place."""
+    app = st["apps"].get(name, {"builds": []})
+    for build in [b for b in app["builds"] if b["build"] == "building" and b["commit"] != main]:
+        # Not for ever: a build that is put back each time may need what main has now.
+        if build["round"] in ("running", "passed") and now() - build["queued"] < OVERDUE:
+            return build
+        if build["packages"]:
+            continue
+        if build["round"] == "failed":
+            finish(st, name, app, build)
+        elif not build["round"]:
+            build["due"] = False
+            app["wait"] = "main moved before its build"
+    return None
+
+
 def supersede(st):
     """A newer build is here, so an older one without a round gets none, unless it went out as a hotfix."""
     out = []
@@ -641,10 +671,7 @@ def post(st):
 
 
 def step(st):
-    busy = collect(st)
-    if not busy and RESULT.exists():
-        write_json(FILE, st)
-        RESULT.unlink()
+    busy = take_in(st)
     # First, while the newest build is still kept: once it is finished, nothing says that an older one is not the newest.
     supersede(st)
     for name, app in st["apps"].items():
@@ -676,14 +703,21 @@ def main(argv):
     if verb == "ready" and not args:
         cockpit()
         return 0
-    if (verb, len(args)) not in (("queue", 3), ("put-off", 3), ("built", 5), ("failed", 2), ("step", 0)):
+    if (verb, len(args)) not in (("unfinished", 2), ("queue", 3), ("put-off", 3), ("built", 5), ("failed", 2),
+                                 ("step", 0)):
         print("test-rounds: unknown command (--help)", file=sys.stderr)
         return 64
-    if verb == "step" and not FILE.exists():
+    if verb in ("step", "unfinished") and not FILE.exists():
         return 0
     with kept() as st:
         rc = 0
-        if verb == "queue":
+        if verb == "unfinished":
+            with contextlib.redirect_stdout(sys.stderr):
+                take_in(st)
+                build = unfinished(st, *args)
+            if build:
+                print(build["commit"])
+        elif verb == "queue":
             name, repo, commit = args
             app = st["apps"].setdefault(name, {"builds": [], "seconds": 0, "told": [], "untested_since": None,
                                                "late_told": None, "wait": None})

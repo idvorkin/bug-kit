@@ -4,7 +4,7 @@
 # a merge is never slowed by it. Per app it polls origin/main, waits until main has been quiet for a while (a merge
 # batch is one build), checks main out into its own worktree (never the person's checkout), and runs the app's
 # `just ota` there (bug-kit's ota-build.sh, signed with the App Store Connect key). Apps build one after another,
-# and only while the Mac's 5-minute load is under OTA_WATCH_MAX_LOAD.
+# each from its main as it is at its turn, and only while the Mac's 5-minute load is under OTA_WATCH_MAX_LOAD.
 #
 # An app whose justfile has a `test-release` recipe, its full test round, is offered only what passed it (story 108):
 # its build goes to the Cockpit held, the round runs beside the build, and its end releases or refuses it. That is
@@ -90,6 +90,7 @@ rounds_beside() {
 # `just ota` in the app's worktree, its output in ota.log, with the rounds going on beside it.
 build() { # [NAME=value | -u NAME]… for its environment
   local beside rc
+  build_ran=1
   rounds_beside &
   beside=$!
   (cd "$wt" && env "$@" just ota) >"$dir/ota.log" 2>&1
@@ -188,18 +189,8 @@ waiting_send() {
   state_is "published $w_commit" "published ${w_commit:0:8} to $shown"
 }
 
-discover() { # <checkout>
-  local repo name dir head when last wt since
-  local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
-  repo=$(cd "$1" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || repo=""
-  name=$(basename -- "${repo:-$1}") dir=$state/$name
-  mkdir -p "$dir" || return
-  [ -n "$repo" ] || { state_is no-checkout "not a git checkout"; return; }
-  if ! git -C "$repo" fetch -q origin main 2>/dev/null; then
-    state_is fetch "fetching origin/main failed; trying each pass"
-    return
-  fi
-  head=$(git -C "$repo" rev-parse --verify --quiet refs/remotes/origin/main) || { state_is no-main "no origin/main"; return; }
+# Whether discover()'s commit, main's own, is to be built now. Uses its variables.
+main_is_due() {
   last=$(cat "$dir/last" 2>/dev/null | cut -d' ' -f1)
   waiting_read
   if [ -n "$w_commit" ] && [ "$w_commit" != "$head" ]; then
@@ -207,12 +198,12 @@ discover() { # <checkout>
     rm -f "$dir/waiting"
     w_commit=""
   fi
-  [ "$head" != "$last" ] || { rm -f "$dir/waiting" "$dir/said"; return 0; }
+  [ "$head" != "$last" ] || { rm -f "$dir/waiting" "$dir/said"; return 1; }
   if [ -n "$w_commit" ]; then
-    [ "$(now)" -ge "$w_next" ] || { waiting_line; return; }
+    [ "$(now)" -ge "$w_next" ] || { waiting_line; return 1; }
     if [ -n "$w_sum" ] && [ "$(ota_sha256 "$w_ipa")" = "$w_sum" ]; then
       waiting_send
-      return
+      return 1
     fi
     state_is "gone $head" "the waiting package of ${head:0:8} is missing or changed; building it again"
   fi
@@ -222,10 +213,34 @@ discover() { # <checkout>
     [[ "$since" =~ ^[0-9]+$ ]] || { since=$(now); echo "$since" >"$dir/unquiet"; }
     if [ $(($(now) - since)) -lt "$quiet_max" ]; then
       state_is "quiet $head" "${head:0:8} merged $(($(now) - when)) s ago; building once main is quiet for $quiet s, or in $quiet_max s"
-      return
+      return 1
     fi
   else
     rm -f "$dir/unquiet"
+  fi
+  return 0
+}
+
+# Fetch an app's main and make its checkout ready to build. Its commit goes into heads, or "" when nothing is to build.
+discover() { # <place in repos>
+  local repo name dir head when last wt since unfinished
+  local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
+  repo=$(cd "${repos[$1]}" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || repo=""
+  name=$(basename -- "${repo:-${repos[$1]}}") dir=$state/$name
+  names[$1]=$name heads[$1]="" modes[$1]=""
+  mkdir -p "$dir" || return
+  [ -n "$repo" ] || { state_is no-checkout "not a git checkout"; return; }
+  if ! git -C "$repo" fetch -q origin main 2>/dev/null; then
+    state_is fetch "fetching origin/main failed; trying each pass"
+    return
+  fi
+  head=$(git -C "$repo" rev-parse --verify --quiet refs/remotes/origin/main) || { state_is no-main "no origin/main"; return; }
+  # What test-rounds.py says meanwhile is for the log; its answer is the commit alone.
+  { unfinished=$(rounds unfinished "$name" "$head" 2>&3); } 3>&1
+  if [ -n "$unfinished" ]; then
+    head=$unfinished  # it waited its quiet time before its round began
+  else
+    main_is_due || return 0
   fi
   wt=$dir/checkout
   if [ ! -e "$wt/.git" ]; then
@@ -244,29 +259,33 @@ discover() { # <checkout>
       return
     fi
     rounds queue "$name" "$repo" "$head" || return
-    modes+=(held)
+    modes[$1]=held
   else
-    modes+=(legacy)
+    modes[$1]=legacy
   fi
-  due+=( "$name" )
-  heads+=( "$head" )
+  heads[$1]=$head
 }
 
-one() { # <index in this pass>
-  local name=${due[$1]} head=${heads[$1]} dir wt rc key="" why=""
+one() { # <place in repos>
+  local name=${names[$1]} head=${heads[$1]} dir wt rc key="" why=""
   local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
   dir=$state/$name wt=$state/$name/checkout
-  # The builds before this one may have taken hours since discover().
-  if ! git -C "$wt" fetch -q origin main 2>/dev/null; then
+  # The builds before this one may have taken hours since the pass began: what main is now counts, for each app.
+  if [ -z "$head" ]; then
+    [ "$build_ran" = 0 ] || discover "$1"
+  elif ! git -C "$wt" fetch -q origin main 2>/dev/null; then
     key=fetch why="fetching origin/main failed; trying each pass"
   elif [ "$(git -C "$wt" rev-parse --verify --quiet refs/remotes/origin/main)" != "$head" ]; then
-    why="main moved before its build"
-  elif [ "$(load5)" -ge "$max_load" ]; then
+    discover "$1"
+  fi
+  head=${heads[$1]}
+  [ -n "$head" ] || return
+  if [ -z "$why" ] && [ "$(load5)" -ge "$max_load" ]; then
     key="load $head" why="load $(load5) is at or over $max_load; building once it is under"
   fi
   # A build whose round has begun is made all the same: that round's verdict needs its package.
   if [ -n "$why" ] && { [ "${modes[$1]}" != held ] || rounds put-off "$name" "$head" "$why"; }; then
-    [ -z "$key" ] || state_is "$key" "$why"
+    state_is "$key" "$why"
     return
   fi
   # A lane that stays busy is one state, however many passes try it.
@@ -321,7 +340,11 @@ held() {
   if [ "$rc" = 0 ] || [ "$rc" = 75 ]; then
     rounds built "$name" "$head" "$wt" "$dir/ota.log" "$rc" 2>>"$dir/ota.log"
     rc=$?
-    [ "$rc" != 75 ] || { state_is "busy $head" "a lock stayed busy (75); trying each pass"; return; }
+    if [ "$rc" = 75 ]; then
+      rounds put-off "$name" "$head" "a lock its build needs stayed busy"
+      state_is "busy $head" "a lock stayed busy (75); trying each pass"
+      return
+    fi
   fi
   if [ "$rc" = 0 ]; then
     record built
@@ -332,12 +355,12 @@ held() {
 }
 
 while true; do
-  due=() heads=() modes=()
-  for r in "${repos[@]}"; do discover "$r"; done
+  names=() heads=() modes=() build_ran=0
+  for ((i=0; i<${#repos[@]}; i++)); do discover "$i"; done
   rounds step
-  for ((i=0; i<${#due[@]}; i++)); do
+  for ((i=0; i<${#repos[@]}; i++)); do
     one "$i"
-    rounds step
+    [ -z "${heads[$i]}" ] || rounds step
   done
   [ "$once" = 1 ] && exit 0
   sleep "$poll"

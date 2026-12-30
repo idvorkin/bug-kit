@@ -199,8 +199,9 @@ scripts/ota-watch.sh --thread <cockpit thread> ~/gits/example-app ~/gits/other-a
 Each pass (every `OTA_WATCH_POLL`, 60 s) fetches each app's `origin/main`. Once main has been unchanged for
 `OTA_WATCH_QUIET` (600 s, so a merge batch is one build), or has kept moving for 30 minutes, and
 the Mac's 5-minute load is under `OTA_WATCH_MAX_LOAD` (60), it checks main out into `~/tmp/agent/ota-watch/<app>/checkout`, a worktree of its own, and runs the app's
-`just ota` there, one app at a time. Right before each build it fetches and looks at the load again: a commit that is no
-longer main is left to the next pass. 0 records the commit as published; 75 is a wait (below); any other exit
+`just ota` there, one app at a time. The builds before an app's own can take hours, so at its turn it is looked up again:
+main as it is by then is built, once it has been quiet, and the load is read again. That goes too for an app that had
+nothing to build when the pass began. 0 records the commit as published; 75 is a wait (below); any other exit
 (78: a signing credential needs a person) is recorded as a failure and that commit isn't retried until main moves.
 `--thread` posts failure notices and the [test rounds'](#tested-before-it-is-offered-test-release). Use `--send-thread`
 for the packages of apps without a test round.
@@ -269,12 +270,13 @@ restarts a running round, and a build that passed is released even when main has
 made whatever the load is and although main moved; any other is put off, and gets no round until the watcher queues it
 again. If builds wait 3 hours without a round, one notice says why, also when the Mac was too busy to build them.
 
-**Two delays to know about** (nothing untested is offered in either):
+**A build that is put back after its round began**, because its lane stayed busy, the watcher stopped mid-build, or its
+package went missing before it was sent, is made before main's newer commit, so that round counts. The newest build
+comes right after, with a round of its own. Main's newer commit goes first in these cases:
 
-- When a build whose round has begun is put back, because its lane stayed busy or the watcher stopped mid-build, and main
-  moves before it is made, that round is lost. The app's newest build gets the next one.
-- An app whose main moved while another app was building waits for the next pass, even when it is already quiet. This
-  also holds for apps without a `test-release` recipe.
+- The round failed: its notice goes out, and the build isn't made.
+- The round found no room or was cut off: the next round is the newest build's.
+- The build still isn't made 12 hours after it was queued: main may have the repair of what holds it back.
 
 **After a restart:** a round goes on without the watcher, and the next watcher reads its result. One that was cut off
 starts again on the newest build, without a new build of the package.

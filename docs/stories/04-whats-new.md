@@ -694,6 +694,11 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **When:** main moves three times
 - **Then:** the round goes on, and one round follows, on the newest build
 
+- **Scenario:** Main moves before a build is made
+- **Given:** a build whose round began was put back: its lane was busy, the watcher stopped, or its package went missing
+- **When:** main moves
+- **Then:** that build is made first, for at most 12 hours, and its round counts; a failed round is told without the build
+
 - **Scenario:** Several apps
 - **Then:** one round runs at a time, the shortest first; an app with nothing tested for 12 hours goes before it, and a hotfix that is out before both
 
@@ -738,6 +743,11 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** Not during a merge, not on a busy Mac
 - **Given:** main moved less than the quiet time ago, or the Mac's 5-minute load is at the limit (60)
 - **Then:** it waits for a later pass; merges themselves never run it
+
+- **Scenario:** Main moves while another app is built
+- **Given:** an app later in the list, with or without something to build when the pass began
+- **When:** its turn comes
+- **Then:** main as it is by then is built, if it is quiet, and doesn't wait for the next pass
 
 - **Scenario:** A failure waits for the next merge
 - **Given:** `just ota` fails (78: a signing credential needs a person; or any other failure)

@@ -229,12 +229,12 @@ class Kitchen:
         subprocess.run(["git", "clone", "-q", str(origin), str(self.tmp / name)], check=True, capture_output=True)
         return self.tmp / name
 
-    def merge(self, name="timer"):
+    def merge(self, name="timer", minute=-601 / 60):
         seed = self.tmp / f"{name}-seed"
         git(seed, "add", "-A")
         subprocess.run(["git", "-C", str(seed), "-c", "user.name=t", "-c", "user.email=test@localhost", "commit", "-q",
                         "--allow-empty", "-m", f"merge {time.time_ns()}"], check=True,
-                       env={**os.environ, "GIT_COMMITTER_DATE": f"{self.t0 - 601} +0000"})
+                       env={**os.environ, "GIT_COMMITTER_DATE": f"{self.t0 + round(minute * 60)} +0000"})
         git(seed, "push", "-q", "origin", "main")
         return git(seed, "rev-parse", "HEAD")
 
@@ -246,6 +246,24 @@ class Kitchen:
 
     def command(self):
         return ["/bin/bash", str(SCRIPT), "--once", "--thread", "t-1", "--send-thread", "t-1", *map(str, self.apps)]
+
+    def start(self):
+        """A pass of the watcher that a test stops, or lets go on."""
+        return subprocess.Popen(self.command(), start_new_session=True,
+                                env={**self.env, "OTA_WATCH_NOW": str(self.t0)})
+
+    def cut_off(self):
+        """The running round ends as it does when the Mac restarts."""
+        runner = subprocess.check_output(["pgrep", "-f", f"_round timer {self.apps[0].resolve()} "], text=True).split()
+        os.kill(int(runner[0]), signal.SIGTERM)
+        self.settle()
+
+    @staticmethod
+    def kill(watcher):
+        """With all it runs but the round, as a logout does."""
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(watcher.pid, signal.SIGKILL)
+        watcher.wait(30)
 
     def at(self, minutes, settle=True, **env):
         """One pass of the watcher, that many minutes on; then the round it may have started comes to its end."""
@@ -366,12 +384,9 @@ def test_merges_during_a_round_lead_to_one_round_on_the_newest(kitchen):
 def test_a_round_goes_on_without_the_watcher_and_the_next_one_takes_its_result(kitchen):
     commit = git(kitchen.apps[0], "rev-parse", "HEAD")
     kitchen.tell("round-waits")
-    watcher = subprocess.Popen(kitchen.command(), start_new_session=True,
-                               env={**kitchen.env, "OTA_WATCH_NOW": str(kitchen.t0)})
+    watcher = kitchen.start()
     until(lambda: kitchen.did("test-release") and kitchen.cockpit.states(), "the round and the held build")
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(watcher.pid, signal.SIGKILL)
-    watcher.wait(30)
+    kitchen.kill(watcher)
     kitchen.untell("round-waits")
     kitchen.settle()
     kitchen.at(1)
@@ -385,9 +400,7 @@ def test_a_round_that_was_cut_off_starts_again_without_a_new_build(kitchen):
     kitchen.tell("cleanup", "yes")
     kitchen.at(0, settle=False)
     until(lambda: (kitchen.dir / "child-ready").exists(), "the recipe's child")
-    runner = subprocess.check_output(["pgrep", "-f", f"_round timer {kitchen.apps[0].resolve()} "], text=True).split()
-    os.kill(int(runner[0]), signal.SIGTERM)  # as a restart of the Mac would
-    kitchen.settle()
+    kitchen.cut_off()
     assert (kitchen.dir / "cleaned").exists()
     kitchen.untell("cleanup")
     kitchen.untell("round-waits")
@@ -979,7 +992,8 @@ def test_main_moves_while_another_app_builds(kitchen, begun):
             kitchen.untell("build-waits")
             watcher.wait(60)
     kitchen.settle()
-    assert ((second, old) in kitchen.did("ota")) == begun
+    # bug-bbyt: what main is at the app's turn is built then, not in the next pass.
+    assert [commit for app, commit in kitchen.did("ota") if app == second] == [old if begun else new]
     for minute in (20, 21, 22):
         kitchen.at(minute)
     states = kitchen.cockpit.states()
@@ -1047,3 +1061,137 @@ def test_a_wait_for_another_apps_round_names_that_app(kitchen):
     assert text.startswith("timer: ") and "oven's round is running" in text
     kitchen.untell("round-waits")
     kitchen.settle()
+
+
+# ---- A build that is put back after its round began (bug-hk85) ----
+
+
+@pytest.mark.parametrize("ended", [True, False])
+@pytest.mark.parametrize("put_back", ["busy lane", "stopped watcher"])
+def test_a_round_is_not_lost_when_main_moves_before_its_build_is_made(kitchen, put_back, ended):
+    tested = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("round-waits")
+    if put_back == "busy lane":
+        kitchen.tell("build-rc", "75")
+        kitchen.at(0, settle=False)
+        kitchen.untell("build-rc")
+    else:
+        kitchen.tell("build-waits")
+        watcher = kitchen.start()
+        until(lambda: kitchen.did("test-release") and kitchen.did("ota"), "the round and the build")
+        kitchen.kill(watcher)
+        kitchen.untell("build-waits")
+    if ended:
+        kitchen.untell("round-waits")
+        kitchen.settle()
+    newer = kitchen.merge()
+    kitchen.at(20, settle=False)
+    assert kitchen.did("ota") == [("timer", tested)] * 2
+    assert kitchen.cockpit.states() == {file(tested): "released" if ended else "held"}
+    if not ended:
+        kitchen.untell("round-waits")
+        kitchen.settle()
+    for minute in (21, 22):
+        kitchen.at(minute)
+    assert kitchen.cockpit.states() == {file(tested): "released", file(newer): "released"}
+    assert kitchen.did("test-release") == [("timer", tested), ("timer", newer)]
+    assert kitchen.did("ota") == [("timer", tested), ("timer", tested), ("timer", newer)]
+
+
+def test_a_round_is_not_lost_when_main_moves_before_its_missing_package_is_made_again(kitchen):
+    tested = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.cockpit.answers[file(tested)] = (503, {})
+    kitchen.at(0)
+    [package] = (kitchen.tmp / "state/timer/checkout/build/ota").glob("*.ipa")
+    package.unlink()
+    kitchen.step(10)
+    del kitchen.cockpit.answers[file(tested)]
+    newer = kitchen.merge()
+    for minute in (20, 21, 22):
+        kitchen.at(minute)
+    assert kitchen.cockpit.states() == {file(tested): "released", file(newer): "released"}
+    assert kitchen.did("test-release") == [("timer", tested), ("timer", newer)]
+
+
+def test_a_failed_round_is_told_without_making_its_build_once_main_has_moved(kitchen):
+    failed = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("build-rc", "75")
+    kitchen.tell("round-rc", "1")
+    kitchen.at(0)
+    kitchen.untell("build-rc")
+    kitchen.untell("round-rc")
+    newer = kitchen.merge()
+    kitchen.at(20)
+    kitchen.at(21)
+    [text] = kitchen.notices().values()
+    assert text.count("---") == 1 and f"{failed[:8]} failed its full test round" in text
+    assert kitchen.did("ota") == kitchen.did("test-release") == [("timer", failed), ("timer", newer)]
+    assert kitchen.cockpit.states() == {file(newer): "released"}
+
+
+@pytest.mark.parametrize("end", ["no room", "cut off"])
+def test_a_round_without_a_verdict_leaves_the_next_one_to_the_newest_build(kitchen, end):
+    older = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("build-rc", "75")
+    if end == "no room":
+        kitchen.tell("round-rc", "75")
+        kitchen.at(0)
+        kitchen.untell("round-rc")
+    else:
+        kitchen.tell("round-waits")
+        kitchen.at(0, settle=False)
+        until(lambda: kitchen.did("test-release"), "the round")
+        kitchen.cut_off()
+        kitchen.untell("round-waits")
+    kitchen.untell("build-rc")
+    newer = kitchen.merge()
+    kitchen.at(20)
+    kitchen.at(21)
+    assert kitchen.did("ota") == kitchen.did("test-release") == [("timer", older), ("timer", newer)]
+    assert kitchen.cockpit.states() == {file(newer): "released"}
+
+
+def test_a_build_put_back_for_a_busy_lane_gets_no_round_until_it_is_tried_again(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("build-rc", "75")
+    with kitchen.another_watchers_round():
+        kitchen.at(0)
+    kitchen.step(1)  # as beside another app's build
+    assert kitchen.did("test-release") == []
+    kitchen.untell("build-rc")
+    kitchen.at(2)
+    kitchen.at(3)
+    assert kitchen.did("test-release") == [("timer", commit)]
+    assert kitchen.cockpit.states() == {file(commit): "released"}
+
+
+def test_an_unfinished_build_without_a_round_leaves_it_to_mains_newer_one(kitchen):
+    older = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("build-waits")
+    with kitchen.another_watchers_round():
+        watcher = kitchen.start()
+        until(lambda: kitchen.did("ota"), "the build")
+        kitchen.kill(watcher)
+    kitchen.untell("build-waits")
+    newer = kitchen.merge(minute=19)
+    assert "merged 60 s ago" in kitchen.at(20)  # not quiet yet, so nothing is queued in its place
+    assert kitchen.did("test-release") == []
+    kitchen.at(30)
+    kitchen.at(31)
+    assert kitchen.did("ota") == [("timer", older), ("timer", newer)]
+    assert kitchen.did("test-release") == [("timer", newer)]
+
+
+def test_a_build_that_is_put_back_for_12_hours_makes_way_for_main(kitchen):
+    # What main has now may be the repair of what puts the build back.
+    stuck = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("build-rc", "75")
+    kitchen.at(0)
+    newer = kitchen.merge()
+    kitchen.at(719)
+    assert kitchen.did("ota") == [("timer", stuck)] * 2
+    kitchen.untell("build-rc")
+    kitchen.at(720)
+    kitchen.at(721)
+    assert kitchen.did("ota")[2:] == [("timer", newer)]
+    assert kitchen.cockpit.states() == {file(newer): "released"}
