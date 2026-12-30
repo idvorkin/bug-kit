@@ -1222,9 +1222,12 @@ func callEnded() { busy.set(nil) }
 On an iPhone or iPad, creating a `BugReporter` (`BugKit.start` does) also keeps a small file in the app's own folder up to
 date: the process, the build, whether the app is on screen, and the reasons above, no words of the person's. A Mac reads it
 before it [installs a tested build](ops/deploying.md#iphone-and-ipad-with-no-tap-bugkit-device-updatepy) (story 109). An app
-on that list must mark everything that goes on while it is off screen, such as a call or a recording. On a Mac, each running copy with a [Mac updater](#mac-apps-that-update-themselves)
+on that list must mark everything that goes on while it is off screen, such as a call or a recording.
+
+On a Mac, each running copy with a [Mac updater](#mac-apps-that-update-themselves)
 reports its own busy state to the helper by user, bundle ID and process ID. The signal carries no reason.
-Host tests: `BusyTests`; the modifier in a real window: the simulator run of
+
+Host tests: `BusyTests` and `RunningStateTests`; the modifier in a real window: the simulator run of
 `scripts/test-ios-diagnostics.sh`.
 
 #### iOS's install question by itself, once per build
