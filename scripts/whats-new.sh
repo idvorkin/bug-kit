@@ -75,12 +75,12 @@ cannot() {
 core="$kit/Sources/BugKit/WhatsNew.swift"
 main="$kit/Tools/whats-new/main.swift"
 # Named by its source: two BugKit checkouts on one Mac (an app's pin, the clone) share the scratch folder.
-tool="$cache/whats-new-tool-$(cat "$core" "$main" | cksum | tr -d ' ')"
+tool="$cache/bugkit-whats-new-$(cat "$core" "$main" | cksum | tr -d ' ')"
 if [ ! -x "$tool" ]; then
   # A host build: Xcode's environment points SDKROOT and the architectures at the device or the simulator.
   env -i PATH=/usr/bin:/bin HOME="$HOME" ${DEVELOPER_DIR:+DEVELOPER_DIR="$DEVELOPER_DIR"} \
-    xcrun --sdk macosx swiftc -module-name WhatsNewTool -o "$work/tool" "$core" "$main" >&2 || cannot "swiftc failed"
-  mv -f "$work/tool" "$tool"
+    xcrun --sdk macosx swiftc -module-name WhatsNewTool -o "$work/bugkit-whats-new" "$core" "$main" >&2 || cannot "swiftc failed"
+  mv -f "$work/bugkit-whats-new" "$tool"
 fi
 # The repo's bead prefix (example_app's ids are example-app-…), so the ids that end subjects are left out.
 beads=$(sed -n 's/.*"dolt_database": *"\([A-Za-z0-9_-]*\)".*/\1/p' "$repo/.beads/metadata.json" 2>/dev/null | tr _ -)
