@@ -182,3 +182,17 @@ def test_waiting_on_another_signing_build_names_it_by_pid_only(tmp_path):
     assert out.returncode == 0, out.stdout + out.stderr
     assert "4242" in out.stdout
     assert "SECRETKEY" not in out.stdout + out.stderr and "SECRETISSUER" not in out.stdout + out.stderr
+
+
+# Over-the-air builds queue at the same lock, and one can hold it for over 15 minutes: an install waits for up to an hour.
+def test_an_install_waits_up_to_an_hour_for_the_signing_lock(tmp_path):
+    env, _ = setup(tmp_path, dirty=False)
+    lock = tmp_path / "locks" / "signing.lock"
+    lockf = tmp_path / "bin" / "lockf"
+    lockf.write_text(f'#!/bin/bash\necho "$*" >"{tmp_path}/lockf.args"\nexit 75\n')
+    lockf.chmod(0o755)
+    env = {k: v for k, v in env.items() if k != "BUG_KIT_LOCKED"} | {"BUG_KIT_SIGNING_LOCK": str(lock)}
+    out = subprocess.run([str(SCRIPT), "demo"], capture_output=True, text=True, env=env)
+    assert out.returncode == 75
+    assert "up to an hour" in out.stdout
+    assert (tmp_path / "lockf.args").read_text().startswith(f"-k -t 3600 {lock} ")

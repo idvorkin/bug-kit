@@ -9,7 +9,7 @@ install starts only after the guarded build succeeded:
 
 ```sh
 mkdir -p ~/tmp/agent/locks
-lockf -k -t 900 ~/tmp/agent/locks/xcode-signing.lock scripts/device.sh   # the app's recipe body, below
+lockf -k -t 3600 ~/tmp/agent/locks/xcode-signing.lock scripts/device.sh   # the app's recipe body, below
 ```
 
 ```bash
@@ -81,12 +81,12 @@ Never run two `-allowProvisioningUpdates` builds at the same time on one Mac, ac
 
   ```sh
   mkdir -p ~/tmp/agent/locks
-  lockf -k -t 900 ~/tmp/agent/locks/xcode-signing.lock <the device recipe: generate, guarded build, install, launch>
+  lockf -k -t 3600 ~/tmp/agent/locks/xcode-signing.lock <the device recipe: generate, guarded build, install, launch>
   ```
 
   - `lockf(1)` holds the lock for the life of the command, so no lock goes stale.
   - `-k` keeps the file, so a waiter never locks one that was just removed.
-  - `-t 900` gives up after 15 minutes.
+  - `-t 3600` gives up after an hour.
   - MM adopted this after a process check alone let two runs in together (mmn-af8). EA and CG still need to adopt it; `deploy-all.sh` does it for them.
 - **Inside the lock, also wait for signing builds that did not take it,** using an anchored pattern:
 
@@ -174,8 +174,9 @@ Connect key may not use cloud distribution signing, so there is no App Store exp
 `OTA_SEND_THREAD`. Either way, an unconfirmed upload leaves the exported package on disk and exits 75.
 The checkout must stay clean, including untracked files. Ignore generated files such as the derived-data directory
 in Git. Repeat `--inputs PATHSPEC` to scope
-the untracked check explicitly. A caller already holding the standard build lock passes `--build-lock-held`.
-`--before` and package resolution run while the build and signing locks are held, so each has a time limit
+the untracked check explicitly. It takes no build lock, so it runs beside other
+builds and simulators. Signing builds still go one at a time: it waits up to an hour for the signing lock.
+`--before` and package resolution run while the signing lock is held, so each has a time limit
 (`BUG_KIT_BEFORE_TIMEOUT`, default 1800 s; `BUG_KIT_RESOLVE_TIMEOUT`, default 900 s); past it the run stops (1).
 
 - `scripts/asc-key.sh`, sourced: `asc_key_load <app's local file>; asc_key_flags` fills `ASC_AUTH` with the three
@@ -212,7 +213,7 @@ secrets from the environment) must be reachable from that worktree.
 A 75 means one of two things, told apart by the line `ota-build.sh` prints once a package is finished,
 `ota-build: publication to … ; package at <ipa>`:
 
-- **No such line: the build or signing lane was busy.** Nothing was built; the next pass runs `just ota` again.
+- **No such line: a lock stayed busy (the signing lock, or another run using the same `--derived` folder).** Nothing was built; the next pass runs `just ota` again.
 - **The line is there: the package is built, its upload unconfirmed.** The watcher checks that the package names main's
   commit, notes it with its checksum in `<app>/waiting`, and sends only the package again: 10 minutes after the first
   attempt ended, then an hour after each one that fails. It builds again only when main moves, or when the package is

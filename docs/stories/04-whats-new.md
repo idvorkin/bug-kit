@@ -579,7 +579,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** it says why, posts the failure notice if given `--thread`, and doesn't retry that commit until main moves
 
 - **Scenario:** A busy lane is tried again next pass
-- **Given:** `just ota` exits 75 before it built anything (the build or signing lane stayed busy)
+- **Given:** `just ota` exits 75 before it built anything (a lock stayed busy)
 - **Then:** the next pass runs it again
 
 - **Scenario:** An upload that couldn't be confirmed is retried without a build

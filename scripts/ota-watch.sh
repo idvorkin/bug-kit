@@ -211,7 +211,7 @@ one() { # <checkout>
         return
         ;;
       1)
-        state_is "busy $head" "the build or signing lane was busy (75); trying each pass"
+        state_is "busy $head" "a lock stayed busy (75); trying each pass"
         return
         ;;
       *) rc=1 ;;

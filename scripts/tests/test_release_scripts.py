@@ -7,6 +7,7 @@ import os
 import plistlib
 import shutil
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 
@@ -297,6 +298,16 @@ with open(os.path.join(os.environ["HOME"], "tmp/agent/locks/xcode-signing.lock")
         sys.exit("the signing lock is not held")
     except BlockingIOError:
         pass
+if "FAKE_SIGNING_GO" in os.environ and "-resolvePackageDependencies" not in a:
+    import atexit, time
+    busy = os.path.join(os.environ["HOME"], "signing-now")
+    try:
+        os.close(os.open(busy, os.O_CREAT | os.O_EXCL))
+    except FileExistsError:
+        sys.exit("two signing builds at once")
+    atexit.register(os.unlink, busy)
+    while not os.path.exists(os.environ["FAKE_SIGNING_GO"]):
+        time.sleep(0.02)
 settings = dict(x.split("=", 1) for x in a if "=" in x and not x.startswith("-"))
 if "-resolvePackageDependencies" in a:
     if os.environ.get("FAKE_RESOLVE_HANG"):
@@ -341,12 +352,15 @@ sys.exit(2)
 '''
 
 FAKE_LOCKF = r'''#!/usr/bin/env python3
-# lockf -t seconds fd: take the real lock, or give up at once.
-import fcntl, sys
+# lockf -t seconds fd: take the real lock, or give up at once. FAKE_LOCKF_WAITING names a file to make, then wait.
+import fcntl, os, sys
 try:
     fcntl.flock(int(sys.argv[3]), fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
-    sys.exit(75)
+    if "FAKE_LOCKF_WAITING" not in os.environ:
+        sys.exit(75)
+    open(os.environ["FAKE_LOCKF_WAITING"], "w").close()
+    fcntl.flock(int(sys.argv[3]), fcntl.LOCK_EX)
 '''
 
 
@@ -370,6 +384,8 @@ def ota_setup(tmp_path: Path, key: bool = True):
                                  'while [ $# -gt 0 ]; do [ "$1" = -- ] && { shift 2; break; }; shift; done\n'
                                  '/bin/bash -c "$*"\n')
     (bin_dir / "scp").write_text(f'#!/bin/bash\n[ -n "$FAKE_SCP_HANG" ] && sleep 30\n'
+                                 '[ -n "$FAKE_COPY_GO" ] && mkdir "$HOME/copying" 2>/dev/null && '
+                                 'while [ ! -e "$FAKE_COPY_GO" ]; do sleep 0.02; done\n'
                                  f'n=$#; src=${{@:n-1:1}}; dest=${{@:n:1}}\ncp "$src" "{remote}/${{dest#*:}}"\n')
     for f in bin_dir.iterdir():
         f.chmod(0o755)
@@ -384,7 +400,7 @@ def ota_setup(tmp_path: Path, key: bool = True):
 
 def ota(repo: Path, env: dict, *args: str):
     return subprocess.run([BASH, str(SCRIPTS / "ota-build.sh"), "--project", "Demo.xcodeproj", "--scheme", "Demo",
-                           "--name", "demo", *args], cwd=repo, capture_output=True, text=True, env=env, timeout=30)
+                           "--name", "demo", *args], cwd=repo, capture_output=True, text=True, env=env, timeout=120)
 
 
 @needs_mac
@@ -552,17 +568,78 @@ def test_ota_build_refuses_a_checkout_changed_by_preparation(tmp_path, command, 
 
 
 @needs_mac
-@pytest.mark.parametrize("lock", ["build", "xcode-signing"])
-def test_ota_build_stops_when_a_lane_is_busy(tmp_path, lock):
+def test_ota_build_stops_when_the_signing_lane_is_busy(tmp_path):
     repo, builds, env, calls = ota_setup(tmp_path)
-    path = Path(env["HOME"]) / "tmp" / "agent" / "locks" / f"{lock}.lock"
+    path = Path(env["HOME"]) / "tmp" / "agent" / "locks" / "xcode-signing.lock"
     path.parent.mkdir(parents=True)
     with path.open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         assert ota(repo, env).returncode == 75
         assert not calls.exists()
-        if lock == "build":
-            assert ota(repo, env, "--build-lock-held").returncode == 0
+
+
+# Another build or simulator (build.lock) holds no publish back.
+@needs_mac
+@pytest.mark.parametrize("args", [(), ("--build-lock-held",)])
+def test_ota_build_runs_beside_a_job_that_holds_the_build_lock(tmp_path, args):
+    repo, builds, env, _ = ota_setup(tmp_path)
+    path = Path(env["HOME"]) / "tmp" / "agent" / "locks" / "build.lock"
+    path.parent.mkdir(parents=True)
+    with path.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        out = ota(repo, env, *args)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert len(list(builds.iterdir())) == 1
+
+
+def ota_beside(env: dict, first: Path, second: Path, reached: Path, go: Path):
+    """Start a run, start another once the first made `reached`, and make `go` once the second waits or has ended.
+    Returns whether the second waited, and both runs' output and exit code."""
+    waiting = go.with_name("waiting")
+    env["FAKE_LOCKF_WAITING"] = str(waiting)
+    runs = []
+
+    def until(done):
+        end = time.monotonic() + 120
+        while not done() and time.monotonic() < end:
+            time.sleep(0.02)
+
+    for repo in (first, second):
+        runs.append(subprocess.Popen([BASH, str(SCRIPTS / "ota-build.sh"), "--project", "Demo.xcodeproj", "--scheme",
+                                      "Demo", "--name", repo.name], cwd=repo, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, env=env))
+        if len(runs) == 1:
+            until(lambda: reached.exists() or runs[0].poll() is not None)
+    until(lambda: waiting.exists() or runs[1].poll() is not None)
+    waited = waiting.exists()
+    go.touch()
+    return waited, [(run.communicate(timeout=120)[0], run.returncode) for run in runs]
+
+
+# Two signing builds at once can cost the Xcode account (docs/ops/deploying.md, "One signing build at a time").
+@needs_mac
+def test_two_ota_builds_at_once_sign_one_after_the_other_and_both_publish(tmp_path):
+    repo, builds, env, _ = ota_setup(tmp_path)
+    other = tmp_path / "other"
+    shutil.copytree(repo, other, symlinks=True)
+    env["FAKE_SIGNING_GO"] = str(tmp_path / "go")
+    waited, runs = ota_beside(env, repo, other, Path(env["HOME"]) / "signing-now", tmp_path / "go")
+    for out, code in runs:
+        assert code == 0, out
+    assert waited
+    sha = git(repo, "rev-parse", "HEAD")[:8]
+    assert sorted(p.name for p in builds.iterdir()) == [f"app-{sha}.ipa", f"other-{sha}.ipa"]
+
+
+# The signing lock ends before the copy; a second run of the same commit must not delete the package being copied.
+@needs_mac
+def test_a_second_ota_build_of_one_checkout_waits_for_the_first_ones_copy(tmp_path):
+    repo, _, env, _ = ota_setup(tmp_path)
+    env["FAKE_COPY_GO"] = str(tmp_path / "go")
+    waited, runs = ota_beside(env, repo, repo, Path(env["HOME"]) / "copying", tmp_path / "go")
+    for out, code in runs:
+        assert code == 0, out
+    assert waited
 
 
 def test_ota_build_bad_arguments_exit_64(tmp_path):
@@ -572,7 +649,7 @@ def test_ota_build_bad_arguments_exit_64(tmp_path):
     assert out.returncode == 64
 
 
-# bug-44r: package resolution and --before run while the build and signing locks are held: each stops at a limit.
+# bug-44r: package resolution and --before run while the signing lock is held: each stops at a limit.
 @needs_mac
 def test_ota_build_a_hanging_package_resolution_stops_at_its_limit(tmp_path):
     repo, builds, env, calls = ota_setup(tmp_path)
