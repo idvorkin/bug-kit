@@ -50,6 +50,10 @@ def late(tmp_path_factory):
 #include <stdlib.h>
 #include <string.h>
 
+// Where System Integrity Protection is off, as on GitHub's Macs, the helper's ditto would inherit the library too, and
+// Apple's own programs are built for arm64e and refuse it.
+__attribute__((constructor)) static void only_in_the_helper(void) { unsetenv("DYLD_INSERT_LIBRARIES"); }
+
 static void reached(const char *moment) {
   static int token;
   if (token || strcmp(moment, getenv("WORK_STARTS"))) return;
