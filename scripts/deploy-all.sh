@@ -21,7 +21,8 @@
 #   - a failed build never installs the previous bundle: success is "BUILD SUCCEEDED" in the output (EA #43);
 #   - the app installed is the commit it names: a checkout pulled, switched or edited after the commit is read
 #     (under the locks) stops it (65), before the build or after it, with nothing installed (bug-px4n);
-#   - after the installs, the installed bundle goes over the air (ota-upload.sh, in the background; never fails the run);
+#   - after the installs, the installed bundle goes over the air (ota-upload.sh, in the background; never fails the run),
+#     but not main's build of an app with a test round (story 108);
 #   - for a build without the key, signing-guard.sh waits up to 2 minutes for Mac unlock (then exits 80, nothing built);
 #     it prevents display sleep during every build;
 #   - the guard signs with the Mac's App Store Connect key when it has one (story 029, docs/ops/signing.md);
@@ -201,9 +202,10 @@ while read -r name id udid type; do
   fi
 done <<<"$phones"
 
-# Over the air too (docs/ops/deploying.md "Over the air"): the bundle just installed goes to the builds folder, so it
-# is never behind the devices. In the background, after the installs, with every output closed: a slow copy neither
-# holds the app's lock nor keeps a caller's pipe open, and a failed one never fails the deploy (its log says why).
+# Over the air too (docs/ops/deploying.md "Over the air"): the bundle just installed goes to the builds folder, unless
+# ota-upload.sh leaves it to the app's test round. In the background, after the installs, with every output closed: a
+# slow copy neither holds the app's lock nor keeps a caller's pipe open, and a failed one never fails the deploy (its
+# log says why).
 if [ "$installed" -gt 0 ] && [ "${OTA_UPLOAD:-1}" != 0 ]; then
   ota_name=$(jq -r '.ota_name // .name' <<<"$cfg")
   ota_log=${OTA_UPLOAD_LOG:-$HOME/tmp/agent/notes/ota-uploads.log}
@@ -214,7 +216,7 @@ if [ "$installed" -gt 0 ] && [ "${OTA_UPLOAD:-1}" != 0 ]; then
     mkdir -p "$(dirname "$ota_log")"
     "$OTA_UPLOADER" "$PWD/$product" --name "$ota_name" --repo "$repo" --built-dirty "$built_dirty" </dev/null >/dev/null 2>>"$ota_log" 3>&- &
     if [ -n "${OTA_HOST:-$(jq -r '.ota.host // empty' "$CONFIG")}" ] && [ -n "${OTA_DIR:-$(jq -r '.ota.dir // empty' "$CONFIG")}" ]; then
-      echo "over the air: publishing ${ota_name}'s build in the background ($ota_log)"
+      echo "over the air: ota-upload.sh has ${ota_name}'s build, in the background; whether it was published is in $ota_log"
     fi
   fi
 fi

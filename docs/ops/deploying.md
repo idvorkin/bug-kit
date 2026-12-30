@@ -120,7 +120,8 @@ What happens on each device:
 ## Over the air: the builds folder is never behind the devices
 
 A person installs a development build from a page (the Cockpit's `/builds`) when the Mac can't reach the device.
-That page is only useful if it has what the devices run, so every install also publishes the installed bundle there.
+That page is only useful if it has what the devices run, so every install also publishes the installed bundle there,
+except main's build of an app with a [test round](#tested-before-it-is-offered-test-release), below.
 
 `scripts/ota-upload.sh <App.app> --name <prefix> [--repo <checkout>]` zips the bundle into `Payload/` as an ipa and
 copies it to `<prefix>-<sha8>.ipa`. It packages the same bytes the install used, so there is no second build or
@@ -138,6 +139,11 @@ skipped when the script is absent.
   any build without `--repo`) is published as `<prefix>-<sha8>-branch.ipa`, and
   `ota-build.sh` does the same for a HEAD not on main. Updates and the automatic banner list only main's builds, so a
   lane's branch build, whose commit count can be higher than main's, is on the page but never offered as newer.
+- **Main's build of an app with a test round isn't published from here** (bug-0k4o): when the justfile of the checkout's
+  `origin/main`, as last fetched, has a `test-release` recipe, main's packages come from the watcher, each held until its
+  round passed. This one isn't sent held either: the Cockpit takes one package for each file name, so it would keep the
+  tested one of its commit out. Branch and dirty builds are published as before. When `just` is missing or can't read
+  that justfile, main's build isn't published, and the script exits 1.
 - **Already there:** the file is touched rather than copied, so the page, which shows the newest per app per day,
   puts it on top.
 - **Never fails the deploy.** `deploy-all.sh` starts it in the background with its output closed (a caller's `tee`
@@ -288,6 +294,9 @@ builds in another way must send nothing under `OTA_HOLD` and print that line its
 is a `.zip` (`ditto -c -k --keepParent Example.app …`), and an app for both can print two: one round decides both. Each
 is sent and decided by itself, so one that the Cockpit doesn't confirm doesn't delay the other's release or refusal. A
 failed hotfix is told at once; the build's other notice waits until both are decided.
+
+After a cable install, `ota-upload.sh` leaves main's build of such an app out
+([Over the air](#over-the-air-the-builds-folder-is-never-behind-the-devices)).
 
 These packages always go straight to the Cockpit's address below; `--send-thread` and the ssh host don't apply to them.
 

@@ -223,7 +223,7 @@ main_is_due() {
 
 # Fetch an app's main and make its checkout ready to build. Its commit goes into heads, or "" when nothing is to build.
 discover() { # <place in repos>
-  local repo name dir head when last wt since unfinished
+  local repo name dir head when last wt since unfinished round
   local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
   repo=$(cd "${repos[$1]}" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || repo=""
   name=$(basename -- "${repo:-${repos[$1]}}") dir=$state/$name
@@ -250,10 +250,11 @@ discover() { # <place in repos>
   # Main exactly, nothing left over (ignored files, such as the derived data, stay and keep the build quick).
   git -C "$wt" checkout -q --detach -f "$head" && git -C "$wt" clean -fdq ||
     { state_is "checkout $head" "can't check out ${head:0:8}"; return; }
+  release_has_round "$wt" 2>"$dir/ota.log"
+  round=$?
   # Unknown recipes are a failure, not "no round": that would offer an untested build.
-  (cd "$wt" && just --summary) >/dev/null 2>"$dir/ota.log" || { record_failed 1; return; }
-  # --show, because --summary leaves out a [private] recipe.
-  if (cd "$wt" && just --show test-release) >/dev/null 2>&1; then
+  [ "$round" != 2 ] || { record_failed 1; return; }
+  if [ "$round" = 0 ]; then
     if ! rounds ready 2>"$dir/ota.log"; then
       state_is "no-cockpit" "it has a test-release recipe, so its build must be held, and this machine can't: $(tail -1 "$dir/ota.log")"
       return

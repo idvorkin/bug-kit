@@ -674,6 +674,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **From:** apps that install their own updates; bead bug-6gis
 - **Status:**
   - `scripts/test-rounds.py`, run by `scripts/ota-watch.sh`, and `OTA_HOLD` in `scripts/ota-build.sh`. Verified on the host by `scripts/tests/test_test_rounds.py` with a stand-in app and a stand-in Cockpit, and once by hand against the Cockpit's own code in a scratch folder (2026-12-30). No app has a `test-release` recipe yet. Still to do: a real round and a real release, with the first app that gets one.
+  - After a cable install, `scripts/ota-upload.sh` publishes no main build of an app with the recipe (bug-0k4o). Verified on the host by `scripts/tests/test_ota_upload.py`, and by a dry run with the real `just` on a scratch clone of Exercise Analyzer (2026-12-30).
 
 #### Use Case:
 - **As someone** who uses my own apps every day
@@ -718,6 +719,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** Nothing can slip out untested
 - **Given:** an app pins an older `ota-build.sh`, also with a thread in its own recipe, or its `test-release` is private, or the machine has no Cockpit token
 - **Then:** the older one publishes nothing by itself, a private recipe counts like any other, and without a token nothing is built
+- **And given:** a clean build of main was installed over a cable
+- **Then:** it isn't copied to the builds page; a build of a branch or of uncommitted changes still is, marked as such
 
 ### User Story 038:
 
