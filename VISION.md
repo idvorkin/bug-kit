@@ -43,7 +43,7 @@ When looking up existing issues fails, filing stops rather than filing everythin
 A report with incomplete evidence stays pending and is retried, never marked seen.
 The listener polls every paired device and every app, and logs every poll, copy and filing outcome as a JSON line.
 The listener may start an agent on a filed report, unless whoever is already working on that app is blocked on the same problem.
-A dispatched agent may merge its own fix once the pipeline reaches checks-passed, within a rate limit the host Mac's driver sets across apps and agents.
+A dispatched agent merges its own fix by the same merge rule as every other change, within a rate limit the host Mac's driver sets across apps and agents.
 The tools are built for agents first: doctor and status speak JSON with meaningful exit codes.
 When an agent needs Igor's help, it links him to a viewer that shows the report with the extra information the agent has gathered.
 
