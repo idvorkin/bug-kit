@@ -26,7 +26,8 @@ done
 build_log=$(mktemp "${TMPDIR:-/tmp}/bugkit-signing.XXXXXX") || exit 1
 awake_pid=""
 cleanup() {
-  [ -z "$awake_pid" ] || { kill "$awake_pid"; wait "$awake_pid"; } 2>/dev/null
+  # KILL: a child just forked still has this shell's traps and can lose a TERM; the wait would then never end.
+  [ -z "$awake_pid" ] || { kill -KILL "$awake_pid"; wait "$awake_pid"; } 2>/dev/null
   rm -f "$build_log"
 }
 trap cleanup EXIT

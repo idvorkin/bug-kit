@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sourced, never run: the Mac-wide signing locks, for signing-guard.sh and ota-build.sh.
-#   xcode-signing.lock   held by a build that would use Xcode's Apple ID, one at a time
+#   xcode-signing.lock   held by a build that would use Xcode's Apple ID, one at a time, and by one that must sign alone
 #   signing-alone.lock   shared by every signing build, held alone by one that adds a device or a capability
 #   signing-gate.lock    held by a build that waits to sign alone; every other one passes through it first
 # (docs/ops/deploying.md, "Which lock a build takes")

@@ -17,7 +17,7 @@
 #   - an older build never lands last: the whole run holds this app's lock (~/tmp/agent/locks/install-<bundle>.lock) and
 #     its build folder's (<derived_data>/bugkit-build.lock), and each install the device's (device-<udid>.lock);
 #   - other apps' signing builds don't hold it back: signing-guard.sh takes the signing lock only for a build without the
-#     App Store Connect key. A --register run signs alone (BUGKIT_SIGN_ALONE=1); set that for a new capability too;
+#     App Store Connect key. A --register run takes it too and signs alone (BUGKIT_SIGN_ALONE=1); set that for a new capability too;
 #   - a failed build never installs the previous bundle: success is "BUILD SUCCEEDED" in the output (EA #43);
 #   - the app installed is the commit it names: a checkout pulled, switched or edited after the commit is read
 #     (under the locks) stops it (65), before the build or after it, with nothing installed (bug-px4n);

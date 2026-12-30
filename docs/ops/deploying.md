@@ -77,7 +77,7 @@ stale. In `~/tmp/agent/locks`, unless named otherwise:
 
 | Lock | Who holds it, and when | Why |
 |---|---|---|
-| `xcode-signing.lock` | `signing-guard.sh`, during a build that would use Xcode's Apple ID: `-allowProvisioningUpdates` without a usable key | such builds were never tried side by side, and one can cost the account ([signing.md](signing.md#no-provisioning-builds-while-the-mac-is-locked)) |
+| `xcode-signing.lock` | `signing-guard.sh`, during a build that would use Xcode's Apple ID: `-allowProvisioningUpdates` without a usable key; also with `BUGKIT_SIGN_ALONE=1`, since an app's older recipe holds only this one | such builds were never tried side by side, and one can cost the account ([signing.md](signing.md#no-provisioning-builds-while-the-mac-is-locked)) |
 | `signing-alone.lock` | `signing-guard.sh` and `ota-build.sh`: shared by every signing build, held alone with `BUGKIT_SIGN_ALONE=1` | adding a device or a capability beside another signing build was not tried |
 | `<derived data>/bugkit-build.lock` | `deploy-all.sh`, `ota-build.sh` and `build-cloudkit-reader.py`, for the whole run | two builds in one folder stop with Xcode's "database is locked" |
 | `install-<bundle-id>.lock` | an install recipe and `deploy-all.sh`, from generation to launch | an older build of the app, also one from another worktree, never lands last |
