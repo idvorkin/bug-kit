@@ -12,19 +12,22 @@
 #
 #   scripts/ota-watch.sh [--once] [--thread ID] [--send-thread ID] <app checkout>...
 #     --once       one pass over the apps, then exit (a test, or cron)
-#     --thread ID  post each failed publish to this Cockpit thread (larry post); default none. A published build
-#                  is never posted: /builds is the record, and each post wakes the thread's reader
-#     --send-thread ID  send the packages to this Cockpit thread (larry post) instead of over ssh; default ssh
+#     --thread ID  post each failed publish and the test rounds' notices to this Cockpit thread (larry post); default
+#                  none. A published build is never posted: /builds is the record, and each post wakes the thread's
+#                  reader
+#     --send-thread ID  send the packages to this Cockpit thread (larry post) instead of over ssh; default ssh.
+#                  Not for an app with a test round: its packages go straight to the Cockpit
 #
 # Environment: OTA_WATCH_POLL (seconds between passes, 60), OTA_WATCH_QUIET (seconds main must be unchanged before
 # building, 600), OTA_WATCH_QUIET_MAX (seconds it waits for that at most, 1800), OTA_WATCH_MAX_LOAD (60),
 # OTA_WATCH_STATE (~/tmp/agent/ota-watch: per app, the last built or failed commit and the worktree), OTA_WATCH_NOW
 # (seconds since the epoch, tests only); for the test rounds, test-rounds.py --help.
 #
-# Per app: exit 0 from `just ota` records the commit as published; 75 with no package (the lane was busy) tries again
-# next pass; 75 with a finished package (its upload unconfirmed) sends only that package again, after 10 minutes and
-# then hourly, and builds again only when main moves or the package is gone or changed; 78 (a signing credential needs
-# a person) and any other failure record the commit as failed, so it is not rebuilt until main moves, and say why.
+# Per app without a test round: exit 0 from `just ota` records the commit as published; 75 with no package (the lane
+# was busy) tries again next pass; 75 with a finished package (its upload unconfirmed) sends only that package again,
+# after 10 minutes and then hourly, and builds again only when main moves or the package is gone or changed; 78 (a
+# signing credential needs a person) and any other failure record the commit as failed, so it is not rebuilt until
+# main moves, and say why.
 # A second watcher exits 75 (one lock). The log has a line per change of state, not per pass.
 set -uo pipefail
 kit=$(cd "$(dirname "$0")" && pwd -P) || exit 1
