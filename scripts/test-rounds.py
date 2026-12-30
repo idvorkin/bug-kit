@@ -585,18 +585,14 @@ def hotfix_failed(st, name, app, build, p, got):
 
 def unfinished(st, name, main):
     """The build that was put back and must be made before main's newer commit, or None: without its package, the round
-    that runs for it or passed is lost. One that failed needs no package, so it is told now. One without a round waits
-    for main's to take its place."""
+    that runs for it or passed is lost. One that failed needs no package, and is told when main's commit is queued. One
+    without a round waits for main's to take its place."""
     app = st["apps"].get(name, {"builds": []})
     for build in [b for b in app["builds"] if b["build"] == "building" and b["commit"] != main]:
         # Not for ever: a build that is put back each time may need what main has now.
         if build["round"] in ("running", "passed") and now() - build["queued"] < OVERDUE:
             return build
-        if build["packages"]:
-            continue
-        if build["round"] == "failed":
-            finish(st, name, app, build)
-        elif not build["round"]:
+        if not build["packages"] and not build["round"]:
             build["due"] = False
             app["wait"] = "main moved before its build"
     return None
@@ -723,7 +719,11 @@ def main(argv):
                                                "late_told": None, "wait": None})
             app.update(repo=repo, newest=commit)
             before = app["builds"][-1] if app["builds"] else None
-            app["builds"] = [b for b in app["builds"] if b["packages"] or b["commit"] == commit]
+            for b in [b for b in app["builds"] if not b["packages"] and b["commit"] != commit]:
+                if b["round"] == "failed":
+                    finish(st, name, app, b)
+                else:
+                    app["builds"].remove(b)
             if not find(app, commit):
                 superseded = before and not (before["round"] or before["skipped"] or before.get("hotfix"))
                 app["builds"].append({"commit": commit, "queued": now(), "build": "building", "packages": [],

@@ -274,7 +274,7 @@ again. If builds wait 3 hours without a round, one notice says why, also when th
 package went missing before it was sent, is made before main's newer commit, so that round counts. The newest build
 comes right after, with a round of its own. Main's newer commit goes first in these cases:
 
-- The round failed: its notice goes out, and the build isn't made.
+- The round failed: its notice goes out when the newer commit is queued, and the build isn't made.
 - The round found no room or was cut off: the next round is the newest build's.
 - The build still isn't made 12 hours after it was queued: main may have the repair of what holds it back.
 

@@ -1129,6 +1129,28 @@ def test_a_failed_round_is_told_without_making_its_build_once_main_has_moved(kit
     assert kitchen.cockpit.states() == {file(newer): "released"}
 
 
+def test_a_failed_round_whose_build_is_not_made_never_lets_an_older_build_have_the_next(kitchen):
+    waiting = git(kitchen.apps[0], "rev-parse", "HEAD")
+    with kitchen.another_watchers_round():
+        kitchen.at(0)
+    failed = kitchen.merge()
+    kitchen.tell("build-rc", "75")
+    kitchen.tell("round-rc", "1")
+    kitchen.at(20)
+    kitchen.untell("build-rc")
+    kitchen.untell("round-rc")
+    newer = kitchen.merge(minute=39)
+    assert "merged 60 s ago" in kitchen.at(40)
+    assert kitchen.did("test-release") == [("timer", failed)]
+    for minute in (50, 51, 52):
+        kitchen.at(minute)
+    assert kitchen.did("test-release") == [("timer", failed), ("timer", newer)]
+    assert kitchen.did("ota") == [("timer", waiting), ("timer", failed), ("timer", newer)]
+    assert kitchen.cockpit.states() == {file(waiting): "held", file(newer): "released"}
+    [text] = kitchen.notices().values()
+    assert text.count("---") == 1 and f"{failed[:8]} failed its full test round" in text
+
+
 @pytest.mark.parametrize("end", ["no room", "cut off"])
 def test_a_round_without_a_verdict_leaves_the_next_one_to_the_newest_build(kitchen, end):
     older = git(kitchen.apps[0], "rev-parse", "HEAD")
