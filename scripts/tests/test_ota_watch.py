@@ -125,31 +125,62 @@ def test_the_30_minutes_count_only_while_main_keeps_moving(tmp_path):
     assert builds(tmp_path) == []
 
 
-@pytest.mark.parametrize("change", ["main", "load"])
-def test_each_app_is_checked_again_right_before_its_own_build(tmp_path, change):
+def two_apps(tmp_path, during):
+    """`app` and `other`, of one origin; `during` runs while `app` builds. The third value is one pass over both."""
     seed, app, env = setup(tmp_path)
-    old = git(seed, "rev-parse", "HEAD")
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", str(tmp_path / "origin.git"), str(other)], check=True)
-    fake_load(tmp_path, 1)
-    during = {"main": f'git -C "{seed}" -c user.name=t -c user.email=test@localhost commit -q --allow-empty -m two\n'
-                      f'git -C "{seed}" push -q origin main\n',
-              "load": "echo \"echo '{ 1.00 200000.00 1.00 }'\" > \"$(command -v sysctl)\"\n"}[change]
     just = tmp_path / "bin" / "just"
-    just.write_text(just.read_text().replace("exit \"${FAKE_RC:-0}\"", during + 'exit "${FAKE_RC:-0}"'))
-    later = int(time.time()) + 700
-    out = subprocess.run(["/bin/bash", str(SCRIPT), "--once", str(app), str(other)], capture_output=True, text=True,
-                         env={**env, "OTA_WATCH_NOW": str(later)}, timeout=60)
-    assert out.returncode == 0, out.stdout + out.stderr
-    [line] = builds(tmp_path)
-    assert "/state/app/checkout" in line and line.split(" ")[1] == old
-    assert not (tmp_path / "state" / "other" / "last").exists()
-    assert ("other: load 200000" in out.stdout) == (change == "load")
+    just.write_text(just.read_text().replace(
+        'exit "${FAKE_RC:-0}"', f'case $PWD in */app/checkout)\n{during} ;; esac\nexit "${{FAKE_RC:-0}}"'))
+
+    def both(now):
+        out = subprocess.run(["/bin/bash", str(SCRIPT), "--once", str(app), str(other)], capture_output=True, text=True,
+                             env={**env, "OTA_WATCH_NOW": str(now)}, timeout=60)
+        assert out.returncode == 0 and out.stderr == "", out.stdout + out.stderr
+        return out.stdout
+
+    return seed, other, env, both
+
+
+def built(tmp_path) -> list[tuple[str, str]]:
+    return [(Path(where).parent.name, commit) for where, commit, _ in (line.rsplit(" ", 2) for line in builds(tmp_path))]
+
+
+def test_the_load_is_read_again_right_before_each_build(tmp_path):
+    seed, other, env, both = two_apps(
+        tmp_path, "echo \"echo '{ 1.00 200000.00 1.00 }'\" > \"$(command -v sysctl)\"")
+    head = git(seed, "rev-parse", "HEAD")
     fake_load(tmp_path, 1)
-    newest = git(seed, "rev-parse", "HEAD")
-    assert (newest != old) == (change == "main")
+    later = int(time.time()) + 700
+    assert "other: load 200000" in both(later)
+    assert built(tmp_path) == [("app", head)]
+    fake_load(tmp_path, 1)
     watch(other, env, now=later + 700)
-    assert builds(tmp_path)[-1].split(" ")[1] == newest
+    assert built(tmp_path) == [("app", head), ("other", head)]
+
+
+@pytest.mark.parametrize("nothing_to_build", [False, True])
+@pytest.mark.parametrize("quiet", [True, False])
+def test_main_moves_while_another_app_builds(tmp_path, quiet, nothing_to_build):
+    # bug-bbyt: the app is looked up again at its turn, so it doesn't wait for the next pass once its main is quiet.
+    seed = tmp_path / "seed"
+    later = int(time.time()) + 7000
+    merged = later - (601 if quiet else 60)
+    _, other, env, both = two_apps(
+        tmp_path, f'GIT_COMMITTER_DATE="{merged} +0000" git -C "{seed}" -c user.name=t -c user.email=test@localhost '
+                  f'commit -q --allow-empty -m two\ngit -C "{seed}" push -q origin main')
+    old = git(seed, "rev-parse", "HEAD")
+    if nothing_to_build:  # when the pass begins: main's commit is already out
+        watch(other, env, now=later - 60)
+    before = built(tmp_path)
+    said = both(later)
+    new = git(seed, "rev-parse", "HEAD")
+    assert new != old
+    assert built(tmp_path)[len(before):] == [("app", old)] + ([("other", new)] if quiet else [])
+    assert (f"other: {new[:8]} merged 60 s ago" in said) == (not quiet)
+    watch(other, env, now=later + 700)
+    assert built(tmp_path)[len(before):] == [("app", old), ("other", new)]
 
 
 def test_a_missing_checkout_is_logged_once_until_it_recovers(tmp_path):
