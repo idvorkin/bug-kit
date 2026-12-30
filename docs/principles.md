@@ -120,7 +120,8 @@ These come from months of fixing bugs on devices the agent cannot see. Sources: 
     - Every report becomes one issue, filed once: a marker `<!-- bug:<reported_at> -->` / `<!-- bug-id:<id> -->`
       in the body makes filing idempotent.
     - Every fix is one commit, or one PR, that names its issue (`Fixes #N`). Never bundle fixes.
-    - Close the issue once the build is on the device, with a comment that says what was verified where.
+    - Close the issue when its fix is on main, with a comment that says what was verified where and what is still to
+      try on the device.
     - A bug reported by voice gets an issue too, so the trail is complete.
     - Before fixing, find or write the user story the report belongs to. A request becomes a new story; a bug
       gets an entry on its story's `**Issues:**` line before the fix, so What's new can link the fix to its story.
