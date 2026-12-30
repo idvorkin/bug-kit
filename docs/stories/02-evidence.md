@@ -100,6 +100,8 @@ Part of the [BugKit stories](README.md).
 - **Summary:** A status line every few seconds (technical)
 - **From:** device-debug-loop; EA `clock` (#23), `sync_status` (#231); CG `call_out_level` (#186)
 - **Status:** `SessionLog.status(every:)`, verified on the host by `theStatusLineRepeats`.
+  - It keeps writing while the app keeps every core busy (bug-tw61): its timer has a queue of its own, verified on the
+    host by `theStatusLineDoesNotWaitForTheSharedPool`.
   - `memory: true` adds `rss_mb` (MM's special sauce), verified on the host by `residentMemoryIsReadable` and
     `theStatusLineCarriesRSSWhenAsked`.
 
@@ -111,7 +113,8 @@ Part of the [BugKit stories](README.md).
 #### Acceptance Criteria:
 - **Scenario:** A stuck pass
 - **Given:** `log.status(every: 5) { [...] }`
-- **Then:** the log has a `status` line every 5 s with those fields, until the app ends
+- **Then:** the log has a `status` line every 5 s with those fields, also while the app keeps every core busy, until the
+  app ends
 
 - **Scenario:** A leak, or the memory limit
 - **Given:** `log.status(every: 5, memory: true) { [...] }`

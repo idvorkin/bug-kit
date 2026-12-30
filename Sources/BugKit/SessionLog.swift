@@ -127,7 +127,9 @@ public final class SessionLog: @unchecked Sendable {
     _ type: String = "status", every seconds: Double, memory: Bool = false,
     _ fields: @escaping @Sendable () -> [String: JSONValue]
   ) {
-    let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+    // bug-tw61: a queue of its own, not the shared utility pool: that one starts no thread while more urgent work keeps
+    // every core busy, and a busy app then logs no status at all.
+    let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "bugkit.session-log.status", qos: .utility))
     timer.schedule(deadline: .now() + seconds, repeating: seconds)
     timer.setEventHandler { [weak self] in
       var line = fields()

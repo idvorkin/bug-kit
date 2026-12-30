@@ -920,14 +920,16 @@
     #expect(!fixture.dictation.starting)
   }
 
+  /// Signals a gate the main thread waits for with a limit. Not the shared pool: it runs nothing while other tests keep
+  /// every core busy, and the limit then passes first (bug-tw61).
+  private let gateQueue = DispatchQueue(label: "bugkit.tests.gate")
+
   /// A dictation whose microphone is held inside its opening until the gate is signalled.
   @MainActor
   private func heldOpening(
-    stopWait: Double = 3, firstAudioWait: (notice: Duration, limit: Duration) = (.seconds(5), .seconds(15)),
-    hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false }
+    stopWait: Double = 3, hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false }
   ) async throws -> (DictationFixture, DispatchSemaphore) {
-    let fixture = try DictationFixture(
-      hostMicrophoneBusy: hostMicrophoneBusy, firstAudioWait: firstAudioWait, stopWait: stopWait)
+    let fixture = try DictationFixture(hostMicrophoneBusy: hostMicrophoneBusy, stopWait: stopWait)
     let gate = DispatchSemaphore(value: 0)
     fixture.capture.startGate = gate
     fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
@@ -940,7 +942,7 @@
   @Test func aStopWhileTheMicrophoneOpensLeavesNoneOpen() async throws {
     let (fixture, gate) = try await heldOpening()
     defer { fixture.cleanup() }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { gate.signal() }
+    gateQueue.asyncAfter(deadline: .now() + 0.2) { gate.signal() }
     fixture.dictation.stop(why: "call_started")
     // The next line of the app starts its call: nothing of dictation may be left.
     #expect(!fixture.dictation.busy)
@@ -1168,7 +1170,7 @@
     fixture.capture.listGate = gate
     let refresh = Task { await fixture.dictation.refreshMicrophones() }
     try await fixture.until { fixture.capture.session == "listing" }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { gate.signal() }
+    gateQueue.asyncAfter(deadline: .now() + 0.2) { gate.signal() }
     fixture.dictation.stop(why: "call_started")
     #expect(fixture.capture.session == "app", "a stop waits for the listing to put it back")
     #expect(fixture.capture.activations == 1)
@@ -1375,9 +1377,13 @@
     defer { fixture.cleanup() }
     fixture.capture.silent = true
     fixture.dictation.toggle(note: "typed") { fixture.note.value = $0 }
+    try await fixture.until { fixture.events.last("dictation_start") != nil }
+    try await fixture.waits.pass(.milliseconds(150))
     try await fixture.until { fixture.dictation.noSoundYet }
     #expect(fixture.dictation.starting, "it goes on trying")
     #expect(fixture.dictation.problem == nil)
+    try await fixture.until { !fixture.dictation.silentState.isEmpty }
+    try await fixture.waits.pass(.milliseconds(3850))
     try await fixture.until { !fixture.dictation.busy }
     #expect(!fixture.dictation.noSoundYet)
     #expect(fixture.dictation.problem == "No sound came from the microphone. Your note is still here.")
@@ -1398,19 +1404,23 @@
     defer { fixture.cleanup() }
     fixture.capture.silent = true
     fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
+    try await fixture.until { fixture.events.last("dictation_start") != nil }
+    try await fixture.waits.pass(.milliseconds(100))
     try await fixture.until { fixture.dictation.noSoundYet }
     fixture.capture.send(Data([0, 0]))
     try await fixture.until { fixture.dictation.listening }
     #expect(!fixture.dictation.noSoundYet)
-    try await Task.sleep(for: .milliseconds(4500))
+    try await fixture.waits.pass(.milliseconds(3900))
     #expect(fixture.dictation.listening, "the start's limit no longer counts")
     #expect(fixture.dictation.problem == nil)
   }
 
   @MainActor
   @Test func anOpeningThatNeverReturnsAlsoEndsAsAFailedStart() async throws {
-    let (fixture, gate) = try await heldOpening(firstAudioWait: (.milliseconds(50), .milliseconds(200)))
+    let (fixture, gate) = try await heldOpening()
     defer { fixture.cleanup() }
+    try await fixture.waits.pass(.seconds(5))
+    try await fixture.waits.pass(.seconds(10))
     try await fixture.until { fixture.dictation.problem != nil }
     #expect(fixture.dictation.problemState["stage"] == .string("capture"))
     #expect(!fixture.dictation.starting)
@@ -1478,6 +1488,7 @@
     let queue: DictationAudioQueue
     let dictation: NoteDictation
     let busySignal = BugKitBusy()
+    let waits = HeldWaits()
     init(
       microphone: (@MainActor () async -> Bool)? = nil,
       hostMicrophoneBusy: @escaping @MainActor () -> Bool = { false },
@@ -1507,7 +1518,7 @@
           speechStatus: { "authorized" }),
         defaults: defaults, hostMicrophoneBusy: hostMicrophoneBusy, hostAcquireMicrophone: hostAcquireMicrophone,
         hostReleaseMicrophone: hostReleaseMicrophone, finishCap: finishCap, firstAudioWait: firstAudioWait,
-        audioQueue: queue, drawn: drawn, busySignal: busySignal)
+        sleep: waits.sleep, audioQueue: queue, drawn: drawn, busySignal: busySignal)
     }
     func until(_ predicate: @MainActor () -> Bool) async throws {
       for _ in 0..<2_000 {
@@ -1517,7 +1528,29 @@
       Issue.record("dictation did not reach expected state")
       throw TestNoteError.failed
     }
-    func cleanup() { dictation.stop(why: "test_closed"); defaults.removePersistentDomain(forName: suite) }
+    func cleanup() {
+      dictation.stop(why: "test_closed"); waits.passAll(); defaults.removePersistentDomain(forName: suite)
+    }
+  }
+
+  /// Holds each wait for the first audio until the test lets it pass (bug-tw61): on GitHub's runner other tests hold the
+  /// main thread for seconds, longer than any real limit a test could race. A cancelled wait stays held too, so a limit
+  /// that should no longer count gets its chance to end the dictation.
+  @MainActor private final class HeldWaits {
+    private var held: [(duration: Duration, wait: CheckedContinuation<Void, Never>)] = []
+    func sleep(_ duration: Duration) async {
+      await withCheckedContinuation { held.append((duration, $0)) }
+    }
+    /// Returns once what waited has gone on: it is queued on the main actor before this is.
+    func pass(_ duration: Duration) async throws {
+      for _ in 0..<2_000 where !held.contains(where: { $0.duration == duration }) {
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      let index = try #require(held.firstIndex { $0.duration == duration }, "nothing waits \(duration)")
+      held.remove(at: index).wait.resume()
+      await Task.yield()
+    }
+    func passAll() { while let next = held.popLast() { next.wait.resume() } }
   }
 
   @MainActor private final class NoteValue { var value = "" }
@@ -1719,7 +1752,7 @@
         Issue.record("main thread was not released")
       }
     }
-    defer { DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(30)) { release.signal() } }
+    defer { gateQueue.asyncAfter(deadline: .now() + .milliseconds(30)) { release.signal() } }
     for await _ in held.stream {}
     await body()
   }
