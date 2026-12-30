@@ -271,11 +271,11 @@ starts again on the newest build, without a new build of the package.
 
 **The build must not publish itself.** The watcher sets `OTA_HOLD=1` for `just ota`. `ota-build.sh` then sends nothing
 and prints `ota-package: <name>-<sha8>.ipa at <path>`; one from an older pin can't reach the host it is given nor post
-to a thread (`scripts/held/larry` stands in for `larry`), and the watcher sends the package it leaves. A recipe that builds in another way must send nothing under `OTA_HOLD` and print
-that line itself, once for each package. A Mac app's is a `.zip` (`ditto -c -k --keepParent Example.app …`), and an app
-for both can print two: one round decides both. Each is sent and decided by itself, so one that the Cockpit doesn't
-confirm doesn't delay the other's release or refusal. A failed hotfix is told at once; the build's other notice waits
-until both are decided.
+to a thread (`scripts/held/larry` stands in for `larry`), and the watcher sends the package it leaves. A recipe that
+builds in another way must send nothing under `OTA_HOLD` and print that line itself, once for each package. A Mac app's
+is a `.zip` (`ditto -c -k --keepParent Example.app …`), and an app for both can print two: one round decides both. Each
+is sent and decided by itself, so one that the Cockpit doesn't confirm doesn't delay the other's release or refusal. A
+failed hotfix is told at once; the build's other notice waits until both are decided.
 
 These packages always go straight to the Cockpit's address below; `--send-thread` and the ssh host don't apply to them.
 
