@@ -35,7 +35,7 @@ if args[:3] == ['devicectl', 'list', 'devices']:
     pathlib.Path(args[args.index('--json-output') + 1]).write_text(json.dumps({'result': {'devices': [
         {'identifier': 'device-id', 'hardwareProperties': {'reality': 'physical', 'udid': 'hardware-id',
          'deviceType': 'iPhone', 'marketingName': 'Test Phone'}}] + ([
-        {'identifier': 'watch-id', 'hardwareProperties': {'reality': 'physical', 'udid': 'watch-hardware-id',
+        {'identifier': 'watch-id', 'hardwareProperties': {'reality': 'physical', 'udid': '00008310-000A40001011',
          'deviceType': 'appleWatch', 'marketingName': 'Test Watch'}}] if os.environ.get('TEST_WATCH') else [])}}))
 else:
     with open(os.environ['TEST_DEPLOY_CALLS'], 'a') as f:
@@ -188,6 +188,23 @@ def test_a_watch_install_that_hangs_stops_at_its_limit_and_the_deploy_says_so(tm
     assert result.returncode == 1, result.stdout + result.stderr
     assert "test-phone: installed and launched" in result.stdout
     assert "test-watch: watch install did not finish within 1 s" in result.stdout
+
+
+def test_a_watch_that_another_install_holds_is_reported_busy_and_fails_the_run(tmp_path):
+    # Its UDID contains the codes of a sleeping watch, and lockf's message names the lock's file.
+    (tmp_path / "bin").mkdir()
+    lockf = tmp_path / "bin" / "lockf"
+    lockf.write_text('#!/bin/bash\n[ "$1 $2 $3" = "-k -t 3600" ] || exit 2\nshift 3\nexec /usr/bin/lockf -k -t 0 "$@"\n')
+    lockf.chmod(0o755)
+    lock = tmp_path / "tmp/agent/locks/device-00008310-000A40001011.lock"
+    lock.parent.mkdir(parents=True)
+    with lock.open("w") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        result, calls = deploy(tmp_path, watch=True)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "test-watch: watch app not installed: another install on it" in result.stdout
+    assert "asleep" not in result.stdout
+    assert "watch-id" not in calls.read_text()
 
 
 # bug-px4n: the build bakes in the commit read at the start, so it must be the code that was built.

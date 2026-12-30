@@ -85,10 +85,12 @@ stale. In `~/tmp/agent/locks`, unless named otherwise:
 
 - **An app's recipe never takes `xcode-signing.lock`.** The guard knows whether the build has the key. A recipe that still
   wraps the guard in it works, but holds back every build without the key, and waits for them.
+  Until it takes `install-<bundle-id>.lock`, it is not kept apart from `deploy-all.sh` for the same app.
 - **Drop that wrapper only with a guard that takes the lock itself** (`scripts/VERSION` 3, or the app's pinned BugKit
   from the release with it). With an older guard, a build without the key would run without the lock.
 - **A build that adds a device or a capability runs alone:** set `BUGKIT_SIGN_ALONE=1` for it
-  (`deploy-all.sh --register` does). It waits for the signing builds that run, and later ones wait for it.
+  (`deploy-all.sh --register` does). It waits for the signing builds that run, and later ones wait for it:
+  it holds `signing-gate.lock` while it waits, and every other signing build passes through that lock first.
 - **Exit 75:** a lock stayed busy for an hour. Nothing was built or, for the device's lock, installed.
 - **`-k` keeps the lock's file,** so a waiter never locks one that was just removed.
 - **A simulator test beside a signing build can fail on a busy Mac** (EA): its waits run out, or a check reads the previous result. Run it again alone before you trust a failure.

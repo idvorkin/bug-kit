@@ -474,7 +474,9 @@ def lock_env(tmp_path, build):
     """The guard's fakes, a build that reports who else could lock what, and the arguments for one kind of build."""
     env = fake_tools(tmp_path, [UNLOCKED])
     env["BUG_KIT_SIGNING_WAIT"] = "1"
-    tool(tmp_path / "bin", "fake-build", '''import fcntl, os
+    tool(tmp_path / "bin", "fake-build", '''import fcntl, json, os, sys
+with open(os.path.join(os.environ["GUARD_TEST_ROOT"], "builds.jsonl"), "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
 for name in ("xcode-signing", "signing-alone"):
     with open(os.path.join(os.environ["HOME"], "tmp/agent/locks", name + ".lock"), "a") as f:
         state = "held"
@@ -536,3 +538,46 @@ def test_a_lock_the_caller_holds_already_is_not_waited_for(tmp_path, build, call
     result = subprocess.run(command, env=env, cwd=tmp_path, capture_output=True, text=True, timeout=HANGS)
     assert result.returncode == 0, result.stderr
     assert "xcode-signing held" in result.stdout
+
+
+def started(env, *command, **kwargs):
+    return subprocess.Popen(command, env=env, cwd=env["GUARD_TEST_ROOT"], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, **kwargs)
+
+
+def until_it_waits_or_ends(run):
+    return any("waiting up to" in line for line in run.stderr)
+
+
+def alone_and_later(env):
+    """A build that must sign alone, once it waits for the one that runs, and then a keyed one, once it waits or ended."""
+    env = {**env, "BUG_KIT_SIGNING_WAIT": str(HANGS)}
+    alone = started({**env, "BUGKIT_SIGN_ALONE": "1"}, str(GUARD), "fake-build", "alone", "-allowProvisioningUpdates")
+    assert until_it_waits_or_ends(alone)
+    later = started(env, str(GUARD), "fake-build", "later", "-allowProvisioningUpdates")
+    until_it_waits_or_ends(later)
+    return alone, later
+
+
+def test_a_later_build_waits_for_one_that_waits_to_sign_alone(tmp_path):
+    """The intent: a run that adds a device or a capability stays alone, and later builds wait for it (story 03)."""
+    env = lock_env(tmp_path, "keyed")
+    with held_elsewhere(lock_file(tmp_path, "signing-alone"), "SH"):
+        runs = alone_and_later(env)
+    assert [run.wait(timeout=HANGS) for run in runs] == [0, 0]
+    assert [build[0] for build in builds(tmp_path)] == ["alone", "later"]
+
+
+def test_a_running_builds_own_guard_goes_ahead_of_one_that_waits_to_sign_alone(tmp_path):
+    """The intent: a run that adds a device or a capability stays alone, so it waits for the builds that run (story 03).
+    ota-build.sh holds signing-alone.lock before it starts the guard: a guard that waited behind the other would never end."""
+    env = lock_env(tmp_path, "keyed")
+    script = '. "$0" && signing_locks_take 0 && echo held && read -r && "$@"'
+    running = started(env, "/bin/bash", "-c", script, str(ROOT / "scripts/signing-locks.sh"),
+                      str(GUARD), "fake-build", "running", "-allowProvisioningUpdates", stdin=subprocess.PIPE)
+    assert running.stdout.readline() == "held\n"
+    runs = alone_and_later(env)
+    _, errors = running.communicate("\n", timeout=HANGS)
+    assert running.returncode == 0, errors
+    assert [run.wait(timeout=HANGS) for run in runs] == [0, 0]
+    assert [build[0] for build in builds(tmp_path)] == ["running", "alone", "later"]

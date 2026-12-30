@@ -227,6 +227,9 @@ if [ "$watch" = 1 ]; then
     elif grep -q 'did not finish within' "$tmp/watch"; then
       echo "== $name: $(grep -m1 'did not finish within' "$tmp/watch" | sed 's/;.*//') (watch asleep or unreachable?)"
       status=1
+    elif grep -q 'already locked' "$tmp/watch"; then
+      echo "== $name: watch app not installed: another install on it held it for an hour"
+      status=1
     elif grep -q -E '1011|4000|usage assertion|timed out|Timeout' "$tmp/watch"; then
       echo "== $name: the watch is asleep (not on the wrist and awake); install again when it is"
     else
