@@ -192,12 +192,12 @@ class Kitchen:
         }.items():
             (tmp / "bin" / name).write_text(body)
             (tmp / "bin" / name).chmod(0o755)
+        self.t0 = int(time.time()) + 601
         self.apps = [self.app("timer")]
         self.env = {**{k: v for k, v in os.environ.items() if not k.startswith("OTA_")},
                     "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "HOME": str(tmp / "home"), "KITCHEN": str(self.dir),
                     "OTA_WATCH_STATE": str(tmp / "state"), "OTA_WATCH_MAX_LOAD": "100000",
                     "OTA_COCKPIT_DIR": str(tmp / "sign-in"), "OTA_WATCH_QUIET": "600"}
-        self.t0 = int(time.time()) + 601
 
     def step(self, minutes):
         """What a person runs by hand, or the watcher beside a build."""
@@ -232,7 +232,9 @@ class Kitchen:
     def merge(self, name="timer"):
         seed = self.tmp / f"{name}-seed"
         git(seed, "add", "-A")
-        git(seed, "commit", "-q", "--allow-empty", "-m", f"merge {time.time_ns()}")
+        subprocess.run(["git", "-C", str(seed), "-c", "user.name=t", "-c", "user.email=test@localhost", "commit", "-q",
+                        "--allow-empty", "-m", f"merge {time.time_ns()}"], check=True,
+                       env={**os.environ, "GIT_COMMITTER_DATE": f"{self.t0 - 601} +0000"})
         git(seed, "push", "-q", "origin", "main")
         return git(seed, "rev-parse", "HEAD")
 
