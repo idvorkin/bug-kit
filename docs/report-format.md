@@ -57,6 +57,23 @@ With a logger, `BugKitMacUpdater` emits session log events with `type: "mac_upda
 | `refused` | `why` (message), `from` |
 | `close` | `build` (label of the dismissed banner) |
 
+## Running state
+
+`Library/Application Support/BugKit/running.json`, in the app's own folder on an iPhone or iPad (story 109). Rewritten
+whole whenever one of these changes, and removed when it can't be written:
+
+```json
+{"pid": 4331, "build": "1364", "onScreen": false, "busy": ["call"]}
+```
+
+| Field | Meaning |
+|---|---|
+| `pid`, `build` | The process that wrote it and its `CFBundleVersion`. For any other process or build the file says nothing |
+| `onScreen` | False only once the whole app is in the background |
+| `busy` | `call`, `recording`, `timer`, `unsent`, `unsaved`: what is marked now |
+
+`scripts/bugkit-device-update.py` reads it. It is no report and is never uploaded.
+
 ## Dictation interruption records
 
 On iOS, each audio-session interruption notification delivered to an active dictation capture produces one

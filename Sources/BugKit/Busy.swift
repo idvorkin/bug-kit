@@ -39,6 +39,7 @@ public final class BugKitBusy: @unchecked Sendable {
 
   private let lock = NSLock()
   private var marks: [UUID: BugKitBusyReason] = [:]
+  private var observers: [@Sendable () -> Void] = []
 
   public init() {}
 
@@ -53,6 +54,10 @@ public final class BugKitBusy: @unchecked Sendable {
   /// "Installing waits until the call ends.", for a screen that offers an install; nil when nothing is busy.
   public var waitLine: String? { reasons.first.map { "Installing waits until \($0.ending)." } }
 
+  /// `told` runs on the thread that changed a mark, before that call returns: a recording in the background must be
+  /// known outside the app before it begins.
+  func observe(_ told: @escaping @Sendable () -> Void) { lock.withLock { observers.append(told) } }
+
   fileprivate func set(_ reason: BugKitBusyReason?, for mark: UUID) {
     let changed = lock.withLock {
       let before = Set(marks.values)
@@ -60,6 +65,7 @@ public final class BugKitBusy: @unchecked Sendable {
       return before != Set(marks.values)
     }
     guard changed else { return }
+    for told in lock.withLock({ observers }) { told() }
     DispatchQueue.main.async { NotificationCenter.default.post(name: Self.changed, object: self) }
   }
 }

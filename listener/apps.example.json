@@ -10,6 +10,7 @@
       "name": "example-app",
       "ota_name": "example",
       "bundle": "com.example.app",
+      "auto_install": true,
       "repo": "~/gits/example-app",
       "pull_extra": [
         "Documents/Inbox/com.apple.watchconnectivity"
