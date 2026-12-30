@@ -197,11 +197,13 @@ scripts/ota-watch.sh --thread <cockpit thread> ~/gits/example-app ~/gits/other-a
 ```
 
 Each pass (every `OTA_WATCH_POLL`, 60 s) fetches each app's `origin/main`. Once main has been unchanged for
-`OTA_WATCH_QUIET` (600 s, so a merge batch is one build) and the Mac's 5-minute load is under `OTA_WATCH_MAX_LOAD`
-(60), it checks main out into `~/tmp/agent/ota-watch/<app>/checkout`, a worktree of its own, and runs the app's
-`just ota` there, one app at a time. 0 records the commit as published; 75 is a wait (below); any other exit
+`OTA_WATCH_QUIET` (600 s, so a merge batch is one build), or has kept moving for 30 minutes, and
+the Mac's 5-minute load is under `OTA_WATCH_MAX_LOAD` (60), it checks main out into `~/tmp/agent/ota-watch/<app>/checkout`, a worktree of its own, and runs the app's
+`just ota` there, one app at a time. Right before each build it fetches and looks at the load again: a commit that is no
+longer main is left to the next pass. 0 records the commit as published; 75 is a wait (below); any other exit
 (78: a signing credential needs a person) is recorded as a failure and that commit isn't retried until main moves.
-`--thread` posts failure notices. Use `--send-thread` for packages.
+`--thread` posts failure notices and the [test rounds'](#tested-before-it-is-offered-test-release). Use `--send-thread`
+for the packages of apps without a test round.
 The worktree keeps its ignored derived data between builds. A gitignored input an app's `just ota` needs (a model,
 secrets from the environment) must be reachable from that worktree.
 
@@ -231,6 +233,73 @@ destination, including a thread from an earlier attempt.
 
 The watcher and publisher require `larry` on the PATH for thread delivery (exit 69 if missing). Each attempt runs
 `larry threads --limit 1` within `OTA_LARRY_PROBE` (30 s), then posts the package within `OTA_LARRY_TIMEOUT` (900 s).
+
+## Tested before it is offered: `test-release`
+
+Story 108. An app whose justfile has a `test-release` recipe is offered only builds that passed it. The watcher sends
+each build to the Cockpit **held**, runs the recipe on the same commit beside the build, and releases or refuses the
+build by how the recipe ends. An app without the recipe is published as before, as soon as it is built.
+
+The recipe is the app's full test round. It runs in `~/tmp/agent/ota-watch/<app>/round-checkout`, a worktree of its own
+that keeps its ignored files.
+
+| It ends with | Means |
+|---|---|
+| 0 | passed: the build is released |
+| 75 | no room on the Mac (no free simulator or lane): tried again after 5 minutes, nothing is decided |
+| anything else, or no end within `OTA_ROUND_TIMEOUT` (6 hours) | failed: the build is never offered, and one notice goes to `--thread` |
+
+Known failures and quarantined tests don't fail a round, and neither does a test that passes on its second try: the
+recipe decides that and exits 0. It tells the watcher about tests by name, one line each, in the file
+`$TEST_RELEASE_NOTES`:
+
+- `failed: <test>`: named in the failure's notice.
+- `flaky: <test>`: passed only when tried again. Named once in a notice, also when the round failed, to be repaired.
+- `skipped: <test> (<why>)`: not run, such as a microphone test on a locked Mac. Named once, to be run later.
+
+`TEST_RELEASE_OVERDUE=1` says that new builds have waited 12 hours without one that passed, so a recipe that shares
+lanes with branch work can take them first. Only a release ends those 12 hours: a failed round, or a build that failed
+to build, leaves them running.
+
+**Which round runs:** one at a time over all apps and watchers (`~/tmp/agent/locks/test-release.lock`), and only while
+the Mac's load is under `OTA_WATCH_MAX_LOAD`. A hotfix that is already out goes first, then an app that is overdue, then
+the shortest by its last run. The watcher queues the due heads of all its apps before choosing a round for that pass.
+A round takes the app's newest build; older ones that had none stay held. A merge never
+restarts a running round, and a build that passed is released even when main has moved. A build whose round has begun is
+made whatever the load is and although main moved; any other is put off, and gets no round until the watcher queues it
+again. If builds wait 3 hours without a round, one notice says why, also when the Mac was too busy to build them.
+
+**Two delays to know about** (nothing untested is offered in either):
+
+- When a build whose round has begun is put back, because its lane stayed busy or the watcher stopped mid-build, and main
+  moves before it is made, that round is lost. The app's newest build gets the next one.
+- An app whose main moved while another app was building waits for the next pass, even when it is already quiet. This
+  also holds for apps without a `test-release` recipe.
+
+**After a restart:** a round goes on without the watcher, and the next watcher reads its result. One that was cut off
+starts again on the newest build, without a new build of the package.
+
+**The build must not publish itself.** The watcher sets `OTA_HOLD=1` for `just ota`. `ota-build.sh` then sends nothing
+and prints `ota-package: <name>-<sha8>.ipa at <path>`; one from an older pin can't reach the host it is given nor post
+to a thread (`scripts/held/larry` stands in for `larry`), and the watcher sends the package it leaves. A recipe that
+builds in another way must send nothing under `OTA_HOLD` and print that line itself, once for each package. A Mac app's
+is a `.zip` (`ditto -c -k --keepParent Example.app …`), and an app for both can print two: one round decides both. Each
+is sent and decided by itself, so one that the Cockpit doesn't confirm doesn't delay the other's release or refusal. A
+failed hotfix is told at once; the build's other notice waits until both are decided.
+
+These packages always go straight to the Cockpit's address below; `--send-thread` and the ssh host don't apply to them.
+
+**The Cockpit's address and token** are the machine's own, `url` in `~/.config/cockpit-mate/config.json` and the `token`
+file beside it (`OTA_COCKPIT_DIR` for another folder). Without them such an app isn't built. A call that isn't confirmed
+is made again after 10 minutes, then hourly. A package the Cockpit won't take (409, 422) is not sent again; one notice
+says why.
+
+**A hotfix** is sent out at the Cockpit, on its owner's word. Its round still runs; if it fails, the build is taken off
+the builds page and a notice for each package that was out says at once how to go back.
+
+`scripts/test-rounds.py step` does whatever is due by hand. Give it the watcher's thread as `OTA_WATCH_THREAD`: without
+one, waiting notices are dropped, not posted. `~/tmp/agent/ota-watch/rounds.json` holds what waits. To stop
+a round, end the `test-rounds.py _round` process: it stops its recipe too.
 
 ## Mac apps: `mac-update.sh`
 

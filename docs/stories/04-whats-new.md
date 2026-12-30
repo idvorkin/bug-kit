@@ -666,12 +666,58 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** the app isn't in Applications, or is a link to a build folder
 - **Then:** the helper leaves it alone: the first install is by hand
 
+### User Story 108:
+
+- **Summary:** A new build is offered only after it passed its app's full test round, and then at once
+- **From:** apps that install their own updates; bead bug-6gis
+- **Status:**
+  - `scripts/test-rounds.py`, run by `scripts/ota-watch.sh`, and `OTA_HOLD` in `scripts/ota-build.sh`. Verified on the host by `scripts/tests/test_test_rounds.py` with a stand-in app and a stand-in Cockpit, and once by hand against the Cockpit's own code in a scratch folder (2026-12-30). No app has a `test-release` recipe yet. Still to do: a real round and a real release, with the first app that gets one.
+
+#### Use Case:
+- **As someone** who uses my own apps every day
+- **I want** every build that is ready to come to me by itself, and none that is broken
+- **so that** I never wait for someone to place a build, and never install one that wasn't tested
+
+#### Acceptance Criteria:
+- **Scenario:** A build that passes
+- **Given:** an app with a `test-release` recipe, whose main moved
+- **When:** the watcher builds it
+- **Then:** the Cockpit gets the build held, and the round runs beside the build on the same commit; when it passes, the build is released, even if main has moved since
+
+- **Scenario:** A build that fails
+- **Then:** it is never offered, and one notice names what failed and where the log is
+- **And given:** it was already out as a hotfix
+- **Then:** one notice for each package that was out says at once that it was taken off the builds page and how to go back
+
+- **Scenario:** Merges during a round
+- **Given:** a round runs
+- **When:** main moves three times
+- **Then:** the round goes on, and one round follows, on the newest build
+
+- **Scenario:** Several apps
+- **Then:** one round runs at a time, the shortest first; an app with nothing tested for 12 hours goes before it, and a hotfix that is out before both
+
+- **Scenario:** The watcher or the Mac restarts
+- **Then:** a round that went on without the watcher counts; one that was cut off starts again, and the package isn't built again
+
+- **Scenario:** A busy Mac
+- **Given:** the load is at its limit, or the recipe finds no room (75)
+- **Then:** the build stays held and the round is tried again; after 3 hours one notice says why it waits
+
+- **Scenario:** A shaky test
+- **Given:** a test passed only when tried again, or could not run
+- **Then:** the build is released if nothing else failed, and one notice names the test
+
+- **Scenario:** Nothing can slip out untested
+- **Given:** an app pins an older `ota-build.sh`, also with a thread in its own recipe, or its `test-release` is private, or the machine has no Cockpit token
+- **Then:** the older one publishes nothing by itself, a private recipe counts like any other, and without a token nothing is built
+
 ### User Story 038:
 
 - **Summary:** Every app's main is published to the Cockpit after its merges, so an installed build can offer it
 - **From:** every app publishes each merge, never slowing a merge; bead bug-kkt
 - **Status:**
-  - `scripts/ota-watch.sh`: polls each app's origin/main, waits for main to be quiet, builds it with the app's `just ota` in a worktree of its own, one app at a time and only under a load limit. Verified on the host by `scripts/tests/test_ota_watch.py` (quiet wait, the worktree, no rebuild, a failure kept until main moves, a busy lane retried, one watcher). Still to do: running it on the Mac for every app.
+  - `scripts/ota-watch.sh`: polls each app's origin/main, waits for main to be quiet (at most 30 minutes, since 2026-12-30), builds it with the app's `just ota` in a worktree of its own, one app at a time and only under a load limit. Verified on the host by `scripts/tests/test_ota_watch.py` (quiet wait, the worktree, no rebuild, a failure kept until main moves, a busy lane retried, one watcher). Still to do: running it on the Mac for every app.
   - [Upload retries and Cockpit delivery](../ops/deploying.md#every-merge-on-builds-ota-watchsh) were verified on the host by `scripts/tests/test_ota_watch.py` with stand-ins for `just`, `ssh`, `scp` and `larry`, one of them running the real `ota-build.sh` under the watcher. Not yet run against a real Cockpit.
 
 #### Use Case:
@@ -684,6 +730,10 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** the watcher runs for an app whose main moved, and main has been unchanged for the quiet time (10 minutes)
 - **When:** its next pass comes
 - **Then:** it runs the app's `just ota` on exactly main's commit, in a checkout of its own (the person's checkout is never touched), and records it; the same commit is not built again
+
+- **Scenario:** Merges that never pause
+- **Given:** main keeps moving before the quiet time is over
+- **Then:** after 30 minutes the watcher builds the newest commit anyway
 
 - **Scenario:** Not during a merge, not on a busy Mac
 - **Given:** main moved less than the quiet time ago, or the Mac's 5-minute load is at the limit (60)

@@ -6,20 +6,28 @@
 # `just ota` there (bug-kit's ota-build.sh, signed with the App Store Connect key). Apps build one after another,
 # and only while the Mac's 5-minute load is under OTA_WATCH_MAX_LOAD.
 #
+# An app whose justfile has a `test-release` recipe, its full test round, is offered only what passed it (story 108):
+# its build goes to the Cockpit held, the round runs beside the build, and its end releases or refuses it. That is
+# test-rounds.py's part, beside this script; an app without the recipe is published as soon as it is built.
+#
 #   scripts/ota-watch.sh [--once] [--thread ID] [--send-thread ID] <app checkout>...
 #     --once       one pass over the apps, then exit (a test, or cron)
-#     --thread ID  post each failed publish to this Cockpit thread (larry post); default none. A published build
-#                  is never posted: /builds is the record, and each post wakes the thread's reader
-#     --send-thread ID  send the packages to this Cockpit thread (larry post) instead of over ssh; default ssh
+#     --thread ID  post each failed publish and the test rounds' notices to this Cockpit thread (larry post); default
+#                  none. A published build is never posted: /builds is the record, and each post wakes the thread's
+#                  reader
+#     --send-thread ID  send the packages to this Cockpit thread (larry post) instead of over ssh; default ssh.
+#                  Not for an app with a test round: its packages go straight to the Cockpit
 #
 # Environment: OTA_WATCH_POLL (seconds between passes, 60), OTA_WATCH_QUIET (seconds main must be unchanged before
-# building, 600), OTA_WATCH_MAX_LOAD (60), OTA_WATCH_STATE (~/tmp/agent/ota-watch: per app, the last published or
-# failed commit and the worktree), OTA_WATCH_NOW (seconds since the epoch, tests only).
+# building, 600; it waits for that 30 minutes at most), OTA_WATCH_MAX_LOAD (60),
+# OTA_WATCH_STATE (~/tmp/agent/ota-watch: per app, the last built or failed commit and the worktree), OTA_WATCH_NOW
+# (seconds since the epoch, tests only); for the test rounds, test-rounds.py --help.
 #
-# Per app: exit 0 from `just ota` records the commit as published; 75 with no package (the lane was busy) tries again
-# next pass; 75 with a finished package (its upload unconfirmed) sends only that package again, after 10 minutes and
-# then hourly, and builds again only when main moves or the package is gone or changed; 78 (a signing credential needs
-# a person) and any other failure record the commit as failed, so it is not rebuilt until main moves, and say why.
+# Per app without a test round: exit 0 from `just ota` records the commit as published; 75 with no package (the lane
+# was busy) tries again next pass; 75 with a finished package (its upload unconfirmed) sends only that package again,
+# after 10 minutes and then hourly, and builds again only when main moves or the package is gone or changed; 78 (a
+# signing credential needs a person) and any other failure record the commit as failed, so it is not rebuilt until
+# main moves, and say why.
 # A second watcher exits 75 (one lock). The log has a line per change of state, not per pass.
 set -uo pipefail
 kit=$(cd "$(dirname "$0")" && pwd -P) || exit 1
@@ -40,7 +48,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ ${#repos[@]} -gt 0 ] || { echo "ota-watch: name at least one app checkout (--help)" >&2; exit 64; }
-poll=${OTA_WATCH_POLL:-60} quiet=${OTA_WATCH_QUIET:-600} max_load=${OTA_WATCH_MAX_LOAD:-60}
+poll=${OTA_WATCH_POLL:-60} quiet=${OTA_WATCH_QUIET:-600} quiet_max=1800 max_load=${OTA_WATCH_MAX_LOAD:-60}
 state=${OTA_WATCH_STATE:-$HOME/tmp/agent/ota-watch}
 log=${OTA_UPLOAD_LOG:-$HOME/tmp/agent/notes/ota-uploads.log}
 if [ -n "$send_thread" ]; then
@@ -48,6 +56,7 @@ if [ -n "$send_thread" ]; then
   export OTA_SEND_THREAD=$send_thread
 fi
 mkdir -p "$state" || exit 1
+export OTA_WATCH_STATE=$state OTA_WATCH_MAX_LOAD=$max_load OTA_WATCH_THREAD=$thread
 
 if [ -z "${OTA_WATCH_LOCKED:-}" ]; then
   OTA_WATCH_LOCKED=1 lockf -k -t 0 "$state/watch.lock" /bin/bash "$0" "${args[@]}"
@@ -62,6 +71,32 @@ load5() { sysctl -n vm.loadavg 2>/dev/null | awk '{print int($3)}' || echo 0; }
 post() {
   [ -n "$thread" ] || return 0
   printf '%s\n' "$2" | larry post --thread "$thread" --id "$1" >/dev/null 2>&1 || say "the post $1 failed"
+}
+
+rounds() { python3 "$kit/test-rounds.py" "$@"; }
+
+# Rounds end, and packages come due, while another app builds for an hour. TERM waits for a running step to finish.
+rounds_beside() {
+  local nap
+  trap 'kill "$nap" 2>/dev/null; exit 0' TERM
+  while kill -0 $$ 2>/dev/null; do
+    sleep "$poll" >/dev/null 2>&1 &
+    nap=$!
+    wait "$nap"
+    rounds step
+  done
+}
+
+# `just ota` in the app's worktree, its output in ota.log, with the rounds going on beside it.
+build() { # [NAME=value | -u NAME]… for its environment
+  local beside rc
+  rounds_beside &
+  beside=$!
+  (cd "$wt" && env "$@" just ota) >"$dir/ota.log" 2>&1
+  rc=$?
+  kill "$beside" 2>/dev/null
+  wait "$beside" 2>/dev/null
+  return "$rc"
 }
 
 # Said once per state: nothing when the app's last line was for the same key.
@@ -147,14 +182,14 @@ waiting_send() {
     return
   }
   echo "$w_commit published $(now)" >"$dir/last"
-  rm -f "$dir/waiting"
+  rm -f "$dir/waiting" "$dir/unquiet"
   mkdir -p "$(dirname "$log")" 2>/dev/null &&
     echo "$(date '+%F %T') $prefix: $w_file -> $shown (build $w_build, sha256 ${w_sum:0:16}; sent by ota-watch)" >>"$log"
   state_is "published $w_commit" "published ${w_commit:0:8} to $shown"
 }
 
-one() { # <checkout>
-  local repo name dir head when last wt rc
+discover() { # <checkout>
+  local repo name dir head when last wt since
   local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
   repo=$(cd "$1" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || repo=""
   name=$(basename -- "${repo:-$1}") dir=$state/$name
@@ -183,12 +218,14 @@ one() { # <checkout>
   fi
   when=$(git -C "$repo" log -1 --format=%ct "$head")
   if [ $(($(now) - when)) -lt "$quiet" ]; then
-    state_is "quiet $head" "${head:0:8} merged $(($(now) - when)) s ago; building once main is quiet for $quiet s"
-    return
-  fi
-  if [ "$(load5)" -ge "$max_load" ]; then
-    state_is "load $head" "load $(load5) is at or over $max_load; building once it is under"
-    return
+    since=$(cat "$dir/unquiet" 2>/dev/null)
+    [[ "$since" =~ ^[0-9]+$ ]] || { since=$(now); echo "$since" >"$dir/unquiet"; }
+    if [ $(($(now) - since)) -lt "$quiet_max" ]; then
+      state_is "quiet $head" "${head:0:8} merged $(($(now) - when)) s ago; building once main is quiet for $quiet s, or in $quiet_max s"
+      return
+    fi
+  else
+    rm -f "$dir/unquiet"
   fi
   wt=$dir/checkout
   if [ ! -e "$wt/.git" ]; then
@@ -198,9 +235,48 @@ one() { # <checkout>
   # Main exactly, nothing left over (ignored files, such as the derived data, stay and keep the build quick).
   git -C "$wt" checkout -q --detach -f "$head" && git -C "$wt" clean -fdq ||
     { state_is "checkout $head" "can't check out ${head:0:8}"; return; }
+  # Unknown recipes are a failure, not "no round": that would offer an untested build.
+  (cd "$wt" && just --summary) >/dev/null 2>"$dir/ota.log" || { record_failed 1; return; }
+  # --show, because --summary leaves out a [private] recipe.
+  if (cd "$wt" && just --show test-release) >/dev/null 2>&1; then
+    if ! rounds ready 2>"$dir/ota.log"; then
+      state_is "no-cockpit" "it has a test-release recipe, so its build must be held, and this machine can't: $(tail -1 "$dir/ota.log")"
+      return
+    fi
+    rounds queue "$name" "$repo" "$head" || return
+    modes+=(held)
+  else
+    modes+=(legacy)
+  fi
+  due+=( "$name" )
+  heads+=( "$head" )
+}
+
+one() { # <index in this pass>
+  local name=${due[$1]} head=${heads[$1]} dir wt rc key="" why=""
+  local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
+  dir=$state/$name wt=$state/$name/checkout
+  # The builds before this one may have taken hours since discover().
+  if ! git -C "$wt" fetch -q origin main 2>/dev/null; then
+    key=fetch why="fetching origin/main failed; trying each pass"
+  elif [ "$(git -C "$wt" rev-parse --verify --quiet refs/remotes/origin/main)" != "$head" ]; then
+    why="main moved before its build"
+  elif [ "$(load5)" -ge "$max_load" ]; then
+    key="load $head" why="load $(load5) is at or over $max_load; building once it is under"
+  fi
+  # A build whose round has begun is made all the same: that round's verdict needs its package.
+  if [ -n "$why" ] && { [ "${modes[$1]}" != held ] || rounds put-off "$name" "$head" "$why"; }; then
+    [ -z "$key" ] || state_is "$key" "$why"
+    return
+  fi
   # A lane that stays busy is one state, however many passes try it.
   [ "$(cat "$dir/said" 2>/dev/null)" = "busy $head" ] || state_is "publishing $head" "publishing ${head:0:8} ($dir/ota.log)"
-  (cd "$wt" && just ota) >"$dir/ota.log" 2>&1
+  if [ "${modes[$1]}" = held ]; then
+    held
+    return
+  fi
+  waiting_read
+  build -u OTA_HOLD
   rc=$?
   if [ "$rc" = 75 ]; then
     waiting_note "$wt" "$head"
@@ -218,21 +294,51 @@ one() { # <checkout>
     esac
   fi
   rm -f "$dir/waiting"
-  case $rc in
-    0)
-      echo "$head published $(now)" >"$dir/last"
-      state_is "published $head" "published ${head:0:8}"
-      ;;
-    *)
-      echo "$head failed $rc $(now)" >"$dir/last"
-      state_is "failed $head" "just ota failed ($rc) for ${head:0:8}; not retried until main moves. $(tail -3 "$dir/ota.log" | tr '\n' ' ')"
-      post "ota-watch-$name-${head:0:12}-failed" "$name: publishing main ${head:0:8} failed ($rc$([ "$rc" = 78 ] && echo ": a signing credential needs a person")). Log: $dir/ota.log"
-      ;;
-  esac
+  if [ "$rc" = 0 ]; then
+    record published
+    state_is "published $head" "published ${head:0:8}"
+  else
+    record_failed "$rc"
+  fi
+}
+
+# These use the current app's variables: main's commit is dealt with, so it isn't built again.
+record() { # <what became of it>
+  echo "$head $1 $(now)" >"$dir/last"
+  rm -f "$dir/unquiet"
+}
+record_failed() { # <exit code>
+  record "failed $1"
+  state_is "failed $head" "just ota failed ($1) for ${head:0:8}; not retried until main moves. $(tail -3 "$dir/ota.log" | tr '\n' ' ')"
+  post "ota-watch-$name-${head:0:12}-failed" "$name: publishing main ${head:0:8} failed ($1$([ "$1" = 78 ] && echo ": a signing credential needs a person")). Log: $dir/ota.log"
+}
+# The build of an app with a test round, and the round beside it.
+held() {
+  # An ota-build.sh from before OTA_HOLD would publish by itself. That host can't exist (RFC 2606), so its copy fails
+  # and it names the finished package, as for any upload that failed. held/larry does the same for a thread.
+  build -u OTA_SEND_THREAD PATH="$kit/held:$PATH" OTA_HOLD=1 OTA_HOST=held.invalid OTA_DIR=held
+  rc=$?
+  if [ "$rc" = 0 ] || [ "$rc" = 75 ]; then
+    rounds built "$name" "$head" "$wt" "$dir/ota.log" "$rc" 2>>"$dir/ota.log"
+    rc=$?
+    [ "$rc" != 75 ] || { state_is "busy $head" "a lock stayed busy (75); trying each pass"; return; }
+  fi
+  if [ "$rc" = 0 ]; then
+    record built
+  else
+    rounds failed "$name" "$head"
+    record_failed "$rc"
+  fi
 }
 
 while true; do
-  for r in "${repos[@]}"; do one "$r"; done
+  due=() heads=() modes=()
+  for r in "${repos[@]}"; do discover "$r"; done
+  rounds step
+  for ((i=0; i<${#due[@]}; i++)); do
+    one "$i"
+    rounds step
+  done
   [ "$once" = 1 ] && exit 0
   sleep "$poll"
 done

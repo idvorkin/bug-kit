@@ -18,6 +18,11 @@ Verify every change on the cheapest rung that can see it, and **name the rung** 
 - **Close issues when the fix is on main.** Use `Fixes #N` in the commit when the verifying rung already ran; otherwise close by hand, with a note of what is still to try on the device. Either way, name the rung and the log line that proves the fix, for example `watch_inbox stuck 14 recovered 2` (EA #197), and say what the person should feel.
 - **Swift Testing with only the Command Line Tools:** the macro plugin can fail about 2 builds in 3 with "plugin for module 'TestingMacros' not found". Pass `-Xswiftc -load-plugin-library -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib` (MM).
 
+## The full round before a build is offered
+
+An app's `just test-release` runs every rung a Mac can run by itself. The build watcher releases a build only when it
+passes; its exit codes and notes are in [deploying.md](deploying.md#tested-before-it-is-offered-test-release).
+
 ## The rungs in each app
 
 | | Host | Mac lab | Simulator | Device |

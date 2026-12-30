@@ -1,0 +1,5 @@
+#!/bin/bash
+# First on the PATH while ota-watch.sh builds an app that must be held. An ota-build.sh from before OTA_HOLD posts the
+# package itself when the app's own recipe names a thread (--send-thread), and no environment variable stops that.
+echo "larry: this build is held until its test round passes; nothing is posted" >&2
+exit 1

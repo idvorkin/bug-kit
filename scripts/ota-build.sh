@@ -24,6 +24,8 @@
 #     --build-lock-held             accepted and ignored: no build lock is taken any more
 #     --send-thread ID              post the package to this Cockpit thread (larry post) and use no ssh; default
 #                                   OTA_SEND_THREAD, which ota-watch.sh --send-thread sets
+# OTA_HOLD=1 sends nothing: the package stays here and its line, "ota-package: <file> at <path>", is for ota-watch.sh,
+# which sends it to the Cockpit to be held until its test round passes (story 108).
 # Where it copies: OTA_HOST and OTA_DIR, else "ota": {"host", "dir"} in ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG),
 # as ota-upload.sh. The copy uses python3 and OTA_REMOTE_TIMEOUT (default 120 seconds).
 #
@@ -80,7 +82,10 @@ log=${OTA_UPLOAD_LOG:-$HOME/tmp/agent/notes/ota-uploads.log}
 . "$kit/ota-remote.sh"
 . "$kit/signing-locks.sh"
 
-if [ -n "$send_thread" ]; then
+hold=${OTA_HOLD:-}
+if [ "$hold" = 1 ]; then
+  send_thread=""
+elif [ -n "$send_thread" ]; then
   command -v larry >/dev/null || { echo "ota-build: --send-thread needs larry on the PATH" >&2; exit 69; }
 else
   [ -n "$host" ] && [ -n "$dir" ] || { echo "ota-build: no OTA_HOST/OTA_DIR and no \"ota\" in $config" >&2; exit 64; }
@@ -207,6 +212,11 @@ fi
 full_sum=$(ota_sha256 "$ipa") && [ -n "$full_sum" ] || exit 1
 sum=${full_sum:0:16}
 check_checkout
+if [ "$hold" = 1 ]; then
+  echo "ota-package: $file at $ipa"
+  echo "ota-build: $file is built and not sent (build $count, sha256 $sum; archive $((t1 - t0)) s, export $((t2 - t1)) s)"
+  exit 0
+fi
 # ota-watch.sh reads the "publication to … ; package at …" lines below to send the package again without a build: their
 # words are a contract, also with the versions apps have pinned.
 if [ -n "$send_thread" ]; then
