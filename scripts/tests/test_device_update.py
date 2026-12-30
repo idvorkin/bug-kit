@@ -29,7 +29,7 @@ HOME = "file:///private/var/containers/Bundle/Application/5452EC00-9732-4DDD-9FA
 KEYBOARD, WIDGET = "PlugIns/Keys.appex", "PlugIns/Glance.appex"
 
 # `xcrun devicectl` for the devices in $DEVICES/<udid>.json: `locked`, `apps` {bundle: build}, `running` {path inside the
-# app: pid}, `says` (the app's state file) and `refuses` (what an install ends with). An install goes on while the file
+# app: pid}, `processes` (the whole list, instead of `running`), `says` (the app's state file) and `refuses` (what an install ends with). An install goes on while the file
 # copy-waits exists, and changes the device only at its end.
 XCRUN = r"""#!/usr/bin/env python3
 import json, os, pathlib, plistlib, sys, time, zipfile
@@ -56,6 +56,8 @@ if what == ["device", "info", "apps"]:
     answer({"apps": [{"bundleIdentifier": b, "bundleVersion": v, "url": os.environ["APP_URL"]}
                      for b, v in device["apps"].items()]})
 if what == ["device", "info", "processes"]:
+    if "processes" in device:
+        answer({"runningProcesses": device["processes"]})
     answer({"runningProcesses": [{"executable": "file:///usr/libexec/backboardd", "processIdentifier": 34}] + [
         {"executable": os.environ["APP_URL"] + path.replace(" ", "%20"), "processIdentifier": pid}
         for path, pid in device.get("running", {}).items()]})
@@ -219,6 +221,19 @@ def test_a_running_app_that_is_not_known_to_be_idle_waits_until_it_is_closed(hom
     home.device(PHONE, running={})
     home("run")
     assert home.build() == "1364"
+
+
+# The first is how Xcode 27's devicectl answered for a simulator while the app ran in it (2026-12-30).
+@pytest.mark.parametrize("processes", [
+    [{"processIdentifier": 1}, {"processIdentifier": 4331}],
+    [{"executable": "file:///usr/libexec/backboardd", "processIdentifier": 34}, {"processIdentifier": 4331}],
+    [],
+], ids=["no program named", "one not named", "empty"])
+def test_a_list_of_processes_that_may_leave_out_the_app_does_not_make_it_closed(home, processes):
+    home.offer("1364")
+    home.device(PHONE, processes=processes)
+    assert "build 1364 waits: the device doesn't say which programs run" in home("run").stdout
+    assert home.build() == "1363" and not home.installs()
 
 
 def test_an_app_off_screen_that_says_it_is_idle_gets_the_build(home):

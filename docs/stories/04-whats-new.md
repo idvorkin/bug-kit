@@ -719,7 +719,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Summary:** A tested build installs itself on my iPhone and iPad at home, with no tap, while I don't use the app
 - **From:** apps that install their own updates; bead bug-wt86
 - **Status:**
-  - `BugKitRunningState`, kept by `BugReporter`, and `scripts/bugkit-device-update.py`. Verified on the host by `RunningStateTests` and, with a stand-in for `devicectl` whose answers are shaped like a real iPhone's, by `scripts/tests/test_device_update.py`. SIMLINE Still to do: a real install on an iPhone and an iPad.
+  - `BugKitRunningState`, kept by `BugReporter`, and `scripts/bugkit-device-update.py`. Verified on the host by `RunningStateTests` and, with a stand-in for `devicectl` whose answers are shaped like a real iPhone's, by `scripts/tests/test_device_update.py`. In a simulator a sample app's file was right on screen, off screen and with a recording marked off screen. Still to do: reading that file from a real device, and a real install on an iPhone and an iPad.
 
 #### Use Case:
 - **As someone** with the same apps on an iPhone and an iPad

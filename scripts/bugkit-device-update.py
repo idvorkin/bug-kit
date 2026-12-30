@@ -222,8 +222,12 @@ def holds(udid, bundle, idle_extensions):
     if home is None:
         return "the app is no longer there"
     mains = []
-    for process in devicectl("device", "info", "processes", "--device", udid, listing="runningProcesses"):
-        path = folder(process.get("executable") or "")
+    processes = devicectl("device", "info", "processes", "--device", udid, listing="runningProcesses")
+    # For a simulator devicectl lists processes without their programs; a device whose list is like that may run the app.
+    if not processes or not all(isinstance(p.get("executable"), str) for p in processes):
+        return "the device doesn't say which programs run"
+    for process in processes:
+        path = folder(process["executable"])
         if not path.startswith(home + "/"):
             continue
         inside = path[len(home) + 1:]
