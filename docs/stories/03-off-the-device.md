@@ -225,7 +225,7 @@ Part of the [BugKit stories](README.md).
 - **Then:**
   - I comment with what the log shows at the moment;
   - I fix it in one commit that names the issue, on the cheapest rung that can see it;
-  - I close it with the rung named once the build is on the device.
+  - I close it when its fix is on main, with the rung named and anything still to try on the device.
 
 - **Scenario:** "That just happened"
 - **Given:** the person says something went wrong a moment ago, and I am about to rebuild
