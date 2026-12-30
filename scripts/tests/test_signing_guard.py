@@ -76,9 +76,13 @@ sys.exit(int(os.environ.get('GUARD_TEST_EXIT', '0')))
     return env
 
 
+# Ends a test that hangs, and measures nothing: one lsof takes seven seconds on a Mac busy with other builds.
+HANGS = 60
+
+
 def guarded(env, *args):
     return subprocess.run([str(GUARD), "fake-build", *args], env=env, cwd=env["GUARD_TEST_ROOT"],
-                          capture_output=True, text=True, timeout=10)
+                          capture_output=True, text=True, timeout=HANGS)
 
 
 def test_locked_mac_waits_until_unlock_then_builds_once_with_display_assertion(tmp_path):
@@ -529,6 +533,6 @@ def test_a_lock_the_caller_holds_already_is_not_waited_for(tmp_path, build, call
     else:
         locks = ROOT / "scripts/signing-locks.sh"
         command = ["/bin/bash", "-c", '. "$0" && signing_locks_take 0 && "$@"', str(locks), *command]
-    result = subprocess.run(command, env=env, cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    result = subprocess.run(command, env=env, cwd=tmp_path, capture_output=True, text=True, timeout=HANGS)
     assert result.returncode == 0, result.stderr
     assert "xcode-signing held" in result.stdout
