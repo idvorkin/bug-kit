@@ -269,6 +269,13 @@ restarts a running round, and a build that passed is released even when main has
 made whatever the load is and although main moved; any other is put off, and gets no round until the watcher queues it
 again. If builds wait 3 hours without a round, one notice says why, also when the Mac was too busy to build them.
 
+**Two delays to know about** (nothing untested is offered in either):
+
+- When a build whose round has begun is put back, because its lane stayed busy or the watcher stopped mid-build, and main
+  moves before it is made, that round is lost. The app's newest build gets the next one.
+- An app whose main moved while another app was building waits for the next pass, even when it is already quiet. This
+  also holds for apps without a `test-release` recipe.
+
 **After a restart:** a round goes on without the watcher, and the next watcher reads its result. One that was cut off
 starts again on the newest build, without a new build of the package.
 
