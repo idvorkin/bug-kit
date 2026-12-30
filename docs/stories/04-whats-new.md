@@ -739,7 +739,9 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** the build is installed
 
 - **Scenario:** Opened while the build is copied
-- **Then:** the copy is stopped, the app goes on, and a later pass tries again
+- **Then:** the copy is stopped, the app goes on, and a later pass tries again; opened in the copy's last seconds, the app can still be closed once
+- **And given:** the device stops answering during the copy, so nobody knows whether the app was opened
+- **Then:** the copy is stopped too, and a later pass tries again
 
 - **Scenario:** A keyboard or a share sheet of the app is in use
 - **Then:** the build waits; a widget on the Home Screen doesn't hold it

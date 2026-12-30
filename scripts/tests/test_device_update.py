@@ -29,10 +29,11 @@ HOME = "file:///private/var/containers/Bundle/Application/5452EC00-9732-4DDD-9FA
 KEYBOARD, WIDGET = "PlugIns/Keys.appex", "PlugIns/Glance.appex"
 
 # `xcrun devicectl` for the devices in $DEVICES/<udid>.json: `locked`, `apps` {bundle: build}, `running` {path inside the
-# app: pid}, `processes` (the whole list, instead of `running`), `says` (the app's state file) and `refuses` (what an install ends with). An install goes on while the file
-# copy-waits exists, and changes the device only at its end.
+# app: pid}, `processes` (the whole list, instead of `running`), `says` (the app's state file), `refuses` (what an install ends with),
+# `silent` (the `device info` that gets no answer) and `opened_at_end` (`running`, from a look during which the copy ends).
+# An install goes on while the file copy-waits exists, and changes the device only at its end.
 XCRUN = r"""#!/usr/bin/env python3
-import json, os, pathlib, plistlib, sys, time, zipfile
+import json, os, pathlib, plistlib, subprocess, sys, time, zipfile
 args = sys.argv[1:]
 there = pathlib.Path(os.environ["DEVICES"])
 def option(name):
@@ -52,10 +53,18 @@ device = json.loads(file.read_text())
 if device.get("locked"):
     fail("The operation failed because the device was still locked. (com.apple.dt.CoreDeviceError error 10003 (0x2713))")
 what = args[1:4]
+if what == ["device", "info", device.get("silent")]:
+    fail(f"timed out after {option('--timeout')} s")
 if what == ["device", "info", "apps"]:
     answer({"apps": [{"bundleIdentifier": b, "bundleVersion": v, "url": os.environ["APP_URL"]}
                      for b, v in device["apps"].items()]})
 if what == ["device", "info", "processes"]:
+    if "opened_at_end" in device and (there / "copying").exists():
+        (there / "copy-waits").unlink()
+        pid = (there / "copy-pid").read_text()
+        while "Z" not in subprocess.run(["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True, check=True).stdout:
+            time.sleep(0.02)
+        device["running"] = device["opened_at_end"]
     if "processes" in device:
         answer({"runningProcesses": device["processes"]})
     answer({"runningProcesses": [{"executable": "file:///usr/libexec/backboardd", "processIdentifier": 34}] + [
@@ -70,6 +79,7 @@ if what == ["device", "copy", "from"]:
     pathlib.Path(option("--destination")).write_text(device["says"])
     sys.exit(0)
 if what == ["device", "install", "app"]:
+    (there / "copy-pid").write_text(str(os.getpid()))
     (there / "copying").touch()
     while (there / "copy-waits").exists():
         time.sleep(0.02)
@@ -189,6 +199,9 @@ def test_check_installs_nothing(home):
     home.offer("1364")
     assert "would install build 1364 over build 1363" in home("check").stdout
     assert home.build() == "1363" and not home.installs()
+    home.rows.clear()
+    home.offer("1364", devices=[PAD])
+    assert "isn't made for this device" in home("check").stdout
 
 
 def test_only_a_tested_build_or_a_hotfix_with_a_higher_number_is_taken(home):
@@ -249,15 +262,20 @@ def test_a_keyboard_in_use_waits_and_a_widget_does_not(home):
     assert "waits: Keys, a part of the app, is in use" in home("run").stdout
     assert home.build() == "1363"
     home.device(PHONE, running={f"{WIDGET}/Glance": 7384})
+    assert "would install build 1364 over build 1363" in home("check").stdout
     home("run")
     assert home.build() == "1364"
 
 
-@pytest.mark.parametrize("running, state, why", [
-    ({"Kitchen Timer": 4400}, says(pid=4400, on_screen=True), "the app is on screen"),
-    ({"Kitchen Timer": 4331}, says(busy=["recording"]), "the app is busy (recording)"),
-], ids=["opened", "became busy"])
-def test_an_app_opened_or_busy_while_the_build_is_copied_stops_the_copy(home, running, state, why):
+@pytest.mark.parametrize("change, why", [
+    ({"running": {"Kitchen Timer": 4400}, "says": says(pid=4400, on_screen=True)},
+     "the app is on screen, so its copy was stopped"),
+    ({"running": {"Kitchen Timer": 4331}, "says": says(busy=["recording"])},
+     "the app is busy (recording), so its copy was stopped"),
+    ({"silent": "processes"}, "timed out after 10 s), so its copy was stopped"),
+    ({"locked": True}, "it hasn't been unlocked for a while"),
+], ids=["opened", "became busy", "no answer about the programs", "no answer at all"])
+def test_an_app_not_known_to_be_idle_while_the_build_is_copied_stops_the_copy(home, change, why):
     home.offer("1364")
     (home.devices / "copy-waits").touch()
     run = subprocess.Popen([sys.executable, str(SCRIPT), "run"], env=home.env, stdout=subprocess.PIPE, text=True)
@@ -265,14 +283,22 @@ def test_an_app_opened_or_busy_while_the_build_is_copied_stops_the_copy(home, ru
     while not (home.devices / "copying").exists():
         assert time.monotonic() < until and run.poll() is None
         time.sleep(0.02)
-    home.device(PHONE, running=running, says=state)
+    home.device(PHONE, **change)
     out = run.communicate(timeout=30)[0]
     (home.devices / "copy-waits").unlink()
-    assert f"build 1364 waits: {why}, so its copy was stopped" in out
+    assert "build 1364 waits: " in out and why in out
     assert home.build() == "1363"
-    home.device(PHONE, running={})
+    home.device(PHONE, running={}, silent=None, locked=False)
     home("run")
     assert home.build() == "1364", "that was no failure: the next pass tries again"
+
+
+def test_a_copy_that_ends_during_the_look_that_would_stop_it_counts_as_installed(home):
+    home.offer("1364")
+    (home.devices / "copy-waits").touch()
+    home.device(PHONE, opened_at_end={"Kitchen Timer": 4400}, says=says(pid=4400, on_screen=True))
+    out = home("run")
+    assert out.returncode == 0 and "installed build 1364 over build 1363" in out.stdout, out.stdout + out.stderr
 
 
 def test_an_older_build_put_back_by_hand_stays_until_a_newer_one_is_out(home):
@@ -335,7 +361,7 @@ def test_a_device_out_of_reach_is_tried_again_and_holds_back_no_other(home):
     assert home.build(PAD) == "1364"
 
 
-def test_a_failed_install_is_tried_again_after_ten_minutes_and_then_hourly(home):
+def test_a_failed_install_is_tried_again_after_an_hour(home):
     home.offer("1364")
     home.device(PHONE, refuses="Not enough storage. (com.apple.dt.CoreDeviceError error 3002 (0xBBA))")
     memory = home.tmp / "home/Library/Application Support/BugKit device updates/memory.json"
@@ -344,15 +370,14 @@ def test_a_failed_install_is_tried_again_after_ten_minutes_and_then_hourly(home)
         return json.loads(memory.read_text())[f"{APP} {PHONE}"]["failed"]["next"] - time.time()
 
     assert "build 1364 was not installed: ERROR: Not enough storage." in home("run").stdout
-    assert 540 < due() <= 600
+    assert 3540 < due() <= 3600
     home("run")
     assert len(home.installs()) == 1
-    for tries, wait in [(2, 3600), (3, 3600)]:
-        notes = json.loads(memory.read_text())
-        notes[f"{APP} {PHONE}"]["failed"]["next"] = 0
-        memory.write_text(json.dumps(notes))
-        home("run")
-        assert len(home.installs()) == tries and wait - 60 < due() <= wait
+    notes = json.loads(memory.read_text())
+    notes[f"{APP} {PHONE}"]["failed"]["next"] = 0
+    memory.write_text(json.dumps(notes))
+    home("run")
+    assert len(home.installs()) == 2 and 3540 < due() <= 3600
 
 
 @pytest.mark.parametrize("lock", [f"install-{APP}.lock", f"device-{PHONE}.lock"])

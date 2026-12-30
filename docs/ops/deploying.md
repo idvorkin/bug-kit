@@ -348,7 +348,7 @@ reach. In `~/.config/bug-kit/apps.json`, `cockpit` at the top is the Cockpit's h
 `"auto_install": true` is listed.
 
 ```sh
-scripts/bugkit-device-update.py check          # say what it would install; installs nothing
+scripts/bugkit-device-update.py check          # fetch the packages and say what it would install; installs nothing
 scripts/bugkit-device-update.py run            # one pass over the listed apps and the devices
 scripts/bugkit-device-update.py schedule       # every 5 minutes from now on, with launchd
 scripts/bugkit-device-update.py unschedule
@@ -365,14 +365,16 @@ scripts/bugkit-device-update.py unschedule
   arrives only while the app is closed, or by hand.
 - **Parts of the app** that run by themselves, such as a keyboard or a share sheet, hold an install too. Widgets don't.
 - **Opened during the copy:** the script looks again every second or so while the build is copied, and stops the copy when
-  the app comes on screen or becomes busy. An app opened in the last second before iOS swaps it can still close once.
+  the app comes on screen or becomes busy, or when the device doesn't answer (10 s for each question). The next pass tries
+  again. An app opened in the last seconds before iOS swaps it can still be closed once: a look takes that long.
 - **It never opens, quits or deletes the app,** and a first install is by hand. iOS ends an app that was off screen when
   it is replaced; it opens as usual.
 - **Going back:** install the older build from the builds page. The script leaves it there until a build newer than the
   one that was left is released.
 - **Not reachable:** a device that is away, or that nobody unlocked for a while (`devicectl` error 10003), is asked again at
   the next pass. A locked one that was unlocked recently takes the build.
-- **After a failed install** it tries again after 10 minutes, then hourly.
+- **After a failed install** of a build it tries that build again after an hour, so a device that refuses it doesn't get a
+  large copy on every pass.
 - **Locks:** it takes the app's `install-<bundle-id>.lock` and the device's lock, as `deploy-all.sh` does, but doesn't wait for
   them: the next pass tries again.
 - **Log:** `~/Library/Logs/bugkit-device-update.log`, one line when what it says about an app or a device changes. Its
