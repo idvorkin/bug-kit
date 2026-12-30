@@ -102,14 +102,18 @@ func runningPIDs() throws -> ArraySlice<pid_t> {
   return pids.prefix(Int(count))
 }
 
+/// The program a process runs, where that file is now; nil for a process that is gone.
+private func program(_ pid: pid_t) -> String? {
+  var path = [CChar](repeating: 0, count: 4096)
+  return proc_pidpath(pid, &path, UInt32(path.count)) > 0 ? String(cString: path) : nil
+}
+
 /// Where each running copy's bundle is now: the kernel follows the files through a swap.
 private func runningApps() throws -> Set<String> {
   if testing { return Set((environment["UPDATE_RUNNING"] ?? "").split(separator: ":").map(String.init)) }
   var apps: Set<String> = []
   for pid in try runningPIDs() {
-    var path = [CChar](repeating: 0, count: 4096)
-    guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { continue }
-    let file = String(cString: path)
+    guard let file = program(pid) else { continue }
     if let inside = file.range(of: "/Contents/MacOS/") { apps.insert(String(file[..<inside.lowerBound])) }
   }
   return apps
@@ -136,6 +140,16 @@ struct Home {
   }
 
   var isInstalled: Bool { isRealFolder(app) }
+
+  /// The processes that run from the app's place, or from the shelf, where an older copy stays until it restarts.
+  func copies() throws -> [pid_t] {
+    // The kernel says /private/var where a URL may say /var, so both sides are made standard.
+    let places = [app, shelf].map { $0.standardizedFileURL.path + "/" }
+    return try runningPIDs().filter { pid in
+      guard let file = program(pid) else { return false }
+      return places.contains(where: URL(fileURLWithPath: file).standardizedFileURL.path.hasPrefix)
+    }
+  }
 
   static func info(_ app: URL) -> [String: Any] {
     NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) as? [String: Any] ?? [:]
@@ -211,8 +225,10 @@ struct Home {
   }
 
   /// Puts a copy of `built` in place whole and keeps the version that was there. `verify` sees the copy, so what is
-  /// checked is what is installed.
-  func install(_ built: URL, untested: Bool, verify: (URL) throws -> Void = { _ in }) throws {
+  /// checked is what is installed. `lastLook` can still stop it: nothing comes between it and the swap.
+  func install(
+    _ built: URL, untested: Bool, verify: (URL) throws -> Void = { _ in }, lastLook: () throws -> Void = {}
+  ) throws {
     guard isRealFolder(built) else { throw Stop(why: "there is no app at \(built.path)", code: 66) }
     do {
       try recover()
@@ -227,7 +243,7 @@ struct Home {
       }
       try verify(staged)
       try rename(staged, next, RENAME_EXCL)
-      try swap()
+      try swap(lastLook)
     } catch {
       try? discard(staged)
       try? discard(next)
@@ -236,9 +252,10 @@ struct Home {
     register()
   }
 
-  private func swap() throws {
+  private func swap(_ lastLook: () throws -> Void) throws {
     guard isInstalled else { return try rename(next, app, RENAME_EXCL) }
     let again = Self.identity(next) == Self.identity(app)
+    try lastLook()
     try rename(next, app, RENAME_SWAP)
     // `next` is now the version that was installed: it becomes the kept one, unless it is this same build and one is
     // kept already.

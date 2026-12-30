@@ -330,8 +330,9 @@ scripts/mac-update.sh unschedule
 - **A build with changed entitlements is installed by hand,** with the app removed from Applications first: what an app may
   do doesn't change unseen.
 - **It never quits or opens an app.** The running one notices and restarts itself (stories 105 and 106). The helper
-  waits while any copy is busy or it can't read the process list or a busy signal. It checks again just before the
-  swap and keeps the package if it has to wait.
+  waits while any copy is busy or it can't read the process list or a busy signal. It checks again as the last step
+  before the swap, asking the copies that run from Applications or its own folder once more at the very end, and keeps
+  the package if it has to wait.
 - **Going back** keeps the build that was left away for good; a newer one is installed as usual. The one version before is
   kept in `~/Library/Application Support/BugKit Mac updates/<bundle id>`. If a swap stopped before moving the old
   version there, the next install or rollback checks `next` first. It recovers that copy only if it is older than the
