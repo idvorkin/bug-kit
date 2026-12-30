@@ -827,7 +827,7 @@ Production configuration instead of installing a reader that cannot pass this ch
 Apple documents this
 [app wrapper requirement](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles).
 
-The signed reader builder takes the signing lock and runs the [screen-lock guard](ops/signing.md#no-provisioning-builds-while-the-mac-is-locked). It waits for Mac unlock before provisioning, prevents display sleep during the build, and stops on account-loss messages without installing or retrying.
+The signed reader builder runs the [signing guard](ops/signing.md#no-provisioning-builds-while-the-mac-is-locked). Without the App Store Connect key, the guard takes the signing lock and waits for Mac unlock before provisioning. It prevents display sleep during the build, and stops on account-loss messages without installing or retrying.
 
 Keep signing/runtime values in **`~/.config/bug-kit/cloudkit.json`** (mode 600), never in this repo:
 
@@ -850,7 +850,7 @@ command-line build; opening the generated project in Xcode does not apply that o
 **Fix Issue** while placeholders are selected. Keep these GUI overrides local; regeneration replaces them.
 
 A build runs beside other heavy jobs, as many as the Mac's CPU and memory hold; it needs no turn and no build lock.
-Run one reader build at a time in a checkout, because its builds share generated files:
+A second reader build in one checkout waits for the first, because its builds share generated files:
 
 ```sh
 chmod 600 ~/.config/bug-kit/cloudkit.json
@@ -859,15 +859,15 @@ python3 scripts/build-cloudkit-reader.py
 python3 scripts/build-cloudkit-reader.py --unsigned
 ```
 
-One signing build runs at a time: the signed build runs
-`lockf -k -t 900 ~/tmp/agent/locks/xcode-signing.lock scripts/signing-guard.sh xcodebuild ... -allowProvisioningUpdates`, uses two compiler
+The signed build runs
+`scripts/signing-guard.sh xcodebuild ... -allowProvisioningUpdates`, uses two compiler
 workers, verifies the signature/profile and installs to the local config's `app` path. Generated signing
 settings and raw logs are ignored under `DerivedData/`; they can contain private identifiers. Do not commit
 or publish those logs.
 
 Run signing builds outside the agent sandbox so Xcode can provision (the guard signs with the Mac's App Store
 Connect key when it has one, else Xcode's account session; see `docs/ops/signing.md`); the build
-uses both `-allowProvisioningUpdates` and `-allowProvisioningDeviceRegistration` under the signing lock.
+uses both `-allowProvisioningUpdates` and `-allowProvisioningDeviceRegistration`.
 `No Accounts` from a sandboxed process does not establish that Igor must add an Xcode account.
 
 Add to **`~/.config/bug-kit/apps.json`**, retaining its existing app/tracker entries:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build an app once and install it on every paired iPhone and iPad (and, with --watch, its watch app on the
-# watch), under the Mac-wide signing lock. The shape of EA `run-device`, CG `native-run-device` and MM `just ipad`,
+# watch), beside any other app's builds. The shape of EA `run-device`, CG `native-run-device` and MM `just ipad`,
 # for all devices at once. See docs/ops/deploying.md and docs/ops/signing.md.
 #
 #   scripts/deploy-all.sh <app> [--only <device-dir>[,<device-dir>…]] [--register <device-dir>] [--watch] [--dry-run]
@@ -14,14 +14,16 @@
 #   --dry-run    print the commands; build and install nothing
 #
 # Rules it keeps (sources in docs/ops):
-#   - one signing build at a time on this Mac: the whole run holds `lockf -k -t 3600 ~/tmp/agent/locks/xcode-signing.lock`
-#     (MM mmn-af8), and inside it waits for any unlocked `xcodebuild … -allowProvisioningUpdates` (anchored pgrep);
+#   - an older build never lands last: the whole run holds this app's lock (~/tmp/agent/locks/install-<bundle>.lock) and
+#     its build folder's (<derived_data>/bugkit-build.lock), and each install the device's (device-<udid>.lock);
+#   - other apps' signing builds don't hold it back: signing-guard.sh takes the signing lock only for a build without the
+#     App Store Connect key. A --register run takes it too and signs alone (BUGKIT_SIGN_ALONE=1); set that for a new capability too;
 #   - a failed build never installs the previous bundle: success is "BUILD SUCCEEDED" in the output (EA #43);
 #   - the app installed is the commit it names: a checkout pulled, switched or edited after the commit is read
-#     (under the lock) stops it (65), before the build or after it, with nothing installed (bug-px4n);
+#     (under the locks) stops it (65), before the build or after it, with nothing installed (bug-px4n);
 #   - after the installs, the installed bundle goes over the air (ota-upload.sh, in the background; never fails the run);
-#   - inside the lock, signing-guard.sh waits up to 2 minutes for Mac unlock (then exits 80, nothing built) and
-#     prevents display sleep during the build;
+#   - for a build without the key, signing-guard.sh waits up to 2 minutes for Mac unlock (then exits 80, nothing built);
+#     it prevents display sleep during every build;
 #   - the guard signs with the Mac's App Store Connect key when it has one (story 029, docs/ops/signing.md);
 #   - the guard's account stop (exit 78: "No Accounts", or "Failed to load credentials" in an unkeyed or failed build)
 #     stops the run: tell the person and never retry automatically;
@@ -32,12 +34,12 @@ set -uo pipefail
 CONFIG=${BUG_KIT_CONFIG:-$HOME/.config/bug-kit/apps.json}
 SIGNING_GUARD=${BUG_KIT_SIGNING_GUARD:-$(cd "$(dirname "$0")" && pwd)/signing-guard.sh}  # the override is for tests
 OTA_UPLOADER=$(cd "$(dirname "$0")" && pwd)/ota-upload.sh
-# Every devicectl call runs inside the signing lock, so each has a time limit (bug-44r): a stalled device must not
-# hold the Mac's signing lane for good. BUG_KIT_INSTALL_TIMEOUT bounds each install (default 900 s, above a large
+# Every devicectl call runs inside this app's lock, so each has a time limit (bug-44r): a stalled device must not
+# hold the app's next deploy back for good. BUG_KIT_INSTALL_TIMEOUT bounds each install (default 900 s, above a large
 # app over the network); BUG_KIT_DEVICECTL_TIMEOUT the device list and each launch (default 120 s).
 BOUNDED=$(cd "$(dirname "$0")" && pwd)/bounded.sh
 install_limit=${BUG_KIT_INSTALL_TIMEOUT:-900} call_limit=${BUG_KIT_DEVICECTL_TIMEOUT:-120}
-LOCK=${BUG_KIT_SIGNING_LOCK:-$HOME/tmp/agent/locks/xcode-signing.lock}
+LOCKS=$HOME/tmp/agent/locks
 app=${1:?usage: deploy-all.sh <app> [--only devs] [--register dev] [--watch] [--dry-run]}
 shift
 only="" register="" watch=0 dry=0
@@ -50,16 +52,6 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
-
-# One signing build at a time: re-run this script under the lock (a kernel lock, dropped when the run ends; -k keeps
-# the file so a waiter never locks one just removed). The lock serves its waiters in no order, so an install can lose its
-# turn to several queued builds: hence an hour. A dry run builds nothing and takes no lock.
-if [ "$dry" = 0 ] && [ -z "${BUG_KIT_LOCKED:-}" ]; then
-  mkdir -p "$(dirname "$LOCK")"
-  echo "waiting for the signing lock ($LOCK, up to an hour)…"
-  BUG_KIT_LOCKED=1 exec lockf -k -t 3600 "$LOCK" "$0" "$app" ${only:+--only "$only"} ${register:+--register "$register"} \
-    $([ "$watch" = 1 ] && echo --watch)
-fi
 
 exec 3>&2  # the terminal's stderr, kept for run() and the guard's own messages when output is captured
 run() {  # prints the command; runs it unless --dry-run
@@ -81,6 +73,19 @@ derived=$(jq -r '.build.derived_data // "Build"' <<<"$cfg")
 product=$(jq -r '.build.app' <<<"$cfg")
 watch_app=$(jq -r '.build.watch_app // empty' <<<"$cfg")
 xcodegen=$(jq -r '.build.xcodegen // empty' <<<"$cfg")  # the folder holding project.yml, relative to the repo
+
+# One run at a time per app and per build folder: re-run this script under both locks (kernel locks, dropped when the run
+# ends; -k keeps the files so a waiter never locks one just removed). The app's own lock covers a run from another
+# worktree, the folder's an ota-build.sh in the same folder. A dry run builds nothing and takes no lock.
+if [ "$dry" = 0 ] && [ -z "${BUG_KIT_LOCKED:-}" ]; then
+  [ -d "$dir" ] || { echo "no build dir $dir" >&2; exit 2; }
+  case $derived in /*) folder=$derived ;; *) folder=$dir/$derived ;; esac
+  mkdir -p "$LOCKS" "$folder" || exit 1
+  echo "waiting for any other deploy of $app, or build in $folder (up to an hour each)…"
+  BUG_KIT_LOCKED=1 exec lockf -k -t 3600 "$LOCKS/install-$bundle.lock" lockf -k -t 3600 "$folder/bugkit-build.lock" \
+    "$0" "$app" ${only:+--only "$only"} ${register:+--register "$register"} $([ "$watch" = 1 ] && echo --watch)
+fi
+
 settings=()  # bash 3.2 (macOS /bin/bash) has no mapfile
 # Build settings: {sha} and {branch} become the repo's short commit and branch (CG bakes them into About);
 # {describe} is the short commit plus "-dirty" when the tree has uncommitted changes (MM), for BUGKIT_COMMIT.
@@ -125,20 +130,7 @@ dest_line=$(if [ -n "$register" ]; then grep "^$register " <<<"$phones"; else he
 dest_udid=$(awk '{print $3}' <<<"$dest_line")
 
 cd "$dir" || { echo "no build dir $dir" >&2; exit 2; }
-if [ "$dry" = 0 ]; then
-  # Signing builds that did not take the lock (another repo's recipe): wait for them. Anchored, so other agents'
-  # shells that merely mention xcodebuild do not count (a bare `pgrep -f xcodebuild` once saw 30 "builds").
-  # Named by process id only: a signing build's command line now carries the key's values (story 029).
-  signing='^[^ ]*xcodebuild .*-allowProvisioningUpdates'
-  for i in $(seq 1 180); do
-    others=$(pgrep -f "$signing" | tr '\n' ' ' || true)
-    [ -z "${others// /}" ] && break
-    [ "$i" = 1 ] && echo "waiting for another signing build to finish (pid $others)"
-    sleep 5
-  done
-  [ -n "$(pgrep -f "$signing" || true)" ] && { echo "error: another signing build is still running after 15 minutes" >&2; exit 1; }
-  unchanged "nothing built"
-fi
+[ "$dry" = 1 ] || unchanged "nothing built"
 # After any project.yml change, or the build silently uses the old project.
 [ -n "$xcodegen" ] && { (cd "$repo/$xcodegen" && run xcodegen generate --quiet) || { echo "xcodegen failed" >&2; exit 1; }; }
 if [ "$dry" = 0 ]; then  # a tracked project file xcodegen rewrote is not a change; another commit or branch still is
@@ -153,6 +145,7 @@ if [ "$dry" = 1 ]; then
   run xcodebuild "${container[@]}" -scheme "$scheme" -derivedDataPath "$derived" -destination "platform=iOS,id=$dest_udid" \
     -allowProvisioningUpdates -allowProvisioningDeviceRegistration ${settings[@]+"${settings[@]}"} build
 else
+  [ -z "$register" ] || export BUGKIT_SIGN_ALONE=1
   out=$("$SIGNING_GUARD" xcodebuild "${container[@]}" -scheme "$scheme" -derivedDataPath "$derived" \
     -destination "platform=iOS,id=$dest_udid" -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
     ${settings[@]+"${settings[@]}"} build 2>&3)
@@ -161,8 +154,8 @@ else
   # The guard decides account loss (78): a keyed build that succeeds logs "Failed to load credentials" as noise.
   # The guard already said why and what to do on stderr.
   [ "$build_status" -eq 78 ] && exit 78
-  # The guard already said why on stderr: the Mac stayed locked, so the build turn was given up (#77).
-  [ "$build_status" -eq 80 ] && exit 80
+  # The guard already said why on stderr: the Mac stayed locked (80, #77) or a signing lock stayed busy (75).
+  case $build_status in 75 | 80) exit "$build_status" ;; esac
   if [ "$build_status" -ne 0 ] && grep -q 'Timed out waiting for all destinations' <<<"$out" \
     && grep -q 'needs to be unlocked' <<<"$out"; then
     echo "$(awk '{print $1}' <<<"$dest_line") is locked: unlock it and deploy again (nothing was built or installed)" >&2
@@ -173,12 +166,20 @@ else
   unchanged "nothing installed"
 fi
 
+# install <seconds> <what> <udid> <device id> <app>: one install at a time per device.
+install() {
+  mkdir -p "$LOCKS"
+  run lockf -k -t 3600 "$LOCKS/device-$3.lock" "$BOUNDED" "$1" "$2" -- \
+    xcrun devicectl device install app --device "$4" "$5"
+}
+
 status=0 installed=0
 while read -r name id udid type; do
-  if ! run "$BOUNDED" "$install_limit" install -- xcrun devicectl device install app --device "$id" "$product" \
-    >"$tmp/install" 2>&1; then
+  if ! install "$install_limit" install "$udid" "$id" "$product" >"$tmp/install" 2>&1; then
     if grep -q 'did not finish within' "$tmp/install"; then
       echo "== $name: $(grep -m1 'did not finish within' "$tmp/install" | sed 's/;.*//') (device asleep or unreachable?)"
+    elif grep -q 'already locked' "$tmp/install"; then
+      echo "== $name: not installed: another install on it held it for an hour"
     elif grep -q -i -E 'profile|0xe8008012|not.*(included|registered)' "$tmp/install"; then
       echo "== $name: not in the provisioning profile; run: scripts/deploy-all.sh $app --register $name"
     else
@@ -202,7 +203,7 @@ done <<<"$phones"
 
 # Over the air too (docs/ops/deploying.md "Over the air"): the bundle just installed goes to the builds folder, so it
 # is never behind the devices. In the background, after the installs, with every output closed: a slow copy neither
-# holds the signing lock nor keeps a caller's pipe open, and a failed one never fails the deploy (its log says why).
+# holds the app's lock nor keeps a caller's pipe open, and a failed one never fails the deploy (its log says why).
 if [ "$installed" -gt 0 ] && [ "${OTA_UPLOAD:-1}" != 0 ]; then
   ota_name=$(jq -r '.ota_name // .name' <<<"$cfg")
   ota_log=${OTA_UPLOAD_LOG:-$HOME/tmp/agent/notes/ota-uploads.log}
@@ -221,11 +222,13 @@ fi
 if [ "$watch" = 1 ]; then
   [ -n "$watch_app" ] || { echo "--watch: no \"watch_app\" in the build object" >&2; exit 2; }
   while read -r name id udid type; do
-    if run "$BOUNDED" "$install_limit" "watch install" -- xcrun devicectl device install app --device "$id" \
-      "$watch_app" >"$tmp/watch" 2>&1; then
+    if install "$install_limit" "watch install" "$udid" "$id" "$watch_app" >"$tmp/watch" 2>&1; then
       echo "== $name: watch app installed"
     elif grep -q 'did not finish within' "$tmp/watch"; then
       echo "== $name: $(grep -m1 'did not finish within' "$tmp/watch" | sed 's/;.*//') (watch asleep or unreachable?)"
+      status=1
+    elif grep -q 'already locked' "$tmp/watch"; then
+      echo "== $name: watch app not installed: another install on it held it for an hour"
       status=1
     elif grep -q -E '1011|4000|usage assertion|timed out|Timeout' "$tmp/watch"; then
       echo "== $name: the watch is asleep (not on the wrist and awake); install again when it is"

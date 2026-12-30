@@ -285,28 +285,21 @@ def test_check_requires_an_identifier_and_plist_for_each_extension(tmp_path, pli
 # ---- ota-build.sh ----
 
 FAKE_XCODEBUILD = r'''#!/usr/bin/env python3
-import fcntl, os, plistlib, sys, zipfile
+import os, plistlib, sys, zipfile
 from pathlib import Path
 a = sys.argv[1:]
 with open(os.environ["FAKE_CALLS"], "a") as f:
     f.write(" ".join(a) + "\n")
 def opt(name):
     return a[a.index(name) + 1] if name in a else None
-with open(os.path.join(os.environ["HOME"], "tmp/agent/locks/xcode-signing.lock"), "r+") as lock:
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        sys.exit("the signing lock is not held")
-    except BlockingIOError:
-        pass
-if "FAKE_SIGNING_GO" in os.environ and "-resolvePackageDependencies" not in a:
-    import atexit, time
-    busy = os.path.join(os.environ["HOME"], "signing-now")
-    try:
-        os.close(os.open(busy, os.O_CREAT | os.O_EXCL))
-    except FileExistsError:
-        sys.exit("two signing builds at once")
-    atexit.register(os.unlink, busy)
-    while not os.path.exists(os.environ["FAKE_SIGNING_GO"]):
+if "FAKE_SIGN_TOGETHER" in os.environ and a[-1:] == ["archive"]:
+    import time
+    signing = Path(os.environ["FAKE_SIGN_TOGETHER"])
+    (signing / str(os.getpid())).touch()
+    end = time.monotonic() + 60
+    while len(list(signing.iterdir())) < 2:
+        if time.monotonic() > end:
+            sys.exit("no other build signed beside this one")
         time.sleep(0.02)
 settings = dict(x.split("=", 1) for x in a if "=" in x and not x.startswith("-"))
 if "-resolvePackageDependencies" in a:
@@ -567,23 +560,31 @@ def test_ota_build_refuses_a_checkout_changed_by_preparation(tmp_path, command, 
     assert not [line for line in calls.read_text().splitlines() if line.endswith("archive")]
 
 
+# A build that adds a device or a capability was not tried beside another (docs/ops/deploying.md, "Which lock a build
+# takes"), and the app's pinned guard, a stand-in here, may be too old to wait for it.
 @needs_mac
-def test_ota_build_stops_when_the_signing_lane_is_busy(tmp_path):
+def test_ota_build_waits_for_a_build_that_must_sign_alone(tmp_path):
     repo, builds, env, calls = ota_setup(tmp_path)
-    path = Path(env["HOME"]) / "tmp" / "agent" / "locks" / "xcode-signing.lock"
+    env["BUG_KIT_SIGNING_WAIT"] = "1"
+    path = Path(env["HOME"]) / "tmp" / "agent" / "locks" / "signing-alone.lock"
     path.parent.mkdir(parents=True)
-    with path.open("w") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
-        assert ota(repo, env).returncode == 75
-        assert not calls.exists()
+    # A process beside the build holds it: one held here would count as the build's own caller's.
+    with subprocess.Popen(["lockf", "-k", str(path), "/bin/bash", "-c", "echo held; read -r _"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as holder:
+        assert holder.stdout.readline() == "held\n"
+        out = ota(repo, env)
+        holder.stdin.close()
+        assert out.returncode == 75, out.stdout + out.stderr
+        assert not [line for line in calls.read_text().splitlines() if line.endswith("archive")]
 
 
-# Another build or simulator (build.lock) holds no publish back.
+# Neither another build or simulator (build.lock) nor a build with the Apple ID or an app's older recipe
+# (xcode-signing.lock) holds a publish back: it signs with the key.
 @needs_mac
-@pytest.mark.parametrize("args", [(), ("--build-lock-held",)])
-def test_ota_build_runs_beside_a_job_that_holds_the_build_lock(tmp_path, args):
+@pytest.mark.parametrize("lock,args", [("build", ()), ("build", ("--build-lock-held",)), ("xcode-signing", ())])
+def test_ota_build_runs_beside_a_job_that_holds_a_mac_wide_lock(tmp_path, lock, args):
     repo, builds, env, _ = ota_setup(tmp_path)
-    path = Path(env["HOME"]) / "tmp" / "agent" / "locks" / "build.lock"
+    path = Path(env["HOME"]) / "tmp" / "agent" / "locks" / f"{lock}.lock"
     path.parent.mkdir(parents=True)
     with path.open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
@@ -616,22 +617,25 @@ def ota_beside(env: dict, first: Path, second: Path, reached: Path, go: Path):
     return waited, [(run.communicate(timeout=120)[0], run.returncode) for run in runs]
 
 
-# Two signing builds at once can cost the Xcode account (docs/ops/deploying.md, "One signing build at a time").
+# "Test it, then remove the lock" (Igor, 2026-12-30): two apps signed with the key at the same moment broke nothing.
 @needs_mac
-def test_two_ota_builds_at_once_sign_one_after_the_other_and_both_publish(tmp_path):
+def test_two_apps_ota_builds_sign_at_the_same_moment_and_both_publish(tmp_path):
     repo, builds, env, _ = ota_setup(tmp_path)
     other = tmp_path / "other"
     shutil.copytree(repo, other, symlinks=True)
-    env["FAKE_SIGNING_GO"] = str(tmp_path / "go")
-    waited, runs = ota_beside(env, repo, other, Path(env["HOME"]) / "signing-now", tmp_path / "go")
-    for out, code in runs:
-        assert code == 0, out
-    assert waited
+    env["FAKE_SIGN_TOGETHER"] = str(tmp_path / "signing")
+    (tmp_path / "signing").mkdir()
+    runs = [subprocess.Popen([BASH, str(SCRIPTS / "ota-build.sh"), "--project", "Demo.xcodeproj", "--scheme", "Demo",
+                              "--name", folder.name], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, env=env) for folder in (repo, other)]
+    for run in runs:
+        out = run.communicate(timeout=120)[0]
+        assert run.returncode == 0, out
     sha = git(repo, "rev-parse", "HEAD")[:8]
     assert sorted(p.name for p in builds.iterdir()) == [f"app-{sha}.ipa", f"other-{sha}.ipa"]
 
 
-# The signing lock ends before the copy; a second run of the same commit must not delete the package being copied.
+# A second run of the same commit must not delete the package being copied.
 @needs_mac
 def test_a_second_ota_build_of_one_checkout_waits_for_the_first_ones_copy(tmp_path):
     repo, _, env, _ = ota_setup(tmp_path)
@@ -649,7 +653,7 @@ def test_ota_build_bad_arguments_exit_64(tmp_path):
     assert out.returncode == 64
 
 
-# bug-44r: package resolution and --before run while the signing lock is held: each stops at a limit.
+# bug-44r: package resolution and --before run while the build folder's lock is held: each stops at a limit.
 @needs_mac
 def test_ota_build_a_hanging_package_resolution_stops_at_its_limit(tmp_path):
     repo, builds, env, calls = ota_setup(tmp_path)

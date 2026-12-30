@@ -2,7 +2,9 @@
 serves its contract's rows, with small signed bundles in a scratch Applications. Nothing here reads or changes
 /Applications, a keychain or what macOS has registered."""
 
+import contextlib
 import ctypes
+import fcntl
 import functools
 import hashlib
 import http.server
@@ -11,6 +13,7 @@ import os
 import plistlib
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -497,3 +500,36 @@ def test_schedule_runs_the_signed_program_itself(tmp_path):
     assert f"launchctl bootstrap gui/{os.getuid()} {agent}" in calls.read_text()
     assert run(["/bin/bash", str(SCRIPT), "unschedule"]).returncode == 0
     assert not agent.exists()
+
+
+def test_two_runs_build_the_helper_one_after_the_other_beside_a_signing_build(tmp_path):
+    """"Test it, then remove the lock" (Igor, 2026-12-30): signing the helper waits for no other app's signing build, only
+    for a run that builds the same file. launchctl, codesign and xcrun are stand-ins, as above."""
+    bin_dir, home = tmp_path / "bin", tmp_path / "home"
+    bin_dir.mkdir()
+    (home / "tmp/agent/locks").mkdir(parents=True)
+    log, queued = tmp_path / "log", tmp_path / "queued"
+    queued.mkdir()
+    (bin_dir / "launchctl").write_text("#!/bin/bash\n")
+    (bin_dir / "codesign").write_text(f'#!/bin/bash\n[ "$1" = --verify ] || echo signed >>"{log}"\n')
+    # The first compile goes on once both runs have asked for the folder's lock.
+    (bin_dir / "xcrun").write_text(f'#!/bin/bash\nfor a; do last=$a; done\necho compiling >>"{log}"\n'
+                                   f'until [ "$(/bin/ls "{queued}" | wc -l)" -ge 2 ]; do /bin/sleep 0.02; done\n'
+                                   'echo built >"$last"\n')
+    (bin_dir / "lockf").write_text(f'#!/bin/bash\ntouch "{queued}/$$"\nexec /usr/bin/lockf "$@"\n')
+    for tool in bin_dir.iterdir():
+        tool.chmod(0o755)
+    env = {**os.environ, "HOME": str(home), "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    with (home / "tmp/agent/locks/xcode-signing.lock").open("w") as signing:
+        fcntl.flock(signing, fcntl.LOCK_EX)
+        runs = [subprocess.Popen(["/bin/bash", str(SCRIPT), "schedule"], env=env, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True, start_new_session=True) for _ in range(2)]
+        try:
+            for run in runs:
+                out = run.communicate(timeout=60)[0]
+                assert "couldn't be built" not in out, out
+        finally:
+            for run in runs:  # without the folder's lock both compiles wait for ever, and outlive the test
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(run.pid, signal.SIGKILL)
+    assert log.read_text().splitlines() == ["compiling", "signed"]  # the second run found the helper built

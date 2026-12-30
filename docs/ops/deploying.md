@@ -4,17 +4,17 @@
 
 Every app's device recipe has this shape: EA `build-device` and `run-device`, CG `native-build-device`, MM `just ipad`.
 
-The whole run, from generation to launch, holds the signing lock; the guard wraps only the build, and the
-install starts only after the guarded build succeeded:
+The whole run, from generation to launch, holds the app's own lock; the guard wraps only the build, and the
+install starts only after the guarded build succeeded ([which lock a build takes](#which-lock-a-build-takes)):
 
 ```sh
 mkdir -p ~/tmp/agent/locks
-lockf -k -t 3600 ~/tmp/agent/locks/xcode-signing.lock scripts/device.sh   # the app's recipe body, below
+lockf -k -t 3600 ~/tmp/agent/locks/install-<bundle-id>.lock scripts/device.sh   # the app's recipe body, below
 ```
 
 ```bash
 #!/usr/bin/env bash
-# scripts/device.sh: runs under xcode-signing.lock; never takes it again
+# scripts/device.sh: runs under the app's install lock; takes no signing lock, the guard does
 set -uo pipefail
 xcodegen generate || exit 1            # if the project is generated: after any project.yml change, or the build uses the old one
 out=$("$BUG_KIT/scripts/signing-guard.sh" \
@@ -25,15 +25,16 @@ build_status=$?
 echo "$out" | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
 [ "$build_status" -eq 0 ] || exit "$build_status"   # including 78, account loss: never install or retry
 echo "$out" | grep -q "BUILD SUCCEEDED" || exit 1
-xcrun devicectl device install app --device <id> Build/Build/Products/Debug-iphoneos/App.app || exit 1
-xcrun devicectl device process launch --device <id> <bundle-id>
+lockf -k -t 3600 ~/tmp/agent/locks/device-<udid>.lock \
+  xcrun devicectl device install app --device <udid> Build/Build/Products/Debug-iphoneos/App.app || exit 1
+xcrun devicectl device process launch --device <udid> <bundle-id>
 ```
 
 - **`-allowProvisioningUpdates` lets Xcode create and refresh profiles. `-allowProvisioningDeviceRegistration` lets it add a new device to the team.** Every device recipe passes both.
 - **Never pass `-sdk`.** It breaks the watch target (EA).
 - **Run device builds with the sandbox off.** Provisioning needs it.
 - **Quote product paths.** Some contain spaces (`Magic Monitor.app`).
-- **Bake the commit into the app** with build settings (`BUGKIT_COMMIT=$(git describe --always --dirty --exclude='*')`), so reports and About say which build is running. `--dirty` keeps a build from uncommitted changes from passing for a clean commit (MM). In `deploy-all.sh`'s config that is `"BUGKIT_COMMIT={describe}"`. It reads the commit once it holds the signing lock (a pull while it waits for the lock is simply what gets built) and exits 65 with nothing installed when the checkout's commit, branch or tracked files change before the build ends (a tracked lockfile the build itself rewrites counts: commit it, or deploy again to install it as `-dirty`).
+- **Bake the commit into the app** with build settings (`BUGKIT_COMMIT=$(git describe --always --dirty --exclude='*')`), so reports and About say which build is running. `--dirty` keeps a build from uncommitted changes from passing for a clean commit (MM). In `deploy-all.sh`'s config that is `"BUGKIT_COMMIT={describe}"`. It reads the commit once it holds the app's lock (a pull while it waits for the lock is simply what gets built) and exits 65 with nothing installed when the checkout's commit, branch or tracked files change before the build ends (a tracked lockfile the build itself rewrites counts: commit it, or deploy again to install it as `-dirty`).
 
 ## A failed build must not install the old one
 
@@ -68,58 +69,52 @@ also swallow the guard's own "Mac is locked; waiting" and "build not started" me
   is in progress.
 - The copy itself is per app (which buffer, which folder). The rule is the shared part.
 
-## One signing build at a time
+## Which lock a build takes
 
-Never run two `-allowProvisioningUpdates` builds at the same time on one Mac, across all agents.
+A build signed with the App Store Connect key waits for no other app's build, except one that must sign alone. On 2026-12-30 two apps signed with the key
+at the same moment, four times out of four, with nothing broken. The locks are kernel locks (`lockf`, `flock`), so none goes
+stale. In `~/tmp/agent/locks`, unless named otherwise:
 
-- **The cause of the repeated account losses:** [BugKit #53](https://github.com/idvorkin/bug-kit/issues/53)
-  traced them to provisioning builds while the Mac was locked: keychain reads fail and Xcode discards the
-  account. Keep serialization, and also use the [screen-lock guard](signing.md#no-provisioning-builds-while-the-mac-is-locked).
-- **The lock:** wrap the whole run, from project generation to launch, in a kernel lock. Inside it, the guard
-  wraps the build only, so its account-loss check finishes before anything installs (see
-  [the device build](#the-device-build)):
+| Lock | Who holds it, and when | Why |
+|---|---|---|
+| `xcode-signing.lock` | `signing-guard.sh`, during a build that would use Xcode's Apple ID: `-allowProvisioningUpdates` without a usable key; also with `BUGKIT_SIGN_ALONE=1`, since an app's older recipe holds only this one | such builds were never tried side by side, and one can cost the account ([signing.md](signing.md#no-provisioning-builds-while-the-mac-is-locked)) |
+| `signing-alone.lock` | `signing-guard.sh` and `ota-build.sh`: shared by every signing build, held alone with `BUGKIT_SIGN_ALONE=1` | adding a device or a capability beside another signing build was not tried |
+| `<derived data>/bugkit-build.lock` | `deploy-all.sh`, `ota-build.sh` and `build-cloudkit-reader.py`, for the whole run | two builds in one folder stop with Xcode's "database is locked" |
+| `install-<bundle-id>.lock` | an install recipe and `deploy-all.sh`, from generation to launch | an older build of the app, also one from another worktree, never lands last |
+| `device-<udid>.lock` | the same two, around each `devicectl device install` | one install at a time on a device; `<udid>` is its hardware UDID, as in `-destination id=` |
 
-  ```sh
-  mkdir -p ~/tmp/agent/locks
-  lockf -k -t 3600 ~/tmp/agent/locks/xcode-signing.lock <the device recipe: generate, guarded build, install, launch>
-  ```
-
-  - `lockf(1)` holds the lock for the life of the command, so no lock goes stale.
-  - `-k` keeps the file, so a waiter never locks one that was just removed.
-  - `-t 3600` gives up after an hour.
-  - MM adopted this after a process check alone let two runs in together (mmn-af8). EA and CG still need to adopt it; `deploy-all.sh` does it for them.
-- **Inside the lock, also wait for signing builds that did not take it,** using an anchored pattern:
-
-  ```sh
-  pgrep -f '^[^ ]*xcodebuild .*-allowProvisioningUpdates'
-  ```
-
-  Print the process ids, not the command lines (`-fl`): a signing build's command line carries the App Store Connect key's values (story 029).
-
-  A bare `pgrep -f xcodebuild` also matches other agents' shells that merely mention the word. It once counted 30 "builds" and held a build for 20 minutes. To ask whether any xcodebuild is running at all, use `pgrep -x xcodebuild`.
+- **An app's recipe never takes `xcode-signing.lock`.** The guard knows whether the build has the key. A recipe that still
+  wraps the guard in it works, but holds back every build without the key, and waits for them.
+  Until it takes `install-<bundle-id>.lock`, it is not kept apart from `deploy-all.sh` for the same app.
+- **Drop that wrapper only with a guard that takes the lock itself** (`scripts/VERSION` 3, or the app's pinned BugKit
+  from the release with it). With an older guard, a build without the key would run without the lock.
+- **A build that adds a device or a capability runs alone:** set `BUGKIT_SIGN_ALONE=1` for it
+  (`deploy-all.sh --register` does). It waits for the signing builds that run, and later ones wait for it:
+  it holds `signing-gate.lock` while it waits, and every other signing build passes through that lock first.
+- **Exit 75:** a lock stayed busy for an hour. Nothing was built or, for the device's lock, installed.
+- **`-k` keeps the lock's file,** so a waiter never locks one that was just removed.
 - **A simulator test beside a signing build can fail on a busy Mac** (EA): its waits run out, or a check reads the previous result. Run it again alone before you trust a failure.
-- **Create build logs inside the lock.** A log file made before `lockf` is shared by every waiting run, so a failing build can read another run's `BUILD SUCCEEDED` (CG #298). Create it in the locked command, with a per-run name (`mktemp`). For a simulator, run the command through `scripts/with-simulator.sh` ([simulators.md](simulators.md)).
+- **Create build logs inside the app's lock.** A log file made before `lockf` is shared by every waiting run, so a failing build can read another run's `BUILD SUCCEEDED` (CG #298). Create it in the locked command, with a per-run name (`mktemp`). For a simulator, run the command through `scripts/with-simulator.sh` ([simulators.md](simulators.md)).
 
 ## Build once, install everywhere
 
 `scripts/deploy-all.sh <app>` does this:
 
-1. It takes the lock.
-2. It waits for any unlocked signing build.
-3. Inside the signing lock, it waits for Mac unlock and prevents display sleep while building once, for the
-   first device. Account-access errors stop the run without retrying or installing.
-4. It installs and launches on each paired iPhone and iPad.
-5. Once at least one device took the build, it publishes that same bundle over the air in the background (below).
+1. It takes the app's lock and its build folder's ([above](#which-lock-a-build-takes)).
+2. It builds once, for the first device, through the guard, which prevents display sleep. Without the key, the guard
+   also takes the signing lock and waits for Mac unlock. Account-access errors stop the run without retrying or installing.
+3. It installs and launches on each paired iPhone and iPad.
+4. Once at least one device took the build, it publishes that same bundle over the air in the background (below).
 
 It needs a `build` object in the app's entry in `~/.config/bug-kit/apps.json` (see `listener/apps.example.json`).
 
 What happens on each device:
 - **Locked device:** a launch refused while the device is locked (CoreDeviceError 10002, "could not be, unlocked") is a soft success. The app is installed and opens when unlocked. Report it that way and don't rebuild.
-- **Mac locked at build time:** the signing guard waits up to 2 minutes for the Mac to be unlocked, then exits 80 with "Mac locked, gave up the build turn"; the script passes 80 through, not as a build failure. Nothing was built and the signing lock is released: unlock the Mac and requeue.
+- **Mac locked at build time, without the key:** the signing guard waits up to 2 minutes for the Mac to be unlocked, then exits 80 with "Mac locked, gave up the build turn"; the script passes 80 through, not as a build failure. Nothing was built and the signing lock is released: unlock the Mac and requeue.
 - **Device locked at build time:** the build's destination device (the first one, or `--register`'s) must be unlocked while `xcodebuild` waits for it, or it times out with "The device needs to be unlocked to continue". The script then exits 79 with "<device> is locked: unlock it and deploy again" instead of reporting a build failure. Nothing was built; unlock the device and run it again.
 - **New device:** a device not yet in the provisioning profile fails to install a build made for another device. Run one build with that device as the destination: `deploy-all.sh <app> --register <device>`. It signs with the App Store Connect key; if the key's role can't register a device, sign the Xcode account in and turn the key off for that build: `BUGKIT_ASC_KEY=0 deploy-all.sh <app> --register <device>`. After that the cached profile lists it. CG registered an iPad this way on 2026-10-07. See [signing.md](signing.md).
 - **The watch:** the watch app is embedded in the phone build (`App.app/Watch/AppWatch.app`), so `--watch` installs it from the same product. The watch takes an install only when it is on the wrist and awake. Errors 1011 or 4000, a "usage assertion" failure, or a timeout mean it is asleep, not that the build is bad. Say so instead of retrying.
-- **Stalled device:** every devicectl call runs inside the signing lock, so each has a time limit (`scripts/bounded.sh`): the device list and each launch `BUG_KIT_DEVICECTL_TIMEOUT` (default 120 s), each phone or watch install `BUG_KIT_INSTALL_TIMEOUT` (default 900 s). A stalled device list stops the run (1); a stalled install counts as that device's failure and the loop goes on; a stalled launch reports the app installed but not opened. The output says which call did not finish within how long, and the lock is let go.
+- **Stalled device:** every devicectl call runs inside the app's lock, so each has a time limit (`scripts/bounded.sh`): the device list and each launch `BUG_KIT_DEVICECTL_TIMEOUT` (default 120 s), each phone or watch install `BUG_KIT_INSTALL_TIMEOUT` (default 900 s). A stalled device list stops the run (1); a stalled install counts as that device's failure and the loop goes on; a stalled launch reports the app installed but not opened. The output says which call did not finish within how long, and the lock is let go.
 - **Unverified:** that one `Debug-iphoneos` product installs on every device already in the profile. It follows from how automatic signing embeds the team profile, but no repo had done it in a script before `deploy-all.sh`, and `deploy-all.sh` has only been dry-run.
 
 ## Over the air: the builds folder is never behind the devices
@@ -146,7 +141,7 @@ skipped when the script is absent.
 - **Already there:** the file is touched rather than copied, so the page, which shows the newest per app per day,
   puts it on top.
 - **Never fails the deploy.** `deploy-all.sh` starts it in the background with its output closed (a caller's `tee`
-  doesn't wait on it, and the signing lock is released at once). Each result is one line in
+  doesn't wait on it, and the app's lock is released at once). Each result is one line in
   `~/tmp/agent/notes/ota-uploads.log`.
 - **Only a signed device build** (an `embedded.mobileprovision` in the bundle) is published. A development profile
   installs only on the devices it lists. The page writes the install manifest itself from the ipa's Info.plist, so
@@ -174,9 +169,9 @@ Connect key may not use cloud distribution signing, so there is no App Store exp
 `OTA_SEND_THREAD`. Either way, an unconfirmed upload leaves the exported package on disk and exits 75.
 The checkout must stay clean, including untracked files. Ignore generated files such as the derived-data directory
 in Git. Repeat `--inputs PATHSPEC` to scope
-the untracked check explicitly. It takes no build lock, so it runs beside other
-builds and simulators. Signing builds still go one at a time: it waits up to an hour for the signing lock.
-`--before` and package resolution run while the signing lock is held, so each has a time limit
+the untracked check explicitly. It runs beside other builds, signing builds and simulators. It waits up to an hour for another build in its own
+`--derived` folder, and for a build that [must sign alone](#which-lock-a-build-takes).
+`--before` and package resolution run while the folder's lock is held, so each has a time limit
 (`BUG_KIT_BEFORE_TIMEOUT`, default 1800 s; `BUG_KIT_RESOLVE_TIMEOUT`, default 900 s); past it the run stops (1).
 
 - `scripts/asc-key.sh`, sourced: `asc_key_load <app's local file>; asc_key_flags` fills `ASC_AUTH` with the three
@@ -213,7 +208,7 @@ secrets from the environment) must be reachable from that worktree.
 A 75 means one of two things, told apart by the line `ota-build.sh` prints once a package is finished,
 `ota-build: publication to … ; package at <ipa>`:
 
-- **No such line: a lock stayed busy (the signing lock, or another run using the same `--derived` folder).** Nothing was built; the next pass runs `just ota` again.
+- **No such line: a lock stayed busy (a build that must sign alone, or another build in the same `--derived` folder).** Nothing was built; the next pass runs `just ota` again.
 - **The line is there: the package is built, its upload unconfirmed.** The watcher checks that the package names main's
   commit, notes it with its checksum in `<app>/waiting`, and sends only the package again: 10 minutes after the first
   attempt ended, then an hour after each one that fails. It builds again only when main moves, or when the package is
