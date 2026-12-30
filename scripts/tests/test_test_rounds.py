@@ -1,0 +1,486 @@
+"""Story 108: ota-watch.sh sends the build of an app with a test-release recipe to the Cockpit held, runs that recipe
+beside the build, and releases or refuses the build by how it ends.
+
+uv run --with pytest pytest scripts/tests/test_test_rounds.py
+"""
+
+import contextlib
+import fcntl
+import hashlib
+import http.server
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_ota_watch import SCRIPT, git  # noqa: E402
+
+pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="ota-watch.sh runs on a Mac")
+
+TOKEN = "stand-in-token"
+
+# `just` for a stand-in app. What each recipe does is read from files in $KITCHEN, so a test can change it while it runs:
+#   recipes  what --summary lists        made     the packages `just ota` makes ("ipa", "zip")
+#   build-waits / round-waits            while the file exists, that recipe doesn't end
+#   round-rc, round-notes                how test-release ends, and what it writes in $TEST_RELEASE_NOTES
+#   old-kit  an ota-build.sh from before OTA_HOLD, which tries to publish by itself
+JUST = r"""#!/usr/bin/env python3
+import os, pathlib, plistlib, subprocess, sys, time, zipfile
+kitchen = pathlib.Path(os.environ["KITCHEN"])
+def told(name, default=""):
+    return (kitchen / name).read_text().strip() if (kitchen / name).exists() else default
+recipe = sys.argv[1]
+if recipe == "--summary":
+    sys.exit(print(told("recipes", "ota test-release")))
+head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+app = pathlib.Path.cwd().parent.name
+def log(what):
+    with open(kitchen / "log", "a") as f:
+        f.write(f"{what} {app} {head}\n")
+log(recipe)
+while (kitchen / ("build-waits" if recipe == "ota" else "round-waits")).exists():
+    time.sleep(0.02)
+if recipe == "test-release":
+    pathlib.Path(os.environ["TEST_RELEASE_NOTES"]).write_text(told("round-notes"))
+    (kitchen / "overdue").write_text(os.environ["TEST_RELEASE_OVERDUE"])
+    log("tested")
+    sys.exit(int(told("round-rc", "0")))
+if told("build-rc"):
+    sys.exit(int(told("build-rc")))
+out = pathlib.Path("build/ota")
+out.mkdir(parents=True, exist_ok=True)
+facts = plistlib.dumps({"BugKitCommit": head, "CFBundleShortVersionString": "2.0", "CFBundleVersion": "214"})
+for kind in told("made", "ipa").split():
+    package = out / f"Kitchen Timer {head[:8]}.{kind}"
+    with zipfile.ZipFile(package, "w") as z:
+        z.writestr("Payload/Kitchen.app/Info.plist" if kind == "ipa" else "Kitchen.app/Contents/Info.plist", facts)
+    if told("old-kit"):
+        print(f"ota-build: publication to {os.environ['OTA_HOST']}:{os.environ['OTA_DIR']}/{app}-{head[:8]}.ipa failed; "
+              f"package at {package}", file=sys.stderr)
+        sys.exit(75)
+    print(f"ota-package: {app}-{head[:8]}.{kind} at {package}")
+"""
+
+
+class Cockpit:
+    """A stand-in that keeps the rules of the Cockpit's docs/builds-contract.md this script relies on."""
+
+    def __init__(self):
+        self.builds, self.asked, self.down, self.redirect, self.token = {}, [], False, "", TOKEN
+        cockpit = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def answer(self, status, body):
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                if status == 302:
+                    self.send_header("Location", cockpit.redirect)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def handle_any(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                cockpit.asked.append((self.command, self.path, self.headers.get("Authorization")))
+                if cockpit.down:
+                    return self.answer(503, {"error": "down"})
+                if cockpit.redirect and self.command == "POST":
+                    return self.answer(302, {})
+                if self.headers.get("Authorization") != f"Bearer {cockpit.token}":
+                    return self.answer(401, {"error": "who?"})
+                self.answer(*cockpit.take(self.command, self.path.split("/")[-1], body))
+
+            do_GET = do_PUT = do_POST = handle_any
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.address = f"http://127.0.0.1:{self.server.server_port}"
+
+    def take(self, method, last, body):
+        if method == "GET":
+            return 200, {"ok": True, "builds": [{"file": f, "state": b["state"]} for f, b in self.builds.items()]}
+        if method == "PUT":
+            new = last not in self.builds
+            self.builds.setdefault(last, {"state": "held", "sha256": hashlib.sha256(body).hexdigest(), "out": False})
+            return (201 if new else 200), {"ok": True, "file": last, "state": self.builds[last]["state"]}
+        file = json.loads(body)["file"]
+        build = self.builds.get(file)
+        if not build:
+            return 404, {"error": "no such build"}
+        if last == "release" and build["state"] == "failed":
+            return 409, {"error": "its round failed"}
+        build["state"] = "released" if last == "release" else "failed"
+        build["why"] = json.loads(body).get("why")
+        build["out"] = build["out"] or last == "release"
+        offered = [{"file": f, "build": "212"} for f, b in self.builds.items() if b["state"] == "released"]
+        return 200, {"ok": True, "file": file, "state": build["state"], "went_out": build["out"],
+                     "platform": "mac" if file.endswith(".zip") else "ios", "offered": offered[-1] if offered else None}
+
+    def states(self):
+        return {f: b["state"] for f, b in self.builds.items()}
+
+
+class Kitchen:
+    def __init__(self, tmp: Path, cockpit: Cockpit):
+        self.tmp, self.cockpit, self.dir = tmp, cockpit, tmp / "kitchen"
+        for folder in ("kitchen", "bin", "home", "sign-in"):
+            (tmp / folder).mkdir()
+        (tmp / "sign-in/config.json").write_text(json.dumps({"url": cockpit.address, "host": "a-mac"}))
+        (tmp / "sign-in/token").write_text(TOKEN + "\n")
+        posts = tmp / "posts"
+        posts.mkdir()
+        for name, body in {
+            "just": JUST,
+            "larry": f'#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = --id ] && id=$2; shift; done\n'
+                     f'cat >> "{posts}/$id"; echo --- >> "{posts}/$id"\n',
+        }.items():
+            (tmp / "bin" / name).write_text(body)
+            (tmp / "bin" / name).chmod(0o755)
+        self.apps = [self.app("timer")]
+        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith("OTA_")},
+                    "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "HOME": str(tmp / "home"), "KITCHEN": str(self.dir),
+                    "OTA_WATCH_STATE": str(tmp / "state"), "OTA_WATCH_MAX_LOAD": "100000",
+                    "OTA_COCKPIT_DIR": str(tmp / "sign-in"), "OTA_WATCH_QUIET": "600"}
+        self.t0 = int(time.time()) + 601
+
+    def app(self, name):
+        origin, seed = self.tmp / f"{name}.git", self.tmp / f"{name}-seed"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+        subprocess.run(["git", "clone", "-q", str(origin), str(seed)], check=True, capture_output=True)
+        git(seed, "checkout", "-q", "-b", "main")
+        (seed / ".gitignore").write_text("build/\n")
+        self.merge(name)
+        subprocess.run(["git", "clone", "-q", str(origin), str(self.tmp / name)], check=True, capture_output=True)
+        return self.tmp / name
+
+    def merge(self, name="timer"):
+        seed = self.tmp / f"{name}-seed"
+        git(seed, "add", "-A")
+        git(seed, "commit", "-q", "--allow-empty", "-m", f"merge {time.time_ns()}")
+        git(seed, "push", "-q", "origin", "main")
+        return git(seed, "rev-parse", "HEAD")
+
+    def tell(self, name, text=""):
+        (self.dir / name).write_text(text)
+
+    def untell(self, name):
+        (self.dir / name).unlink()
+
+    def command(self):
+        return ["/bin/bash", str(SCRIPT), "--once", "--thread", "t-1", "--send-thread", "t-1", *map(str, self.apps)]
+
+    def at(self, minutes, settle=True, **env):
+        """One pass of the watcher, that many minutes on; then the round it may have started comes to its end."""
+        out = subprocess.run(self.command(), capture_output=True, text=True, timeout=60,
+                             env={**self.env, "OTA_WATCH_NOW": str(self.t0 + int(minutes * 60)), **env})
+        assert out.returncode == 0 and out.stderr == "", out.stdout + out.stderr
+        if settle:
+            self.settle()
+        return out.stdout
+
+    def settle(self):
+        """No round runs: its lock is free."""
+        with open(self.tmp / "state/round.lock", "a") as lock:
+            until(lambda: self.took(lock), "the round to end")
+
+    @staticmethod
+    def took(lock):
+        with contextlib.suppress(BlockingIOError):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+
+    def did(self, what):
+        log = self.dir / "log"
+        rows = [line.split(" ") for line in log.read_text().splitlines()] if log.exists() else []
+        return [(app, commit) for did, app, commit in rows if did == what]
+
+    def notices(self):
+        return {p.name: p.read_text() for p in (self.tmp / "posts").iterdir()}
+
+
+def until(true, what):
+    for _ in range(1500):
+        if true():
+            return
+        time.sleep(0.02)
+    raise AssertionError(f"waited 30 s for {what}")
+
+
+@pytest.fixture
+def kitchen(tmp_path):
+    cockpit = Cockpit()
+    yield Kitchen(tmp_path, cockpit)
+    cockpit.server.shutdown()
+
+
+def file(commit, kind="ipa", app="timer"):
+    return f"{app}-{commit[:8]}.{kind}"
+
+
+def test_a_build_is_held_until_its_round_passes_even_when_main_has_moved(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("made", "ipa zip")  # an app for the iPhone and for the Mac: one round, two packages
+    kitchen.tell("round-waits")
+    kitchen.at(0, settle=False)
+    assert kitchen.cockpit.states() == {file(commit): "held", file(commit, "zip"): "held"}
+    newer = kitchen.merge()
+    kitchen.at(1, settle=False)
+    assert set(kitchen.cockpit.states().values()) == {"held"}
+    kitchen.untell("round-waits")
+    kitchen.settle()
+    kitchen.at(2)
+    assert kitchen.cockpit.states() == {file(commit): "released", file(commit, "zip"): "released",
+                                        file(newer): "held", file(newer, "zip"): "held"}
+    assert kitchen.notices() == {}
+    assert {who for *_, who in kitchen.cockpit.asked} == {f"Bearer {TOKEN}"}
+
+
+def test_the_round_runs_beside_the_build(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("build-waits")
+    watcher = subprocess.Popen(kitchen.command(), env={**kitchen.env, "OTA_WATCH_NOW": str(kitchen.t0)})
+    try:
+        until(lambda: kitchen.did("tested"), "the round to end while the build goes on")
+        kitchen.settle()
+        assert kitchen.did("ota") == [("timer", commit)] and kitchen.cockpit.states() == {}
+    finally:
+        kitchen.untell("build-waits")
+        watcher.wait(30)
+    kitchen.at(1)
+    assert kitchen.cockpit.states() == {file(commit): "released"}
+
+
+def test_a_failed_round_holds_the_build_for_good_with_one_notice(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("round-rc", "1")
+    kitchen.tell("round-notes", "failed: TimerTests/rings\nknown: TimerTests/snooze\n")
+    for minute in range(4):
+        kitchen.at(minute)
+    assert kitchen.cockpit.states() == {file(commit): "failed"}
+    assert kitchen.cockpit.builds[file(commit)]["why"] == "TimerTests/rings"
+    [text] = kitchen.notices().values()
+    assert text.count("---") == 1 and "failed its full test round" in text
+    assert "TimerTests/rings" in text and "snooze" not in text
+    assert kitchen.did("test-release") == kitchen.did("ota") == [("timer", commit)]
+
+
+def test_merges_during_a_round_lead_to_one_round_on_the_newest(kitchen):
+    first = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("round-waits")
+    kitchen.at(0, settle=False)
+    merges = []
+    for n in range(3):
+        merges.append(kitchen.merge())
+        kitchen.at(20 * (n + 1), settle=False)
+    assert kitchen.did("test-release") == [("timer", first)]
+    kitchen.untell("round-waits")
+    kitchen.settle()
+    kitchen.at(70)
+    kitchen.at(71)
+    assert [commit for _, commit in kitchen.did("test-release")] == [first, merges[-1]]
+    states = kitchen.cockpit.states()
+    assert [states[file(c)] for c in [first, *merges]] == ["released", "held", "held", "released"]
+
+
+def test_a_round_goes_on_without_the_watcher_and_the_next_one_takes_its_result(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("round-waits")
+    watcher = subprocess.Popen(kitchen.command(), start_new_session=True,
+                               env={**kitchen.env, "OTA_WATCH_NOW": str(kitchen.t0)})
+    until(lambda: kitchen.did("test-release") and kitchen.cockpit.states(), "the round and the held build")
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(watcher.pid, signal.SIGKILL)
+    watcher.wait(30)
+    kitchen.untell("round-waits")
+    kitchen.settle()
+    kitchen.at(1)
+    assert kitchen.cockpit.states() == {file(commit): "released"}
+    assert kitchen.did("test-release") == [("timer", commit)]
+
+
+def test_a_round_that_was_cut_off_starts_again_without_a_new_build(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("round-waits")
+    kitchen.at(0, settle=False)
+    until(lambda: kitchen.did("test-release"), "the round")
+    runner = subprocess.check_output(["pgrep", "-f", f"_round timer {kitchen.apps[0].resolve()} "], text=True).split()
+    os.kill(int(runner[0]), signal.SIGTERM)  # as a restart of the Mac would
+    kitchen.settle()
+    kitchen.untell("round-waits")
+    assert "cut off" in kitchen.at(1)
+    kitchen.at(2)
+    assert kitchen.cockpit.states() == {file(commit): "released"}
+    assert kitchen.did("test-release") == [("timer", commit)] * 2 and kitchen.did("ota") == [("timer", commit)]
+
+
+def test_a_busy_mac_is_reported_and_refuses_nothing(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("round-rc", "75")
+    assert "is in its full test round" in kitchen.at(0)
+    assert "found the Mac busy" in kitchen.at(1)
+    kitchen.at(179)
+    assert kitchen.notices() == {}
+    kitchen.at(181)
+    kitchen.at(187)
+    kitchen.at(400)
+    [text] = kitchen.notices().values()
+    assert text.count("---") == 1 and "waited 3 hours" in text and "found the Mac busy" in text
+    assert kitchen.cockpit.states() == {file(commit): "held"}
+    # A Mac over its load limit starts no round either.
+    kitchen.tell("round-rc", "0")
+    tried = len(kitchen.did("test-release"))
+    assert "the Mac is busy (load" in kitchen.at(800, OTA_WATCH_MAX_LOAD="0")
+    assert len(kitchen.did("test-release")) == tried
+    kitchen.at(801)
+    # Nothing tested for 12 hours: the recipe is told, so that it can take its lanes first.
+    assert (kitchen.dir / "overdue").read_text() == "1"
+    kitchen.at(802)
+    assert kitchen.cockpit.states() == {file(commit): "released"}
+
+
+def test_a_hotfix_still_gets_its_round_and_a_failure_names_the_way_back(kitchen):
+    good = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.at(0)
+    kitchen.at(1)
+    kitchen.tell("round-rc", "75")
+    hotfix = kitchen.merge()
+    kitchen.at(20)
+    kitchen.at(21)
+    kitchen.cockpit.builds[file(hotfix)].update(state="hotfix", out=True)  # Igor's word, given at the Cockpit
+    newer = kitchen.merge()
+    kitchen.tell("round-waits")
+    kitchen.at(40, settle=False)
+    kitchen.tell("round-rc", "0")
+    kitchen.untell("round-waits")
+    kitchen.settle()
+    kitchen.tell("round-rc", "1")
+    kitchen.at(50)
+    kitchen.at(51)
+    states = kitchen.cockpit.states()
+    assert [states[file(c)] for c in (good, hotfix, newer)] == ["released", "failed", "released"]
+    [text] = kitchen.notices().values()
+    assert "after it was already out" in text and "install build 212 from the builds page over it" in text
+
+
+def test_one_round_runs_at_a_time_and_the_short_ones_go_first(kitchen):
+    kitchen.apps.append(kitchen.app("oven"))
+    rounds = kitchen.tmp / "state/rounds.json"
+    kitchen.at(0)
+    kitchen.at(1)
+    kitchen.at(2)
+    st = json.loads(rounds.read_text())
+    st["apps"]["timer"]["seconds"], st["apps"]["oven"]["seconds"] = 4600, 60  # as measured on their last rounds
+    rounds.write_text(json.dumps(st))
+    # Both have a new build while another watcher's round runs.
+    timer, oven = kitchen.merge("timer"), kitchen.merge("oven")
+    everyones = kitchen.tmp / "home/tmp/agent/locks/test-release.lock"
+    before = kitchen.did("test-release")
+    with open(everyones, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert "another watcher's round is running" in kitchen.at(20)
+        assert kitchen.did("test-release") == before
+    kitchen.tell("round-waits")
+    kitchen.at(21, settle=False)
+    kitchen.at(22, settle=False)
+    until(lambda: kitchen.did("test-release") != before, "a round")
+    assert kitchen.did("test-release")[len(before):] == [("oven", oven)]
+    kitchen.untell("round-waits")
+    kitchen.settle()
+    kitchen.at(23)
+    assert kitchen.did("test-release")[len(before):] == [("oven", oven), ("timer", timer)]
+
+
+def test_a_cockpit_that_does_not_answer_gets_the_build_and_the_release_later(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.cockpit.down = True
+    assert "not confirmed" in kitchen.at(0)
+    tries = len(kitchen.cockpit.asked)
+    assert kitchen.at(9) == "" and len(kitchen.cockpit.asked) == tries
+    kitchen.cockpit.down = False
+    kitchen.at(10)
+    assert kitchen.cockpit.states() == {file(commit): "released"}
+    assert kitchen.did("ota") == kitchen.did("test-release") == [("timer", commit)]
+
+
+def test_a_refused_token_is_told_once_and_goes_nowhere_else(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.cockpit.token = "a new one"
+    for minute in (0, 10, 70):
+        kitchen.at(minute)
+    [text] = kitchen.notices().values()
+    assert text.count("---") == 1 and "token" in text and TOKEN not in text
+    kitchen.cockpit.token = TOKEN
+    elsewhere = Cockpit()
+    kitchen.cockpit.redirect = elsewhere.address + "/builds/x"
+    kitchen.at(130)
+    assert kitchen.cockpit.asked[-1][0] == "POST" and elsewhere.asked == []
+    elsewhere.server.shutdown()
+    kitchen.cockpit.redirect = ""
+    kitchen.at(190)
+    assert kitchen.cockpit.states() == {file(commit): "released"}
+
+
+def test_an_older_ota_build_cannot_publish_a_build_that_must_be_held(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("old-kit", "yes")
+    kitchen.tell("round-waits")
+    kitchen.at(0, settle=False)
+    assert kitchen.cockpit.states() == {file(commit): "held"} and kitchen.notices() == {}
+    log = (kitchen.tmp / "state/timer/ota.log").read_text()
+    assert "publication to held.invalid:held/" in log
+    kitchen.untell("round-waits")
+
+
+def test_without_a_way_to_hold_it_nothing_is_built(kitchen):
+    (kitchen.tmp / "sign-in/token").unlink()
+    assert "must be held" in kitchen.at(0)
+    assert kitchen.did("ota") == [] and kitchen.notices() == {}
+
+
+def test_a_build_that_fails_leaves_the_one_before_it_to_be_tested(kitchen):
+    kitchen.tell("round-rc", "75")
+    good = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.at(0)
+    kitchen.merge()
+    kitchen.tell("build-rc", "1")
+    kitchen.at(20)
+    kitchen.tell("round-rc", "0")
+    kitchen.at(30)
+    kitchen.at(31)
+    assert kitchen.cockpit.states() == {file(good): "released"}
+    [text] = kitchen.notices().values()
+    assert "publishing main" in text and "failed (1)" in text
+
+
+def test_a_test_that_passed_on_its_second_try_releases_and_is_named_once(kitchen):
+    first = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("round-notes", "flaky: TimerTests/ticks\nskipped: MicTests/hears (the Mac was locked)\n")
+    kitchen.at(0)
+    kitchen.at(1)
+    second = kitchen.merge()
+    kitchen.at(20)
+    kitchen.at(21)
+    assert set(kitchen.cockpit.states().values()) == {"released"} and first != second
+    [text] = kitchen.notices().values()
+    assert text.count("---") == 1
+    assert "to repair: TimerTests/ticks" in text and "to run later: MicTests/hears (the Mac was locked)" in text
+
+
+def test_a_round_that_never_ends_is_stopped_and_has_failed(kitchen):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("round-waits")
+    kitchen.at(0, OTA_ROUND_TIMEOUT="1")
+    kitchen.at(1)
+    assert kitchen.cockpit.states() == {file(commit): "failed"}
+    [text] = kitchen.notices().values()
+    assert "did not finish within 1 s" in text

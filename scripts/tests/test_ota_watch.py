@@ -42,7 +42,8 @@ def setup(tmp_path: Path):
     bin_dir.mkdir()
     # A fake `just`: records where it ran and at which commit, exits with $FAKE_RC.
     (bin_dir / "just").write_text(
-        '#!/bin/bash\necho "$PWD $(git rev-parse HEAD) $*" >> "$JUST_LOG"\nexit "${FAKE_RC:-0}"\n')
+        '#!/bin/bash\n[ "$1" = --summary ] && { echo ota; exit 0; }\n'
+        'echo "$PWD $(git rev-parse HEAD) $*" >> "$JUST_LOG"\nexit "${FAKE_RC:-0}"\n')
     (bin_dir / "just").chmod(0o755)
     env = {
         **os.environ,
@@ -85,6 +86,22 @@ def test_main_is_published_once_it_is_quiet_in_a_worktree_of_its_own(tmp_path):
     # Nothing new on main: nothing built.
     watch(app, env, now=time.time() + 1200)
     assert len(builds(tmp_path)) == 1
+
+
+def test_merges_that_never_pause_are_built_after_30_minutes(tmp_path):
+    # Story 038: "The wait for main to be quiet has a limit of 30 minutes".
+    seed, app, env = setup(tmp_path)
+    start = int(time.time())
+    for minute in range(0, 31, 5):
+        when = start + minute * 60
+        git(seed, "commit", "-q", "--allow-empty", "-m", f"at {minute}", "--date", str(when))
+        subprocess.run(["git", "-C", str(seed), "-c", "user.name=t", "-c", "user.email=test@localhost", "commit", "-q",
+                        "--amend", "--no-edit", "--allow-empty"], env={**os.environ, "GIT_COMMITTER_DATE": f"{when} +0000"}, check=True)
+        git(seed, "push", "-q", "origin", "main")
+        assert builds(tmp_path) == [], f"built after {minute} minutes"
+        watch(app, env, now=when + 1)
+    [line] = builds(tmp_path)
+    assert line.split(" ")[1] == git(seed, "rev-parse", "HEAD")
 
 
 def test_a_missing_checkout_is_logged_once_until_it_recovers(tmp_path):
@@ -166,6 +183,8 @@ def test_with_a_thread_only_a_failed_publish_is_posted(tmp_path):
 FAKE_JUST = r"""#!/usr/bin/env python3
 # just ota with an ota-build.sh that finished the package and couldn't confirm its ssh upload.
 import os, plistlib, subprocess, sys, zipfile
+if sys.argv[1:] == ["--summary"]:
+    sys.exit(print("ota"))
 head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 with open(os.environ["JUST_LOG"], "a") as f:
     f.write(f"{os.getcwd()} {head} {' '.join(sys.argv[1:])}\n")
@@ -389,7 +408,7 @@ def test_the_watcher_reads_the_real_ota_builds_words(waits, thread):
     _, _, env, _ = ota_setup(waits.tmp / "real")
     key = waits.tmp / "real" / "secrets" / "AuthKey_TEST.p8"
     just = waits.tmp / "bin" / "just"
-    just.write_text(f'#!/bin/bash\necho "$PWD $(git rev-parse HEAD) $*" >> "$JUST_LOG"\n'
+    just.write_text(f'#!/bin/bash\n[ "$1" = --summary ] && {{ echo ota; exit 0; }}\necho "$PWD $(git rev-parse HEAD) $*" >> "$JUST_LOG"\n'
                     f'export PATH="{waits.tmp}/bin:{waits.tmp}/real/bin:$PATH"\n'
                     f'export ASC_KEY_ID=K ASC_ISSUER_ID=I ASC_KEY_PATH="{key}"\n'
                     f'exec /bin/bash "{SCRIPT.parent}/ota-build.sh" --project D.xcodeproj --scheme Demo --name demo\n')

@@ -1,0 +1,628 @@
+#!/usr/bin/env python3
+"""The full test round of each new build, for ota-watch.sh (story 108; docs/ops/deploying.md).
+
+An app whose justfile has a `test-release` recipe gets each build sent to the Cockpit held (its docs/builds-contract.md),
+and that recipe run on the same commit, in a checkout of its own, beside the build. 0 releases the build. 75 means the
+Mac had no room: tried again. Anything else refuses it for good, with one notice.
+
+One round runs at a time over all apps, also over two watchers (~/tmp/agent/locks/test-release.lock): a hotfix that is
+already out first, then an app with nothing tested for 12 hours, then the shortest. It takes the app's newest build. A
+running round is never restarted by a merge, and goes on when the watcher stops; the next watcher reads its result.
+
+ota-watch.sh calls these; only `step` is for a person, to see what waits:
+  test-rounds.py ready                          0 when this machine's Cockpit address and token are here
+  test-rounds.py queue <app> <repo> <commit>    its build starts now, and so may its round
+  test-rounds.py built <app> <commit> <worktree> <log> <exit of just ota>
+                                                0: packages found in the log; 75: a busy lane, nothing built; 1: neither
+  test-rounds.py failed <app> <commit>          its build failed
+  test-rounds.py step                           send, release or refuse, start a round, post notices: whatever is due
+
+Environment: OTA_WATCH_STATE, OTA_WATCH_MAX_LOAD and OTA_WATCH_NOW as in ota-watch.sh; OTA_WATCH_THREAD (its --thread);
+OTA_COCKPIT_DIR (~/.config/cockpit-mate: config.json with `url`, and `token`); OTA_COCKPIT_TIMEOUT (900 s for a call);
+OTA_ROUND_TIMEOUT (21600 s: a round that takes longer has failed); OTA_ROUND_LATE (10800 s without a round is reported);
+OTA_ROUND_LOCK (the lock over all watchers).
+"""
+
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import plistlib
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+HOME = Path.home()
+STATE = Path(os.environ.get("OTA_WATCH_STATE") or HOME / "tmp/agent/ota-watch")
+FILE = STATE / "rounds.json"
+RESULT = STATE / "round-result.json"
+ROUND_LOCK = Path(os.environ.get("OTA_ROUND_LOCK") or HOME / "tmp/agent/locks/test-release.lock")
+LEDGER = Path(os.environ.get("OTA_UPLOAD_LOG") or HOME / "tmp/agent/notes/ota-uploads.log")
+THREAD = os.environ.get("OTA_WATCH_THREAD", "")
+BUSY = 75
+BUSY_AGAIN = 300
+OVERDUE = 12 * 3600
+ASK_EVERY = 300
+FORGET = 2 * 86400  # the Cockpit keeps a build that isn't on offer this long
+
+
+def seconds(name, default):
+    return int(os.environ.get(name) or default)
+
+
+def now():
+    return int(os.environ.get("OTA_WATCH_NOW") or time.time())
+
+
+def say(text):
+    print(f"ota-watch {time.strftime('%H:%M:%S')}: {text}", flush=True)
+
+
+def write_json(path, value):
+    new = path.with_name(path.name + ".new")
+    new.write_text(json.dumps(value, indent=1))
+    os.replace(new, path)
+
+
+# ---- The Cockpit ----
+
+
+class NoAnswer(Exception):
+    """Not confirmed: the same call can be made again."""
+
+
+class Unwelcome(NoAnswer):
+    """As NoAnswer, and it stays so until a person gives this machine a new token."""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    # urllib would carry the token along to wherever a redirect points.
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def cockpit():
+    """(address, token), both from one folder, so a trial's address never gets the real token."""
+    folder = Path(os.environ.get("OTA_COCKPIT_DIR") or HOME / ".config/cockpit-mate")
+    try:
+        url = str(json.loads((folder / "config.json").read_text())["url"]).rstrip("/")
+        token = (folder / "token").read_text().strip()
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise SystemExit(f"test-rounds: no Cockpit address and token in {folder} ({type(e).__name__})")
+    if not re.match(r"https://|http://(127\.0\.0\.1|localhost)[:/]", url + "/") or not token:
+        raise SystemExit(f"test-rounds: {folder} needs an https url and a token")
+    return url, token
+
+
+def call(method, path, body=None, package=None):
+    """(status, answer), or NoAnswer."""
+    url, token = cockpit()
+    limit = seconds("OTA_COCKPIT_TIMEOUT", 900)
+    request = urllib.request.Request(url + path, method=method, headers={"Authorization": f"Bearer {token}"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+
+    def late(*_):
+        raise NoAnswer(f"no answer within {limit} s")
+
+    # The socket's own timeout starts again with every piece that moves, so it can't bound a slow upload.
+    before = signal.signal(signal.SIGALRM, late)
+    signal.alarm(limit)
+    try:
+        with contextlib.ExitStack() as stack:
+            if package:
+                request.data = stack.enter_context(open(package, "rb"))
+                request.add_header("Content-Length", str(os.path.getsize(package)))
+                request.add_header("Content-Type", "application/octet-stream")
+            elif body is not None:
+                request.data = json.dumps(body).encode()
+                request.add_header("Content-Type", "application/json")
+            try:
+                answer = stack.enter_context(opener.open(request, timeout=120))
+            except urllib.error.HTTPError as e:
+                answer = stack.enter_context(e)
+            status, text = answer.status, answer.read()
+    except OSError as e:
+        raise NoAnswer(f"no answer ({getattr(e, 'reason', None) or e})") from None
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)
+    try:
+        got = json.loads(text)
+    except ValueError:
+        got = None
+    if status in (401, 403):
+        raise Unwelcome(f"the Cockpit refused this machine's token ({status}): it needs a new one")
+    if not isinstance(got, dict) or status >= 500 or 300 <= status < 400 or status in (408, 429):
+        raise NoAnswer(f"the Cockpit answered {status}")
+    return status, got
+
+
+# ---- What is kept: rounds.json ----
+
+
+@contextlib.contextmanager
+def kept():
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / "rounds.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            st = json.loads(FILE.read_text())
+        except FileNotFoundError:
+            st = {"apps": {}, "running": None, "notices": [], "asked": 0}
+        try:
+            yield st
+        finally:
+            write_json(FILE, st)
+
+
+def said(app, name, key, text):
+    """One line for each change of state, not one per pass."""
+    if app.get("said") != key:
+        app["said"] = key
+        say(f"{name}: {text}")
+
+
+def notice(st, name, build, what, text):
+    key = f"ota-watch-{name}-{build['commit'][:12]}-{what}"
+    if not any(n["id"] == key for n in st["notices"]):
+        st["notices"].append({"id": key, "text": f"{name}: {text}"})
+    say(f"{name}: {text.splitlines()[0]}")
+
+
+def find(app, commit):
+    return next((b for b in app["builds"] if b["commit"] == commit), None)
+
+
+def done(app, build):
+    app["builds"].remove(build)
+    waiting = [b["queued"] for b in app["builds"] if not b["round"] and not b["skipped"]]
+    app["late_since"] = min(waiting, default=None)
+    app["late_told"] = False
+    if build["round"] == "passed":
+        app["untested_since"] = min(waiting, default=None)
+
+
+def pending(app):
+    """The builds a round may take: the newest, and a hotfix that is out untested."""
+    waiting = [b for b in app["builds"] if not b["round"] and not b["skipped"]]
+    return [b for b in waiting if b.get("hotfix")] + [b for b in waiting if not b.get("hotfix")][-1:]
+
+
+# ---- The packages of a build ----
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for piece in iter(lambda: f.read(1 << 20), b""):
+            digest.update(piece)
+    return digest.hexdigest()
+
+
+def commit_of(package):
+    """The commit an .ipa's or a zipped Mac app's own Info.plist names."""
+    with zipfile.ZipFile(package) as z:
+        inside = r"Payload/[^/]+\.app/Info\.plist|[^/]+\.app/Contents/Info\.plist"
+        [plist] = [n for n in z.namelist() if re.fullmatch(inside, n)]
+        info = plistlib.loads(z.read(plist))
+    for key in ("BugKitCommit", "GitSha", "BUGKIT_COMMIT"):
+        if re.fullmatch(r"[0-9a-f]{7,40}(-dirty)?", str(info.get(key))):
+            return info[key]
+    return None
+
+
+def packages(log, worktree, commit):
+    """What `just ota` says it made. An ota-build.sh from before OTA_HOLD names it as an upload that failed."""
+    found = {}
+    for line in Path(log).read_text(errors="replace").splitlines():
+        m = re.match(r"ota-package: (\S+) at (.+)$", line) or re.match(
+            r"ota-build: publication to .*?([^/ ]+\.ipa) (?:unconfirmed .*|failed); package at (.+)$", line)
+        if m:
+            found[m[1]] = os.path.join(worktree, m[2])
+    made = []
+    for file, path in found.items():
+        if not re.fullmatch(rf"[A-Za-z0-9][A-Za-z0-9._-]*-{commit[:8]}\.(ipa|zip)", file):
+            raise ValueError(f"{file} is not named for main's {commit[:8]}")
+        try:
+            marker = commit_of(path)
+        except (OSError, ValueError, zipfile.BadZipFile, plistlib.InvalidFileException) as e:
+            raise ValueError(f"{path} can't be read ({e})")
+        if not marker or not commit.startswith(marker):
+            raise ValueError(f"{path} says it is {marker}, not {commit[:8]}")
+        made.append({"file": file, "path": path, "sha256": sha256(path),
+                     "sent": False, "tried": False, "decided": False})
+    return made
+
+
+# ---- A round, in a process of its own ----
+
+
+def free(path):
+    """The lock's open file when nobody holds it, else None."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(path, "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return lock
+    except BlockingIOError:
+        lock.close()
+        return None
+
+
+def run_round(name, repo, commit, overdue):
+    """The round's own process. It holds both locks through descriptors it was started with, so the round counts as
+    running until it ends, whatever becomes of the watcher."""
+    folder = STATE / name
+    checkout, log, notes = folder / "round-checkout", folder / f"round-{commit[:8]}.log", folder / "round-notes"
+    recipe = None
+    started = time.time()
+
+    def stop(*_):
+        if recipe:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(recipe.pid, signal.SIGTERM)
+        os._exit(1)
+
+    signal.signal(signal.SIGTERM, stop)
+    notes.write_text("")
+    for old in sorted(folder.glob("round-*.log"), key=os.path.getmtime)[:-9]:
+        old.unlink()
+    with open(log, "w") as out:
+
+        def git(where, *args):
+            return subprocess.run(["git", "-C", str(where), *args], stdout=out, stderr=out).returncode == 0
+
+        if not (checkout / ".git").exists():
+            git(repo, "worktree", "prune")
+            git(repo, "worktree", "add", "-q", "--detach", str(checkout), commit)
+        # Ignored files stay, such as derived data: they keep the next round quick.
+        if not (git(checkout, "checkout", "-q", "--detach", "-f", commit) and git(checkout, "clean", "-fdq")):
+            rc, why = BUSY, f"can't check out {commit[:8]}"
+        else:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("OTA_")}
+            env.update(TEST_RELEASE_NOTES=str(notes), TEST_RELEASE_OVERDUE=overdue)
+            limit, why = seconds("OTA_ROUND_TIMEOUT", 21600), ""
+            try:
+                recipe = subprocess.Popen(["just", "test-release"], cwd=checkout, env=env, stdin=subprocess.DEVNULL,
+                                          stdout=out, stderr=out, start_new_session=True)
+                rc = recipe.wait(limit)
+            except subprocess.TimeoutExpired:
+                rc, why = 124, f"did not finish within {limit} s"
+                for sign, wait in ((signal.SIGTERM, 20), (signal.SIGKILL, 20)):
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(recipe.pid, sign)
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        recipe.wait(wait)
+            except OSError as e:
+                rc, why = BUSY, f"just can't be started ({e})"
+    write_json(RESULT, {"app": name, "commit": commit, "rc": rc, "why": why, "seconds": int(time.time() - started),
+                        "notes": notes.read_text(errors="replace").splitlines()})
+
+
+def start(st, name, app, build):
+    """None once its round runs, else why it can't."""
+    limit, load = seconds("OTA_WATCH_MAX_LOAD", 60), int(os.getloadavg()[1])
+    if load >= limit:
+        return f"the Mac is busy (load {load}, limit {limit})"
+    everyones = free(ROUND_LOCK)
+    if not everyones:
+        return "another watcher's round is running"
+    own = free(STATE / "round.lock")
+    if not own:
+        everyones.close()
+        return "a round is still running"
+    with everyones, own:
+        overdue = "1" if is_overdue(app) else "0"
+        (STATE / name).mkdir(exist_ok=True)
+        with open(STATE / name / "round-runner.log", "w") as errors:
+            subprocess.Popen([sys.executable, __file__, "_round", name, app["repo"], build["commit"], overdue],
+                             stdin=subprocess.DEVNULL, stdout=errors, stderr=errors, start_new_session=True,
+                             pass_fds=(everyones.fileno(), own.fileno()))
+    build["round"] = "running"
+    st["running"] = {"app": name, "commit": build["commit"]}
+    # A recipe that keeps finding the Mac busy is one state, however often it is tried.
+    if app.get("said") != f"busy {build['commit']}":
+        said(app, name, f"round {build['commit']}",
+             f"{build['commit'][:8]} is in its full test round ({STATE / name}/round-{build['commit'][:8]}.log)")
+    return None
+
+
+def is_overdue(app):
+    return app["untested_since"] is not None and now() - app["untested_since"] >= OVERDUE
+
+
+# ---- One step ----
+
+
+def collect(st):
+    """Take in the round that ended. True while one still runs."""
+    running = st["running"]
+    if not running:
+        return False
+    own = free(STATE / "round.lock")
+    if not own:
+        return True
+    own.close()
+    app = st["apps"][running["app"]]
+    build = find(app, running["commit"])
+    st["running"] = None
+    try:
+        result = json.loads(RESULT.read_text())
+        RESULT.unlink()
+    except FileNotFoundError:
+        result = {}
+    name, short = running["app"], running["commit"][:8]
+    if not build:
+        say(f"{name}: the round of {short} is over; there is no build of it to release")
+        return False
+    if result.get("commit") != build["commit"]:
+        build["round"] = None
+        say(f"{name}: the round of {short} was cut off; it starts again, on the newest build")
+        return False
+    if result["rc"] == BUSY:
+        build.update(round=None, not_before=now() + BUSY_AGAIN)
+        app["wait"] = result["why"] or "its test-release found the Mac busy (75)"
+        said(app, name, f"busy {build['commit']}",
+             f"{short} waits for its test round: {app['wait']}; trying every 5 minutes")
+        return False
+    app["seconds"] = result["seconds"]
+    app["wait"] = None
+    build.update(round="failed" if result["rc"] else "passed", rc=result["rc"], why=result["why"],
+                 notes=result["notes"])
+    return False
+
+
+def named(build, kind):
+    return [line.split(":", 1)[1].strip() for line in build.get("notes", []) if line.startswith(kind + ":")]
+
+
+def listed(names):
+    return ", ".join(names[:20]) + (f" and {len(names) - 20} more" if len(names) > 20 else "")
+
+
+def not_confirmed(st, name, app, build, what, e):
+    why = str(e)
+    build["tries"] += 1
+    build["next"] = now() + (600 if build["tries"] == 1 else 3600)
+    said(app, name, f"{what} {build['commit']} {build['tries'] > 1} {why}",
+         f"{what} {build['commit'][:8]} is not confirmed: {why}. "
+         + ("Trying again in 10 minutes" if build["tries"] == 1 else "Trying again hourly"))
+    if isinstance(e, Unwelcome) and build["tries"] == 1:
+        notice(st, name, build, "token",
+               f"{what} {build['commit'][:8]}: {why}. Tested builds are not offered until then.")
+
+
+def send(st, name, app, build):
+    """Every package of the build is at the Cockpit, held."""
+    for p in build["packages"]:
+        if p["sent"]:
+            continue
+        if not os.path.exists(p["path"]) or sha256(p["path"]) != p["sha256"]:
+            build.update(build="building", packages=[])
+            last = STATE / name / "last"
+            if last.exists() and last.read_text().split(" ")[0] == build["commit"]:
+                last.unlink()  # still main: ota-watch.sh builds it again
+            say(f"{name}: the package of {build['commit'][:8]} is missing or changed; it is not sent")
+            return False
+        p["tried"] = True
+        try:
+            status, got = call("PUT", f"/builds/{p['file']}", package=p["path"])
+        except NoAnswer as e:
+            not_confirmed(st, name, app, build, "sending", e)
+            return False
+        if status not in (200, 201):
+            notice(st, name, build, "not-taken",
+                   f"the Cockpit did not take the build {p['file']}: {got.get('error') or status}. It is not offered.")
+            done(app, build)
+            return False
+        p["sent"] = True
+        ledger(name, f"{p['file']} -> the Cockpit, held until its test round passes (sha256 {p['sha256'][:16]})")
+        say(f"{name}: {p['file']} is at the Cockpit, held")
+    build["tries"] = 0
+    return True
+
+
+def ledger(name, text):
+    with contextlib.suppress(OSError):
+        LEDGER.parent.mkdir(parents=True, exist_ok=True)
+        with open(LEDGER, "a") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {name}: {text}\n")
+
+
+def decide(st, name, app, build):
+    """Release or refuse the build whose round ended."""
+    passed = build["round"] == "passed"
+    for p in build["packages"]:
+        # A package nobody tried to send can't be there. One whose sending was not confirmed may be.
+        if p["decided"] or not (p["sent"] or p["tried"]):
+            continue
+        body = {"file": p["file"]}
+        if not passed:
+            why = listed(named(build, "failed")) or build["why"] or f"test-release ended with {build['rc']}"
+            body["why"] = why[:500]
+        try:
+            status, got = call("POST", "/builds/" + ("release" if passed else "refuse"), body)
+        except NoAnswer as e:
+            not_confirmed(st, name, app, build, "releasing" if passed else "refusing", e)
+            return
+        if passed and status == 404:
+            p["sent"] = False
+            say(f"{name}: {p['file']} is gone from the Cockpit; sending it again")
+            return
+        p["decided"] = True
+        if passed:
+            offered = status == 200 and got.get("state") == "released"
+            text = "released: its full test round passed" if offered else (
+                f"not released: {got.get('error') or 'its state there is ' + str(got.get('state'))}")
+            ledger(name, f"{p['file']} {text}")
+            say(f"{name}: {p['file']} {text}")
+        elif status == 200 and got.get("went_out"):
+            build.setdefault("went_out", []).append(got)
+    if passed:
+        shaky, skipped = named(build, "flaky"), named(build, "skipped")
+        fresh = [n for n in shaky + skipped if n not in app["told"]]
+        app["told"] = shaky + skipped
+        if fresh:
+            notice(st, name, build, "round-notes", "\n".join(
+                [f"{build['commit'][:8]} passed its full test round, with something left to do."]
+                + ([f"Passed only when tried again, to repair: {listed(shaky)}"] if shaky else [])
+                + ([f"Not run, to run later: {listed(skipped)}"] if skipped else [])))
+    else:
+        failed_notice(st, name, build)
+    done(app, build)
+
+
+def failed_notice(st, name, build):
+    short = build["commit"][:8]
+    tests = listed(named(build, "failed"))
+    lines = [f"{short} failed its full test round and is not offered."]
+    for got in build.get("went_out", []):
+        on = got.get("offered")
+        lines[0] = f"{short} failed its full test round after it was already out. The builds page no longer offers it."
+        if got.get("platform") == "mac":
+            lines.append(f"The way back on a Mac that has it: scripts/mac-update.sh back {name}")
+        elif on:
+            lines.append(f"The way back on an iPhone or iPad that has it: install build {on['build']} from the builds "
+                         "page over it. Do not delete the app.")
+        else:
+            lines.append("There is no earlier build on the builds page to go back to.")
+    lines.append(f"What failed: {tests}" if tests else
+                 f"The round {build['why']}." if build["why"] else f"test-release ended with {build['rc']}.")
+    lines.append(f"Log: {STATE / name}/round-{short}.log")
+    notice(st, name, build, "round-failed", "\n".join(lines))
+
+
+def supersede(st):
+    """A newer build is here, so an older one without a round gets none, unless it went out as a hotfix."""
+    out = []
+    for app in st["apps"].values():
+        newest = max((i for i, b in enumerate(app["builds"]) if b["build"] == "built"), default=0)
+        for b in app["builds"][:newest]:
+            if not b["round"] and not b["skipped"] and not b.get("hotfix"):
+                b["skipped"] = True
+                st["asked"] = 0
+        app["builds"] = [b for b in app["builds"] if not b["skipped"] or now() - b["queued"] < FORGET]
+        out += [b for b in app["builds"] if b["skipped"] and any(p["sent"] for p in b["packages"])]
+    if not out or now() - st["asked"] < ASK_EVERY:
+        return
+    try:
+        _, got = call("GET", "/builds/state.json")
+    except NoAnswer:
+        return
+    st["asked"] = now()
+    hot = {row.get("file") for row in got.get("builds", []) if row.get("state") == "hotfix"}
+    for b in out:
+        if any(p["file"] in hot for p in b["packages"]):
+            b.update(skipped=False, hotfix=True)
+
+
+def begin(st):
+    """Start the round whose turn it is, or say why none can start."""
+    turn = [(not b.get("hotfix"), not is_overdue(app), app["seconds"], name, b)
+            for name, app in st["apps"].items() for b in pending(app) if b["not_before"] <= now()]
+    for *_, name, build in sorted(turn, key=lambda t: t[:4]):
+        app = st["apps"][name]
+        app["wait"] = start(st, name, app, build)
+        if not app["wait"]:
+            return
+        said(app, name, f"waits {build['commit']} {app['wait'].split('(')[0]}",
+             f"{build['commit'][:8]} waits for its test round: {app['wait']}")
+
+
+def late(st):
+    for name, app in st["apps"].items():
+        since = app["late_since"]
+        if since is None or app["late_told"] or not pending(app) or now() - since < seconds("OTA_ROUND_LATE", 10800):
+            continue
+        app["late_told"] = True
+        why = app["wait"] or "another app's round is running"
+        notice(st, name, pending(app)[-1], "round-late",
+               f"new builds have waited {(now() - since) // 3600} hours for a full test round: {why}. They stay held.")
+
+
+def post(st):
+    for n in list(st["notices"]):
+        if THREAD:
+            try:
+                sent = subprocess.run(["larry", "post", "--thread", THREAD, "--id", n["id"]], input=n["text"] + "\n",
+                                      text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+            except (OSError, subprocess.TimeoutExpired):
+                return
+            if sent.returncode:
+                return
+        st["notices"].remove(n)
+
+
+def step(st):
+    busy = collect(st)
+    for name, app in st["apps"].items():
+        for build in list(app["builds"]):
+            if build["skipped"] or build["build"] != "built" or build["next"] > now():
+                continue
+            if build["round"] == "failed" or (send(st, name, app, build) and build["round"] == "passed"):
+                decide(st, name, app, build)
+    supersede(st)
+    if not busy:
+        begin(st)
+    late(st)
+    post(st)
+
+
+def main(argv):
+    if argv[:1] == ["_round"]:
+        return run_round(*argv[1:])
+    if argv in (["-h"], ["--help"], []):
+        print(__doc__)
+        return 0 if argv else 64
+    verb, *args = argv
+    if verb == "ready" and not args:
+        cockpit()
+        return 0
+    if (verb, len(args)) not in (("queue", 3), ("built", 5), ("failed", 2), ("step", 0)):
+        print("test-rounds: unknown command (--help)", file=sys.stderr)
+        return 64
+    if verb == "step" and not FILE.exists():
+        return 0
+    with kept() as st:
+        rc = 0
+        if verb == "queue":
+            name, repo, commit = args
+            app = st["apps"].setdefault(name, {"builds": [], "seconds": 0, "told": [], "untested_since": None,
+                                               "late_since": None, "late_told": False, "wait": None})
+            app["repo"] = repo
+            app["builds"] = [b for b in app["builds"] if b["build"] == "built" or b["commit"] == commit]
+            if not find(app, commit):
+                app["builds"].append({"commit": commit, "queued": now(), "build": "building", "packages": [],
+                                      "round": None, "skipped": False, "not_before": 0, "next": 0, "tries": 0})
+                for since in ("untested_since", "late_since"):
+                    app[since] = app[since] or now()
+        elif verb == "built":
+            name, commit, worktree, log, code = args
+            app = st["apps"][name]
+            try:
+                made = packages(log, worktree, commit)
+                if not made:
+                    if code == "75":
+                        return 75
+                    raise ValueError("just ota named no package")
+                find(app, commit).update(build="built", packages=made, next=0, tries=0)
+            except ValueError as e:
+                print(f"test-rounds: {e}", file=sys.stderr)
+                rc = 1
+        elif verb == "failed":
+            app = st["apps"][args[0]]
+            app["builds"] = [b for b in app["builds"] if b["commit"] != args[1]]
+            app["late_since"] = min((b["queued"] for b in pending(app)), default=None)
+        step(st)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

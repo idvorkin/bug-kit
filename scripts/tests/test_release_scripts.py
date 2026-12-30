@@ -516,6 +516,19 @@ def test_ota_build_sends_to_a_thread_without_ssh(tmp_path, on_main):
 
 
 @needs_mac
+def test_ota_build_sends_nothing_when_its_build_is_to_be_held(tmp_path):
+    # Story 108: a build with a test round is never on offer before it passed.
+    repo, builds, env, _ = ota_setup(tmp_path)
+    env.update(OTA_HOLD="1", OTA_SEND_THREAD="t-9")
+    out = ota(repo, env)
+    assert out.returncode == 0, out.stdout + out.stderr
+    [line] = [line for line in out.stdout.splitlines() if line.startswith("ota-package: ")]
+    file, package = line.removeprefix("ota-package: ").split(" at ", 1)
+    assert file == f"demo-{git(repo, 'rev-parse', 'HEAD')[:8]}.ipa" and (repo / package).is_file()
+    assert list(builds.iterdir()) == []
+
+
+@needs_mac
 @pytest.mark.parametrize("key", ["GitSha", "BUGKIT_COMMIT"])
 def test_ota_build_accepts_later_commit_markers(tmp_path, key):
     repo, builds, env, _ = ota_setup(tmp_path)
