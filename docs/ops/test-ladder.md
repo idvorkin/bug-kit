@@ -15,7 +15,7 @@ Verify every change on the cheapest rung that can see it, and **name the rung** 
 - **Simulator checks assert on log events** (`jq` over the session log), not on screenshots or UI automation. Layout is the exception, since no event shows it: take one named screenshot per state and read them by eye (see [simulators.md](simulators.md#screenshots-for-layout)).
 - **A wrong result from data gets a fixture first.** Turn the recorded input into a host test that fails, then fix the code. Never tune by reinstalling (EA).
 - **Keep long test reports in a file.** SwiftPM caps a test's stdout and silently cuts long reports.
-- **Close issues only after the verifying rung has run.** Use `Fixes #N` in the commit when that rung already ran; otherwise close by hand once the build is on the device. Either way, name the rung and the log line that proves the fix, for example `watch_inbox stuck 14 recovered 2` (EA #197), and say what the person should feel.
+- **Close issues when the fix is on main.** Use `Fixes #N` in the commit when the verifying rung already ran; otherwise close by hand, with a note of what is still to try on the device. Either way, name the rung and the log line that proves the fix, for example `watch_inbox stuck 14 recovered 2` (EA #197), and say what the person should feel.
 - **Swift Testing with only the Command Line Tools:** the macro plugin can fail about 2 builds in 3 with "plugin for module 'TestingMacros' not found". Pass `-Xswiftc -load-plugin-library -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib` (MM).
 
 ## The rungs in each app
