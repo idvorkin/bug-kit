@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Publish a built, development-signed .app to the over-the-air builds folder (the Cockpit's /builds page), so the
-# page is never behind what was just installed on a device. It packages the very bundle the install used, so no
-# second build or signing runs. The page writes the install manifest itself from the ipa's Info.plist: only the ipa
-# goes. See docs/ops/deploying.md "Over the air".
+# Publish a built, development-signed .app to the over-the-air builds folder (the Cockpit's /builds page).
+# It packages the installed bundle without rebuilding or signing again. The page writes the install manifest
+# from the ipa's Info.plist: only the ipa goes. See docs/ops/deploying.md "Over the air after a cable install".
 #
 #   scripts/ota-upload.sh <App.app> --name <prefix> [--repo <checkout>] [--built-dirty 0|1] [--force] [--dry-run]
 #

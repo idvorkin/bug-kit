@@ -104,7 +104,7 @@ stale. In `~/tmp/agent/locks`, unless named otherwise:
 2. It builds once, for the first device, through the guard, which prevents display sleep. Without the key, the guard
    also takes the signing lock and waits for Mac unlock. Account-access errors stop the run without retrying or installing.
 3. It installs and launches on each paired iPhone and iPad.
-4. Once at least one device took the build, it publishes that same bundle over the air in the background (below).
+4. Once at least one device took the build, it starts [the uploader](#over-the-air-after-a-cable-install) in the background unless `OTA_UPLOAD=0`.
 
 It needs a `build` object in the app's entry in `~/.config/bug-kit/apps.json` (see `listener/apps.example.json`).
 
@@ -117,11 +117,9 @@ What happens on each device:
 - **Stalled device:** every devicectl call runs inside the app's lock, so each has a time limit (`scripts/bounded.sh`): the device list and each launch `BUG_KIT_DEVICECTL_TIMEOUT` (default 120 s), each phone or watch install `BUG_KIT_INSTALL_TIMEOUT` (default 900 s). A stalled device list stops the run (1); a stalled install counts as that device's failure and the loop goes on; a stalled launch reports the app installed but not opened. The output says which call did not finish within how long, and the lock is let go.
 - **Unverified:** that one `Debug-iphoneos` product installs on every device already in the profile. It follows from how automatic signing embeds the team profile, but no repo had done it in a script before `deploy-all.sh`, and `deploy-all.sh` has only been dry-run.
 
-## Over the air: the builds folder is never behind the devices
+## Over the air after a cable install
 
 A person installs a development build from a page (the Cockpit's `/builds`) when the Mac can't reach the device.
-That page is only useful if it has what the devices run, so every install also publishes the installed bundle there,
-except main's build of an app with a [test round](#tested-before-it-is-offered-test-release), below.
 
 `scripts/ota-upload.sh <App.app> --name <prefix> [--repo <checkout>]` zips the bundle into `Payload/` as an ipa and
 copies it to `<prefix>-<sha8>.ipa`. It packages the same bytes the install used, so there is no second build or
@@ -139,11 +137,13 @@ skipped when the script is absent.
   any build without `--repo`) is published as `<prefix>-<sha8>-branch.ipa`, and
   `ota-build.sh` does the same for a HEAD not on main. Updates and the automatic banner list only main's builds, so a
   lane's branch build, whose commit count can be higher than main's, is on the page but never offered as newer.
-- **Main's build of an app with a test round isn't published from here** (bug-0k4o): when the justfile of the checkout's
-  `origin/main`, as last fetched, has a `test-release` recipe, main's packages come from the watcher, each held until its
-  round passed. This one isn't sent held either: the Cockpit takes one package for each file name, so it would keep the
-  tested one of its commit out. Branch and dirty builds are published as before. When `just` is missing or can't read
-  that justfile, main's build isn't published, and the script exits 1.
+- **Clean builds of main** (bug-0k4o): the uploader checks the justfile and its imports at the checkout's last fetched
+  `origin/main`, even when the installed commit is older. If `origin/main` is absent, it uses `origin/HEAD`.
+  With no justfile or no `test-release` recipe, it publishes the bundle. If `just` is missing or can't read the
+  justfile, the uploader publishes nothing and exits 1.
+  A public or private `test-release` recipe makes the uploader skip the upload and exit 0. `--force` cannot override this.
+  The Cockpit accepts one package per filename, so even a held copy would block the [watcher's tested package](#tested-before-it-is-offered-test-release)
+  for that commit. Branch and dirty builds bypass this check.
 - **Already there:** the file is touched rather than copied, so the page, which shows the newest per app per day,
   puts it on top.
 - **Never fails the deploy.** `deploy-all.sh` starts it in the background with its output closed (a caller's `tee`
@@ -295,8 +295,7 @@ is a `.zip` (`ditto -c -k --keepParent Example.app …`), and an app for both ca
 is sent and decided by itself, so one that the Cockpit doesn't confirm doesn't delay the other's release or refusal. A
 failed hotfix is told at once; the build's other notice waits until both are decided.
 
-After a cable install, `ota-upload.sh` leaves main's build of such an app out
-([Over the air](#over-the-air-the-builds-folder-is-never-behind-the-devices)).
+See [Over the air after a cable install](#over-the-air-after-a-cable-install) for the uploader's check.
 
 These packages always go straight to the Cockpit's address below; `--send-thread` and the ssh host don't apply to them.
 
