@@ -1,11 +1,28 @@
 #!/usr/bin/env python3
 """Build the provisioned headless Mac app; signing values stay in a local JSON config."""
 import argparse
+import fcntl
 import json
 import re
 import shutil
 import subprocess
+import sys
+import time
 from pathlib import Path
+
+
+def one_build_at_a_time(folder, seconds=3600):
+    """The folder's lock, held until this program ends: two builds in it stop each other. None when it stayed busy."""
+    lock = (folder / 'bugkit-build.lock').open('w')
+    for second in range(seconds + 1):
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except BlockingIOError:
+            if second == 0:
+                print(f'Waiting for another build in {folder}', file=sys.stderr)
+        time.sleep(1)
+    return None
 
 
 def main():
@@ -32,19 +49,21 @@ def main():
         if config.get('environment') != 'Development':
             parser.error('this build uses Apple Development signing; environment must be Development. '
                          'Production requires a separately provisioned distribution reader')
-        derived.mkdir(parents=True, exist_ok=True)
+    derived.mkdir(parents=True, exist_ok=True)
+    lock = one_build_at_a_time(derived)
+    if lock is None:
+        print(f'Another build is still using {derived}; nothing built.', file=sys.stderr)
+        return 75
+    if config:
         local = derived / 'signing.xcconfig'
         local.write_text('\n'.join(f'{setting} = {config[key]}' for key, setting in [
             ('team', 'BUGKIT_SIGNING_TEAM'), ('bundle', 'BUGKIT_READER_BUNDLE_ID'),
             ('container', 'BUGKIT_CLOUD_CONTAINER')]) + '\n')
         local.chmod(0o600)
         command += ['-xcconfig', str(local), '-allowProvisioningUpdates', '-allowProvisioningDeviceRegistration']
-        lock = Path.home() / 'tmp/agent/locks/xcode-signing.lock'
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        command = ['lockf', '-k', '-t', '900', str(lock), str(root / 'scripts/signing-guard.sh')] + command
+        command = [str(root / 'scripts/signing-guard.sh')] + command
     subprocess.run(['xcodegen', 'generate', '--spec', str(root / 'Tools/CloudKitReader/project.yml')], check=True)
     # Logs can contain local identifiers. Keep them outside version control, and show a sanitized result.
-    derived.mkdir(parents=True, exist_ok=True)
     with (derived / 'build.log').open('w') as log:
         result = subprocess.run(command + ['build'], stdout=log, stderr=None if config else subprocess.STDOUT)
     print(f'Build exit: {result.returncode}; local details: {derived / "build.log"}')

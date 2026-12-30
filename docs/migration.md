@@ -25,7 +25,7 @@ Observed integration: `ExerciseAnalyzer/BugReport.swift` imports BugKit, adapts 
 2. Preserve `gentleShake = false` and `.keepMoment`. These are deliberate exercise-app choices, not migration omissions. Keep the speech/microphone usage strings for its enabled dictation.
 3. Rich diagnostics (breadcrumbs and the accessibility snapshot) are on by default from 0.3.9; `richDiagnostics = false` turns them off. Provide stable accessibility identifiers and semantic action hooks. Add a `flushLog` hook if the app's logger buffers writes.
 4. Route its log inspection and symbolication recipes to the shared tools after comparing results on an existing fixture. `pull_extra` can name its WatchConnectivity inbox using the real path under the container; do not substitute a guessed folder.
-5. Before a rebuild/relaunch recipe terminates the app, pull the latest session log and relevant rolling evidence. Preserve the app's signing lock and Watch installation behavior.
+5. Before a rebuild/relaunch recipe terminates the app, pull the latest session log and relevant rolling evidence. Preserve the app's install lock and Watch installation behavior.
 6. Verify host tests, then the app's `SWING_BUG`/`SWING_SHAKE_AFTER` simulator checks, copied dictation errors and report frame. The historical PR #246 checklist below records earlier adoption; it is not proof these new options are enabled.
 
 ### Magic Monitor
@@ -101,7 +101,7 @@ For `deploy-all.sh`, add `"BUGKIT_COMMIT={describe}"` to that app's `build.setti
 | Pull from the phone **and** the iPad | ✓ (`bugs-check` through `pull-reports.sh --check`; `pull-logs` is still per device) | ✓ (PR #241) | – | `scripts/pull-reports.sh` |
 | File each report once | ✓ GitHub, paths named | ✓ GitHub, no images | ✓ beads | `listener/bug-listener` (GitHub, beads, none) |
 | Always-on listener, inbox and notification | – | – | – | `listener/bug-listener` |
-| Deploy to every device under the signing lock | – | – | ✓ lock (iPad only) | `scripts/deploy-all.sh` |
+| Deploy to every device, an older build never last | – | – | ✓ lock (iPad only) | `scripts/deploy-all.sh` |
 
 ### Migration checklists
 
@@ -118,7 +118,7 @@ The order is EA first (CG's copy came from it), then CG, then MM. Each app keeps
 4. Keep `CrashReports.swift`, or swap in BugKit's `CrashReports.shared.install(logger:)`. They are the same design, but BugKit's signal handler does not allocate and writes one file per crash, as CG's does. Swap `pruneOldLogs` for `BugStore().pruneLogs(logger:)`.
 5. Point `just bugs-check` at `scripts/pull-reports.sh --check <app>`. Stop hosting screenshots on gists if the repo is public.
 6. Add What's new: `scripts/whats-new.sh` as a build phase, plus `WhatsNewRow` and `WhatsNewView`.
-7. Wrap `build-device` in the signing lock, or use `scripts/deploy-all.sh <app> --watch`.
+7. Wrap `run-device` in the [app's install lock](ops/deploying.md#which-lock-a-build-takes), or use `scripts/deploy-all.sh <app> --watch`.
 
 **Context Grabber (native)**
 1. Replace `BugReport.swift`, `NoteDictation.swift` and `ShakeMotion` with `BugReporter`, using `another: .recapture`, `dictation: true` and `gentleShake: true`. Set `microphoneBusy` to `{ model.call.snapshot.isActive }`.
@@ -126,7 +126,7 @@ The order is EA first (CG's copy came from it), then CG, then MM. Each app keeps
 3. Switch `scripts/native/whats-new.sh` to BugKit's script with `--path native --base-url <the repo's stories URL>`.
 4. Set `launchHookPrefix: "GRABBER"`.
 5. Fix or retire `scripts/native/bugs-monitor.sh`. It stopped matching after PR #241 changed the check's line format; `pull-reports.sh --check` prints a stable line.
-6. Wrap `native-build-device` in the signing lock, or use `scripts/deploy-all.sh <app>`.
+6. Wrap `native-run-device` in the [app's install lock](ops/deploying.md#which-lock-a-build-takes), or use `scripts/deploy-all.sh <app>`.
 
 **Magic Monitor**
 1. On the iPad, move reports from Application Support to `Documents/bugs.jsonl` and `Documents/bugs/`, so the listener sees them.

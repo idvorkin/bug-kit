@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run inside xcode-signing.lock. Never contact provisioning through Xcode's Apple ID while the Mac is locked.
+# Runs one build. Never contact provisioning through Xcode's Apple ID while the Mac is locked.
 # Usage: signing-guard.sh <build-command> [args...]
 # A build that authenticates with an App Store Connect API key instead of Xcode's Apple ID session (its arguments
 # carry all three of -authenticationKeyPath <readable file>, -authenticationKeyID <id> and
@@ -11,17 +11,22 @@
 # (asc-key.sh: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH in the environment, else ~/.config/bug-kit/asc-key.local), its
 # three flags right after -allowProvisioningUpdates, so no device build depends on Xcode's Apple ID.
 # BUGKIT_ASC_KEY=0 turns that off for one build. The key's values are never printed: the build's output is redacted.
+# The guard takes the signing locks itself (signing-locks.sh), so its caller takes none:
+#   - a keyed build waits for no other build, except while one that must be alone runs;
+#   - a build that passes -allowProvisioningUpdates without a usable key would use the Apple ID: it holds
+#     xcode-signing.lock, one at a time, unless a caller holds that already;
+#   - BUGKIT_SIGN_ALONE=1, for a build that adds a device or a capability: no other guarded build signs beside it.
+# Exits: 75 a signing lock stayed busy for an hour, 78 account loss, 80 the Mac stayed locked, 69 a missing tool or no
+# screen-lock state (nothing was built, except at 78); otherwise the build's own.
 set -uo pipefail
 [ "$#" -gt 0 ] || { echo "usage: signing-guard.sh <build-command> [args...]" >&2; exit 2; }
 for tool in ioreg caffeinate perl; do
   command -v "$tool" >/dev/null || { echo "signing_guard: missing $tool; build not started" >&2; exit 69; }
 done
 build_log=$(mktemp "${TMPDIR:-/tmp}/bugkit-signing.XXXXXX") || exit 1
-caffeinate -d -w $$ &
-awake_pid=$!
+awake_pid=""
 cleanup() {
-  kill "$awake_pid" 2>/dev/null || true
-  wait "$awake_pid" 2>/dev/null || true
+  [ -z "$awake_pid" ] || { kill "$awake_pid"; wait "$awake_pid"; } 2>/dev/null
   rm -f "$build_log"
 }
 trap cleanup EXIT
@@ -66,6 +71,16 @@ elif [ -n "$key_path$key_id$key_issuer" ]; then
   echo "signing_guard: incomplete App Store Connect key (all of -authenticationKeyPath (readable), -authenticationKeyID and -authenticationKeyIssuerID are needed); treating it as an unkeyed build" >&2
 fi
 
+# shellcheck source=signing-locks.sh
+. "$(cd "$(dirname "$0")" && pwd)/signing-locks.sh"
+if [ "$provisioning" -eq 1 ]; then
+  signing_locks_take $((1 - keyed)) || exit $?
+fi
+
+# After the locks, so a wait for them keeps no display awake. Neither it nor the build inherits them: a build service that
+# outlives the build would hold them.
+caffeinate -d -w $$ 6>&- 7>&- &
+awake_pid=$!
 waiting=0
 polls=0  # a locked Mac gets 24 polls 5 s apart, then the caller's build turn and lock go back (#77)
 while :; do
@@ -100,7 +115,7 @@ done
 [ "$waiting" -eq 0 ] || echo "signing_guard: Mac unlocked; starting build" >&2
 
 # The build's output (Xcode echoes its command line) reaches callers and logs with the key's values redacted.
-"${args[@]}" 2>&1 \
+"${args[@]}" 2>&1 6>&- 7>&- \
   | REDACT_PATH=$key_path REDACT_REAL=$(realpath -- "$key_path" 2>/dev/null) REDACT_ID=$key_id REDACT_ISSUER=$key_issuer \
     perl -pe 'BEGIN { $| = 1; @r = sort { length $b <=> length $a } grep { length } @ENV{qw(REDACT_PATH REDACT_REAL REDACT_ID REDACT_ISSUER)} }
       for my $r (@r) { s/\Q$r\E/<redacted>/g }' \

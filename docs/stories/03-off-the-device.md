@@ -300,6 +300,9 @@ Part of the [BugKit stories](README.md).
   build for the iPad, carrying the key and run through the guard, succeeded with Xcode's account list empty. Its
   cached profiles already covered the iPad, so it signed without contacting the portal, and the unified log showed
   no read of Xcode's account or the data-protection keychain.
+  - Signing side by side: two apps signed with the key at the same moment on the real Mac, four times out of four
+    (2026-12-30). The locks are verified on the host with fakes (`test_signing_guard.py`, `test_release_scripts.py`,
+    `test_mac_update.py` and both `test_deploy_all.py`). Two real deploys at once have not been run yet.
 
 **As** the person whose Mac keeps losing Xcode's Apple ID, **I want** every build that may contact the developer
 portal to sign with the App Store Connect key whenever the Mac has one, **so that** installing on my phone and iPad
@@ -329,8 +332,24 @@ never stops on a missing account.
 - **Given:** the network install of every device runs a keyed build that succeeds although xcodebuild logged
   "Failed to load credentials"
 - **When:** the build finishes
-- **Then:** it goes on to install, and stops with 78 only when the guard did; while it waits for another signing build,
-  it names that build by process id, never by its command line (which now carries the key's values)
+- **Then:** it goes on to install, and stops with 78 only when the guard did
+
+- **Given:** another app's signing build runs, or holds the signing lock
+- **When:** a build that carries the key starts (an install, or an over-the-air build)
+- **Then:** it builds, signs and installs without waiting for it
+
+- **Given:** a build that would use Xcode's Apple ID, because the key is missing, unreadable or turned off
+- **When:** the signing guard runs it
+- **Then:** it holds the Mac-wide signing lock while it waits for an unlock and builds, so two such builds never run at once;
+  a recipe that holds that lock already isn't made to wait for itself
+
+- **Given:** a build that adds a device or a capability (`deploy-all.sh --register`, or `BUGKIT_SIGN_ALONE=1`)
+- **When:** the signing guard runs it
+- **Then:** it waits for the signing builds that run, and later ones wait for it
+
+- **Given:** two builds in one build folder, two deploys of one app, or two installs on one device
+- **When:** the second starts before the first ended
+- **Then:** it waits for the first, up to an hour, so an older build never lands last
 
 ### User Story 048:
 
@@ -343,7 +362,7 @@ never stops on a missing account.
   ssh and scp; `test_ota_upload.py` for the bounded copy). Not yet run against a real app: each app's switch-over PR
   is the device check.
   - bug-44r: `ota-build.sh`'s `--before` and package resolution, and `deploy-all.sh`'s devicectl list, installs and
-    launches, each have a time limit (`scripts/bounded.sh`), because they run while the Mac-wide signing lock
+    launches, each have a time limit (`scripts/bounded.sh`), because they run while the app's lock
     is held. Verified on the host by `test_ota_build_a_hanging_*` and `Tests/scripts/test_deploy_all.py`'s
     `test_*_that_hangs_*` (fakes that sleep). Not yet seen on a real stalled device.
   - bug-px4n: `deploy-all.sh` installs nothing when the checkout changed after it read the commit. Verified on the
@@ -367,7 +386,7 @@ way, on a locked Mac, and a newer build always shows a bigger number.
 - **When:** `ota-build.sh` runs
 - **Then:** it stops before copying anything and says why (65, 78 or 1)
 
-- **Given:** `deploy-all.sh` holds the signing lock and has read the commit, and before its build ends the
+- **Given:** `deploy-all.sh` holds the app's lock and has read the commit, and before its build ends the
   app's checkout is pulled, switched to another branch, or a tracked file in it is edited
 - **When:** it is about to build, or the build has ended
 - **Then:** it installs nothing, says the checkout changed and to deploy again, and exits 65, so the app on a device is
@@ -384,7 +403,7 @@ way, on a locked Mac, and a newer build always shows a bigger number.
 - **Then:** it is posted there with `larry post` and ssh is never used; if that can't be confirmed, it prints the path to
   the retained export and exits 75, as for ssh
 
-- **Given:** a step that runs while the signing lock is held stalls: `ota-build.sh`'s `--before` (limit
+- **Given:** a step that runs while the app's or the build folder's lock is held stalls: `ota-build.sh`'s `--before` (limit
   1800 s, `BUG_KIT_BEFORE_TIMEOUT`) or package resolution (900 s, `BUG_KIT_RESOLVE_TIMEOUT`); `deploy-all.sh`'s
   device list or a launch (120 s, `BUG_KIT_DEVICECTL_TIMEOUT`) or a phone or watch install (900 s, `BUG_KIT_INSTALL_TIMEOUT`)
 - **When:** its limit passes

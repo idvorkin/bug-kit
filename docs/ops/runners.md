@@ -52,7 +52,8 @@ Do not run the full `just test` immediately before the gate, or repeat live chec
 The driving session owns simulator/device checks, performs them once,
 and records the evidence and remaining physical-device checks in the PR body. The Test agent must not
 boot a simulator, run xcodebuild, deploy, or file real reports. Heavy commands run side by side, as many as the Mac's
-CPU and memory hold. Signing builds run one at a time, under the signing lock described in `AGENTS.md`.
+CPU and memory hold. So do signing builds that carry the App Store Connect key; the signing guard runs the others one at a time
+([which lock a build takes](deploying.md#which-lock-a-build-takes)).
 
 Gotchas from runs on 2026-10-07:
 - **`axi status` reports only the checked-out branch.** After a branch switch use `axi status --run <id>`. A watcher left polling `status` looped for an hour.

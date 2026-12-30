@@ -44,8 +44,8 @@ The apps hit each of these:
    and `ASC_KEY_PATH` in `~/.config/bug-kit/asc-key.local` (mode 0600, the `.p8` outside every repository). Every
    guarded build then signs without the account, and the steps below are only for what the key's role can't do.
 1. Have the person sign in at **Xcode › Settings › Accounts**. There is no command-line sign-in.
-2. Unlock the Mac, then run the build that needs the portal, **first and alone**, under the lock and
-   `scripts/signing-guard.sh`, with `BUGKIT_ASC_KEY=0` so the guard doesn't swap the account for the key again
+2. Unlock the Mac, then run the build that needs the portal, **first and alone** (`BUGKIT_SIGN_ALONE=1`, which
+   `--register` sets), through `scripts/signing-guard.sh`, with `BUGKIT_ASC_KEY=0` so the guard doesn't swap the account for the key again
    (`BUGKIT_ASC_KEY=0 scripts/deploy-all.sh <app> --register <device>`). It registers the device or adds the
    capability, and Xcode caches the new profile.
 3. From then on, builds that need no new portal change keep working even if the account drops again. The iCloud capability is the usual case: one signing build after sign-in, then cached-profile builds work.
@@ -54,34 +54,33 @@ The driver analysis in [BugKit #53](https://github.com/idvorkin/bug-kit/issues/5
 2026-10-11/12 account losses to provisioning builds while the Mac was locked. On 10-12 the screen locked
 at 18:28:16; a lone unsandboxed signing build at 18:36:40 encountered a denied data-protection keychain
 read (`-25308`) and Xcode discarded the account. Unlocking afterward did not restore it. Concurrency,
-sandboxing, defaults writes and token expiry were ruled out for that incident. Keep the signing lock for
-serialization; it does not make a locked-screen build safe.
+sandboxing, defaults writes and token expiry were ruled out for that incident. The guard keeps
+builds that use the Apple ID one at a time; that does not make a locked-screen build safe.
 
 ## No provisioning builds while the Mac is locked
 
 The one exception is a build that signs with an App Store Connect key instead of Xcode's Apple ID ([below](#signing-on-a-locked-mac-with-a-key)); everything here holds for every other build.
 
-Every app's signing recipe must run the shared guard **inside** `xcode-signing.lock`. Cached profiles do
+Every app's signing recipe must run the shared guard, which holds `xcode-signing.lock` itself while such a build waits
+and runs ([which lock a build takes](deploying.md#which-lock-a-build-takes)). Cached profiles do
 not exempt a command that passes `-allowProvisioningUpdates`: it can still read the account keychain. The guard checks
 `ioreg -n Root -d1` for `"CGSSessionScreenIsLocked" = Yes` and waits up to 2 minutes for the person to unlock the
 Mac before starting the build. If the Mac is still locked, it exits 80 with "Mac locked, gave up the build turn" and
-builds nothing, so the caller releases the signing lock instead of holding every other signing build; unlock the
+builds nothing, so it releases the signing lock instead of holding back every other build without the key; unlock the
 Mac and requeue. It runs `caffeinate -d -w $$` for its lifetime, including the build, then cleans up the
 assertion. `caffeinate -i` alone does not prevent display sleep and the immediate screen lock. The guard
 refuses to start if the lock-state query fails or the display assertion process exits.
 
 One-line adoption in each app's existing device recipe, which must run whole (generation, build, install,
-launch) under `xcode-signing.lock` ([the device build](deploying.md#the-device-build)): prefix only the build,
+launch) under the app's own install lock ([the device build](deploying.md#the-device-build)): prefix only the build,
 and install only after it succeeds (substitute its BugKit checkout and build args):
 
 ```sh
-out=$("$BUG_KIT/scripts/signing-guard.sh" xcodebuild <existing-build-args>) || exit $?   # inside the held lock
+out=$("$BUG_KIT/scripts/signing-guard.sh" xcodebuild <existing-build-args>) || exit $?   # inside the app's lock
 ```
 
-Create the lock directory first. Do not reacquire the signing lock if the caller already holds it.
-`scripts/deploy-all.sh` and the signed
-`python3 scripts/build-cloudkit-reader.py` path already invoke the guard inside their signing lock;
-calling recipes must not add a second signing lock around them. The unsigned reader path needs no guard.
+`scripts/deploy-all.sh` and the signed `python3 scripts/build-cloudkit-reader.py` path invoke the guard and take
+their locks themselves; calling recipes add none. The unsigned reader path needs no guard.
 
 If build output contains **No Accounts** or **Failed to load credentials**, the guard returns 78 even if
 the command reports success (for a keyed build, "Failed to load credentials" counts only alongside a signing error, [below](#signing-on-a-locked-mac-with-a-key)). Stop, tell the person, and never retry or install automatically. The person
@@ -131,7 +130,7 @@ them. So every app's device
 recipe and `deploy-all.sh` sign with the key once the Mac has that file, with no change to the recipe; a build that
 passes its own key (`ota-build.sh`, an app's `ota`/`testflight`) is left as it is. Without a usable key nothing
 changes. `BUGKIT_ASC_KEY=0` turns it off for one build, for the case that really needs the account (signing in again,
-then one build first and alone).
+then one build first and alone, with `BUGKIT_SIGN_ALONE=1`).
 
 **What the key path reads.** Probed 2026-12-14 on a Mac with Xcode's account list empty: an incremental device
 build of an app for the iPad, carrying the key, went through the guard to `BUILD SUCCEEDED`. Its unified log
@@ -157,12 +156,12 @@ keychain set to `no-timeout` stays unlocked while the person is logged in.
 
 - **Don't strip entitlements from `project.yml` to get a build through.** The app then ships without the capability: a widget showed only its placeholder. A new device still fails, because it is in no cached profile (CG, 2026-10-06/07).
 - **Don't clear the cached profiles while the account is unreliable.** Builds that work would start failing.
-- **Don't run two signing builds at once** (see [deploying.md](deploying.md)).
+- **Don't run a build that adds a device or a capability beside another signing build**: `BUGKIT_SIGN_ALONE=1` keeps it alone ([deploying.md](deploying.md#which-lock-a-build-takes)). Builds without the key go one at a time; the guard sees to it.
 
 ## A new device
 
 1. Find it in `xcrun devicectl list devices`. Keep its id out of the repo: use a gitignored file or none at all, because the scripts here find devices by model.
-2. With no other signing build running, build once with that device as the destination and `-allowProvisioningDeviceRegistration`: `scripts/deploy-all.sh <app> --register <device>`. That uses the key; if its role can't register a device, sign the account in and turn the key off for this one build: `BUGKIT_ASC_KEY=0 scripts/deploy-all.sh <app> --register <device>`.
+2. Build once, alone (`--register` waits for the other signing builds and holds back later ones), with that device as the destination and `-allowProvisioningDeviceRegistration`: `scripts/deploy-all.sh <app> --register <device>`. That uses the key; if its role can't register a device, sign the account in and turn the key off for this one build: `BUGKIT_ASC_KEY=0 scripts/deploy-all.sh <app> --register <device>`.
 3. From then on, normal builds and installs cover it.
 
 ## Simulator builds

@@ -1,10 +1,12 @@
 """Exercise deployment with fake tools; no builds, signing or device writes occur."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -15,13 +17,13 @@ UNLOCKED = '#!/bin/bash\necho \'"CGSSessionScreenIsLocked" = No\'\n'
 
 
 def deploy(tmp_path, dry_run=False, account_error=None, ioreg_script=UNLOCKED, xcodebuild_fail=None,
-           xcodebuild_note=None, watch=False, pgrep_script="#!/bin/bash\nexit 1\n", xcodegen=False):
+           xcodebuild_note=None, watch=False, list_hook="", xcodegen=False):
     tools = tmp_path / "bin"
     tools.mkdir(exist_ok=True)
     calls = tmp_path / "calls.jsonl"
     xcrun = tools / "xcrun"
     xcrun.write_text(f"#!{sys.executable}\n" + """
-import json, os, pathlib, sys, time
+import json, os, pathlib, subprocess, sys, time
 args = sys.argv[1:]
 hang = os.environ.get('TEST_XCRUN_HANG')
 if hang and hang in ' '.join(args):
@@ -29,6 +31,7 @@ if hang and hang in ' '.join(args):
         f.write(json.dumps(['hung'] + args) + '\\n')
     time.sleep(60)
 if args[:3] == ['devicectl', 'list', 'devices']:
+    subprocess.run(['/bin/bash', '-c', os.environ.get('TEST_LIST_HOOK', '')], check=True)
     pathlib.Path(args[args.index('--json-output') + 1]).write_text(json.dumps({'result': {'devices': [
         {'identifier': 'device-id', 'hardwareProperties': {'reality': 'physical', 'udid': 'hardware-id',
          'deviceType': 'iPhone', 'marketingName': 'Test Phone'}}] + ([
@@ -45,9 +48,6 @@ else:
                           "printf '%s\\n' \"${TEST_XCODEBUILD_NOTE:-}\"\n"
                           "echo '** BUILD SUCCEEDED **'\n")
     xcodebuild.chmod(0o755)
-    pgrep = tools / "pgrep"
-    pgrep.write_text(pgrep_script)
-    pgrep.chmod(0o755)
     ioreg = tools / "ioreg"
     ioreg.write_text(ioreg_script)
     ioreg.chmod(0o755)
@@ -65,7 +65,7 @@ else:
     env = {**{k: v for k, v in os.environ.items() if not k.startswith("ASC_")}, "HOME": str(tmp_path),
            "PATH": f"{tools}:{os.environ['PATH']}", "BUG_KIT_CONFIG": str(config),
            "BUG_KIT_LOCKED": "1", "TEST_DEPLOY_CALLS": str(calls), "TEST_ACCOUNT_ERROR": account_error or "",
-           "TEST_XCODEBUILD_FAIL": xcodebuild_fail or "",
+           "TEST_XCODEBUILD_FAIL": xcodebuild_fail or "", "TEST_LIST_HOOK": list_hook,
            "TEST_XCODEBUILD_NOTE": xcodebuild_note or "", "TEST_WATCH": "1" if watch else ""}
     args = ["/bin/bash", str(SCRIPT), "app"] + (["--dry-run"] if dry_run else []) + (["--watch"] if watch else [])
     return subprocess.run(args, env=env, capture_output=True, text=True, timeout=10), calls
@@ -155,7 +155,7 @@ def test_a_mac_that_stays_locked_gives_up_without_reading_as_a_build_failure(tmp
     assert not calls.exists()
 
 
-# bug-44r: devicectl runs inside the Mac-wide signing lock; a stalled call must end at its limit, not hold the lock.
+# bug-44r: devicectl runs inside the app's lock; a stalled call must end at its limit, not hold the lock.
 def test_an_install_that_hangs_stops_at_its_limit_and_the_deploy_says_so(tmp_path, monkeypatch):
     monkeypatch.setenv("TEST_XCRUN_HANG", "device install")
     monkeypatch.setenv("BUG_KIT_INSTALL_TIMEOUT", "1")
@@ -223,9 +223,9 @@ def test_a_checkout_that_changes_during_the_build_installs_nothing(tmp_path, kin
 
 
 @pytest.mark.parametrize("kind", CHANGES)
-def test_a_checkout_that_changes_while_waiting_for_another_build_builds_nothing(tmp_path, kind):
+def test_a_checkout_that_changes_before_the_build_builds_nothing(tmp_path, kind):
     git = git_app(tmp_path)
-    result, calls = deploy(tmp_path, pgrep_script="#!/bin/bash\n" + change(tmp_path, git, kind) + "exit 1\n")
+    result, calls = deploy(tmp_path, list_hook=change(tmp_path, git, kind))
     assert result.returncode == 65, result.stdout + result.stderr
     assert "nothing built" in result.stderr
     assert not calls.exists()
@@ -255,3 +255,114 @@ def test_what_xcodegen_rewrites_does_not_stop_the_deploy(tmp_path):
     result, calls = deploy(tmp_path, xcodegen=True)
     assert result.returncode == 0, result.stdout + result.stderr
     assert len(calls.read_text().splitlines()) == 2
+
+
+# "Test it, then remove the lock" (Igor, 2026-12-30): without the Mac-wide lock around a deploy, one lock per app and one per
+# device keep an older build from landing last. Real lockf under a temporary HOME; builds and devices are fake.
+
+class Mac:
+    """Two apps and one iPhone. A build and an install each log a line, then wait for the file `go-<what>` if `hold` names
+    it. `lockf` logs which lock a run asks for before it waits."""
+
+    def __init__(self, folder):
+        self.folder, self.log = folder, folder / "log"
+        self.log.touch()
+        self.locks = folder / "tmp/agent/locks"
+        self.locks.mkdir(parents=True)
+        self.runs = []
+        tools = folder / "bin"
+        tools.mkdir()
+        devices = {"result": {"devices": [{"identifier": "device-id", "hardwareProperties": {
+            "reality": "physical", "udid": "hardware-id", "deviceType": "iPhone", "marketingName": "Test Phone"}}]}}
+        (folder / "devices.json").write_text(json.dumps(devices))
+        step = 'echo "$RUN $1" >>"$HOME/log"; [ "${HOLD:-}" != "$1" ] || until [ -e "$HOME/go" ]; do /bin/sleep 0.02; done'
+        for name, body in {
+            "guard": f"step() {{ {step}; }}\nstep build\necho '** BUILD SUCCEEDED **'",
+            "xcrun": f"""step() {{ {step}; }}
+case "$*" in
+  *"list devices"*) for a; do last=$a; done; cp "$HOME/devices.json" "$last" ;;
+  *"install app"*) step install; echo "$RUN installed" >>"$HOME/log" ;;
+esac""",
+            "lockf": 'echo "$RUN asks $(basename "$4")" >>"$HOME/log"\nexec /usr/bin/lockf "$@"',
+        }.items():
+            (tools / name).write_text(f"#!/bin/bash\n{body}\n")
+            (tools / name).chmod(0o755)
+        apps = []
+        for app in ("camera", "timer"):
+            (folder / app).mkdir()
+            apps.append({"name": app, "bundle": f"com.example.{app}", "repo": str(folder / app),
+                         "build": {"scheme": "App", "project": "App.xcodeproj", "app": "Build/App.app"}})
+        (folder / "apps.json").write_text(json.dumps({"apps": apps}))
+        self.env = {**{k: v for k, v in os.environ.items() if k != "BUG_KIT_LOCKED"}, "HOME": str(folder),
+                    "PATH": f"{tools}:{os.environ['PATH']}", "BUG_KIT_CONFIG": str(folder / "apps.json"),
+                    "BUG_KIT_SIGNING_GUARD": str(tools / "guard"), "OTA_UPLOAD": "0"}
+
+    def deploy(self, app, run, hold=""):
+        self.runs.append(subprocess.Popen(["/bin/bash", str(SCRIPT), app], env={**self.env, "RUN": run, "HOLD": hold},
+                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
+
+    def until(self, *lines):
+        """Any of the lines is logged."""
+        end = time.monotonic() + 60
+        while not set(lines) & set(self.lines()):
+            assert time.monotonic() < end, self.lines()
+            time.sleep(0.02)
+
+    def lines(self):
+        return self.log.read_text().splitlines()
+
+    def finish(self):
+        (self.folder / "go").touch()
+        for run in self.runs:
+            out = run.communicate(timeout=60)[0]
+            assert run.returncode == 0, out
+        return [line for line in self.lines() if "asks" not in line]
+
+
+@pytest.fixture
+def mac(tmp_path):
+    mac = Mac(tmp_path)
+    yield mac
+    (tmp_path / "go").touch()
+    for run in mac.runs:
+        run.wait(timeout=60)
+
+
+def test_a_second_deploy_of_an_app_builds_only_after_the_first_one_installed(mac):
+    mac.deploy("camera", "first", hold="build")
+    mac.until("first build")
+    mac.deploy("camera", "second")
+    mac.until("second asks install-com.example.camera.lock", "second build")
+    assert mac.finish() == ["first build", "first install", "first installed",
+                            "second build", "second install", "second installed"]
+
+
+def test_another_app_deploys_while_this_one_builds_and_the_signing_lock_is_held(mac):
+    with (mac.locks / "xcode-signing.lock").open("w") as signing:
+        fcntl.flock(signing, fcntl.LOCK_EX)
+        mac.deploy("camera", "first", hold="build")
+        mac.until("first build")
+        mac.deploy("timer", "second")
+        mac.until("second installed")
+        assert "first install" not in mac.lines()
+        mac.finish()
+
+
+def test_two_apps_install_on_one_device_one_after_the_other(mac):
+    mac.deploy("camera", "first", hold="install")
+    mac.until("first install")
+    mac.deploy("timer", "second")
+    mac.until("second asks device-hardware-id.lock", "second install")
+    assert [line for line in mac.finish() if "install" in line] == [
+        "first install", "first installed", "second install", "second installed"]
+
+
+def test_a_deploy_waits_for_another_build_in_its_folder(mac):
+    folder = mac.folder / "camera/Build"
+    folder.mkdir()
+    with (folder / "bugkit-build.lock").open("w") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        mac.deploy("camera", "deploy")
+        mac.until("deploy asks bugkit-build.lock", "deploy build")
+        assert "deploy build" not in mac.lines()
+    assert mac.finish() == ["deploy build", "deploy install", "deploy installed"]

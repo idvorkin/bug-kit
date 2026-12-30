@@ -8,9 +8,9 @@
 #   4. check every bundle carries that build number (check-build-numbers.sh) and the package names this commit,
 #   5. copy <name>-<sha8>.ipa to the Cockpit's builds folder, staged then renamed, within a time limit (a pending
 #      Tailscale SSH check otherwise hangs it forever), and record the upload.
-# Preparation through export holds ~/tmp/agent/locks/xcode-signing.lock. Archive and export use the App Store Connect
-# key through signing-guard.sh, so they go ahead on a locked Mac (story 028). It waits for
-# no other build or simulator; a second run with the same --derived folder waits for the first.
+# Archive and export use the App Store Connect key through signing-guard.sh, so they go ahead on a locked Mac (story 028)
+# and beside any other app's signing build. It waits only for a build that adds a device or a capability, and for another
+# build in the same --derived folder.
 #
 #   ota-build.sh --project ios/App.xcodeproj --scheme App --name vkb [options]
 #     --project P | --workspace W   what to build (one of them)
@@ -78,6 +78,7 @@ log=${OTA_UPLOAD_LOG:-$HOME/tmp/agent/notes/ota-uploads.log}
 . "$kit/asc-key.sh"
 . "$kit/release-common.sh"
 . "$kit/ota-remote.sh"
+. "$kit/signing-locks.sh"
 
 if [ -n "$send_thread" ]; then
   command -v larry >/dev/null || { echo "ota-build: --send-thread needs larry on the PATH" >&2; exit 69; }
@@ -86,15 +87,11 @@ else
 fi
 ota_remote_ready ota-build || exit $?
 
-locks=$HOME/tmp/agent/locks
-mkdir -p "$locks" "$derived" || exit 1
-# The signing lock ends at the export, before the copy: without this one, a second run of the same commit would delete
-# the package while the first is still sending it.
-exec 9<>"$derived/ota-build.lock" || exit 1
-lockf -t 3600 9 || { echo "ota-build: another run is still using $derived" >&2; exit 75; }
-# An hour: every app's over-the-air builds queue here, and each may take several minutes.
-exec 8<>"$locks/xcode-signing.lock" || exit 1
-lockf -t 3600 8 || { echo "ota-build: the signing lane stayed busy" >&2; exit 75; }
+mkdir -p "$derived" || exit 1
+# Held to the end: two builds in one folder stop each other (Xcode's "database is locked"), and a second run of the same
+# commit would delete the package while the first is still sending it.
+exec 9<>"$derived/bugkit-build.lock" || exit 1
+lockf -t 3600 9 || { echo "ota-build: another build is still using $derived" >&2; exit 75; }
 
 asc_key_load "$key_file"
 asc_key_flags
@@ -130,8 +127,8 @@ check_checkout() {
 }
 
 check_checkout
-# Both run while the signing lock is held, so each has a time limit (bug-44r): a stalled fetch must not hold the Mac's
-# signing lane for good. BUG_KIT_BEFORE_TIMEOUT (default 1800 s) and
+# Both run while the folder's lock is held, so each has a time limit (bug-44r): a stalled fetch must not hold the app's
+# next build back for good. BUG_KIT_BEFORE_TIMEOUT (default 1800 s) and
 # BUG_KIT_RESOLVE_TIMEOUT (default 900 s).
 bounded=$kit/bounded.sh
 if [ -n "$before" ]; then
@@ -146,6 +143,9 @@ mkdir -p "$derived/Archives" "$derived/logs" || exit 1
 guard=$packages/checkouts/bug-kit/scripts/signing-guard.sh
 [ -x "$guard" ] || { echo "ota-build: no signing guard at $guard" >&2; exit 69; }
 check_checkout
+
+# The app's pinned guard may be too old to take these itself.
+signing_locks_take 0 || exit $?
 
 t0=$(date +%s)
 echo "ota-build: archiving $name at $sha, build $count, signing with the App Store Connect key ($derived/logs/archive.log)"
@@ -184,7 +184,7 @@ if [ "$rc" -ne 0 ] || ! grep -q "EXPORT SUCCEEDED" "$derived/logs/export.log"; t
   echo "ota-build: export failed ($rc)" >&2
   exit $((rc == 0 ? 1 : rc))
 fi
-exec 8>&-
+exec 6>&- 7>&-
 ipas=("$out/"*.ipa)
 ipa=${ipas[0]}
 [ "${#ipas[@]}" -eq 1 ] && [ -f "$ipa" ] || { echo "ota-build: expected one .ipa in $out" >&2; exit 1; }

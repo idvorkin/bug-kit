@@ -8,7 +8,7 @@ This folder describes how Exercise Analyzer (EA), Context Grabber's native app (
 | [listener.md](listener.md) | Configure bug-listener, independent crash discovery, doctor/status JSON, retries, dry runs and launchd |
 | [pulling-and-filing.md](pulling-and-filing.md) | Getting logs, reports and crashes off the phone and iPad; filing each report once; devicectl quirks |
 | [runners.md](runners.md) | The listener, Monitor versus `/loop`, background builds, the no-mistakes pipeline, one agent at a time |
-| [deploying.md](deploying.md) | Build once, install on the phone, the iPad and the watch; the signing lock; the BUILD SUCCEEDED rule; error 10002 |
+| [deploying.md](deploying.md) | Build once, install on the phone, the iPad and the watch; which lock a build takes; the BUILD SUCCEEDED rule; error 10002 |
 | [signing.md](signing.md) | Keeping automatic signing working: which builds need the Xcode account, how to check, new devices, new capabilities |
 | [simulators.md](simulators.md) | Sharing simulators across repos by lock, launch hooks, privacy grants, editing preferences behind cfprefsd, erase needs shutdown |
 | [test-ladder.md](test-ladder.md) | Host, simulator and device rungs, and naming the rung |
@@ -21,7 +21,7 @@ Pulling and deployment use `~/.config/bug-kit/apps.json`, the listener's file. W
 
 - `scripts/pull-reports.sh [--check] [app]`, or `[--roles] --dest <folder> <app>`: pulls logs, reports and crash files from every device ([pulling-and-filing.md](pulling-and-filing.md)).
 - `scripts/inbox-monitor.sh [app]`: prints what the listener files as it lands, for an agent's Monitor ([pulling-and-filing.md](pulling-and-filing.md#watching-what-the-listener-filed)).
-- `scripts/deploy-all.sh <app> [--only …] [--register dev] [--watch] [--dry-run]`: builds once under the signing lock and installs on every device.
+- `scripts/deploy-all.sh <app> [--only …] [--register dev] [--watch] [--dry-run]`: builds once and installs on every device, beside other apps' builds.
 - `scripts/ota-upload.sh <App.app> --name <prefix> [--repo dir]`: publishes an installed bundle to the over-the-air builds folder; `deploy-all.sh` runs it after every install ([deploying.md](deploying.md)).
 - `scripts/ota-build.sh`: builds an app's committed HEAD and publishes it over the air; it and the other shared release scripts (signing key, build numbers) are in [deploying.md](deploying.md#over-the-air-without-an-install-ota-buildsh-and-the-shared-release-scripts).
 - `scripts/ota-watch.sh [--once] [--thread ID] [--send-thread ID] <app checkout>…`: publishes each app's main with its `just ota` after its merges, and sends an unconfirmed package again without building it again ([deploying.md](deploying.md#every-merge-on-builds-ota-watchsh)).

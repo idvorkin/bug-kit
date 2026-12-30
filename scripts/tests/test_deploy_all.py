@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -64,7 +65,8 @@ def setup(tmp_path: Path, dirty: bool):
     # `xcrun devicectl list devices --json-output <file>`: copy the canned list there.
     stub.write_text(f'#!/bin/bash\nfor a; do last=$a; done\ncp "{tmp_path}/devices.json" "$last"\n')
     stub.chmod(0o755)
-    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "BUG_KIT_CONFIG": str(config)}
+    # A temporary HOME, so a real run's locks are the test's own.
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "BUG_KIT_CONFIG": str(config), "HOME": str(tmp_path)}
     return env, sha
 
 
@@ -107,7 +109,7 @@ def test_ota_upload_off_leaves_it_out(tmp_path):
 
 def uploader_args(commands: str) -> list[str]:
     line = next(l for l in commands.splitlines() if "ota-upload.sh" in l)
-    return line.split()
+    return shlex.split(line)
 
 
 def test_started_by_a_relative_path_it_still_finds_the_uploader(tmp_path):
@@ -131,7 +133,7 @@ def test_the_uploader_is_told_whether_the_build_was_dirty(tmp_path):
 
 # Story 029: a real (not dry) run with a fake guard, devicectl, pgrep and sleep; nothing is built or installed.
 
-def real_run(tmp_path: Path, guard_output: str, guard_exit: int, other_build: str = "", guard_stderr: str = ""):
+def real_run(tmp_path: Path, guard_output: str, guard_exit: int, *args: str, other_build: str = "", guard_stderr: str = ""):
     env, _ = setup(tmp_path, dirty=False)
     bin_dir = tmp_path / "bin"
     (bin_dir / "xcrun").write_text(
@@ -139,20 +141,18 @@ def real_run(tmp_path: Path, guard_output: str, guard_exit: int, other_build: st
         f'*) echo "$*" >>"{tmp_path}/xcrun.log" ;; esac\n'
     )
     guard = tmp_path / "fake-guard.sh"
-    guard.write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >"{tmp_path}/guard.args"\nprintf "%b\\n" {guard_output!r}\nprintf "%b" {guard_stderr!r} >&2\nexit {guard_exit}\n')
+    guard.write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >"{tmp_path}/guard.args"\necho "${{BUGKIT_SIGN_ALONE:-}}" >"{tmp_path}/guard.alone"\nprintf "%b\\n" {guard_output!r}\nprintf "%b" {guard_stderr!r} >&2\nexit {guard_exit}\n')
     guard.chmod(0o755)
-    # pgrep: the other signing build once (its command line carries a key), then none.
-    seen = tmp_path / "pgrep.seen"
+    # pgrep: another signing build that never ends (its command line carries a key).
     (bin_dir / "pgrep").write_text(
-        f'#!/bin/bash\n[ -n "{other_build}" ] && [ ! -e "{seen}" ] || exit 1\n'
+        f'#!/bin/bash\n[ -n "{other_build}" ] || exit 1\n'
         f'case "$1" in -fl) echo "4242 {other_build}" ;; *) echo 4242 ;; esac\n'
-        f'[ "$1" = -fl ] || touch "{seen}"\n'
     )
-    (bin_dir / "sleep").write_text(f'#!/bin/bash\ntouch "{seen}"\n')
+    (bin_dir / "sleep").write_text(f'#!/bin/bash\necho "$*" >>"{tmp_path}/sleeps"\n')
     for name in ("pgrep", "sleep"):
         (bin_dir / name).chmod(0o755)
     env.update(BUG_KIT_LOCKED="1", BUG_KIT_SIGNING_GUARD=str(guard), OTA_UPLOAD="0")
-    return subprocess.run([str(SCRIPT), "demo"], capture_output=True, text=True, env=env, timeout=30)
+    return subprocess.run([str(SCRIPT), "demo", *args], capture_output=True, text=True, env=env, timeout=30)
 
 
 def test_a_keyed_build_that_succeeds_despite_the_credentials_line_installs(tmp_path):
@@ -176,23 +176,44 @@ def test_the_build_goes_through_the_guard_with_provisioning_updates(tmp_path):
     assert args[0] == "xcodebuild" and "-allowProvisioningUpdates" in args
 
 
-def test_waiting_on_another_signing_build_names_it_by_pid_only(tmp_path):
+# "Test it, then remove the lock" (Igor, 2026-12-30): another app's signing build holds no deploy back.
+def test_another_signing_build_is_neither_waited_for_nor_printed(tmp_path):
     other = "xcodebuild -allowProvisioningUpdates -authenticationKeyID SECRETKEY -authenticationKeyIssuerID SECRETISSUER"
     out = real_run(tmp_path, "** BUILD SUCCEEDED **", 0, other_build=other)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "4242" in out.stdout
+    assert "device install app" in (tmp_path / "xcrun.log").read_text()
+    assert not (tmp_path / "sleeps").exists()
     assert "SECRETKEY" not in out.stdout + out.stderr and "SECRETISSUER" not in out.stdout + out.stderr
 
 
-# Over-the-air builds queue at the same lock, and one can hold it for over 15 minutes: an install waits for up to an hour.
-def test_an_install_waits_up_to_an_hour_for_the_signing_lock(tmp_path):
+# Two signings at once were tried for registered devices and known capabilities only, so a run that adds a device stays alone.
+def test_only_a_run_that_registers_a_device_asks_to_sign_alone(tmp_path):
+    for args, alone in (((), ""), (("--register", "iphone-17-pro"), "1")):
+        folder = tmp_path / (alone or "0")
+        folder.mkdir()
+        out = real_run(folder, "** BUILD SUCCEEDED **", 0, *args)
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert (folder / "guard.alone").read_text().strip() == alone
+
+
+def test_a_signing_lock_that_stays_busy_is_not_a_failed_build(tmp_path):
+    out = real_run(tmp_path, "", 75, guard_stderr="gave up waiting; nothing built\\n")
+    assert out.returncode == 75
+    assert "build failed" not in out.stderr
+    assert not (tmp_path / "xcrun.log").exists()
+
+
+# A deploy of the same app can take long: the next one waits up to an hour for it, and for a build in the same folder.
+def test_a_deploy_waits_up_to_an_hour_for_its_app_and_its_build_folder(tmp_path):
     env, _ = setup(tmp_path, dirty=False)
-    lock = tmp_path / "locks" / "signing.lock"
     lockf = tmp_path / "bin" / "lockf"
     lockf.write_text(f'#!/bin/bash\necho "$*" >"{tmp_path}/lockf.args"\nexit 75\n')
     lockf.chmod(0o755)
-    env = {k: v for k, v in env.items() if k != "BUG_KIT_LOCKED"} | {"BUG_KIT_SIGNING_LOCK": str(lock)}
+    env = {k: v for k, v in env.items() if k != "BUG_KIT_LOCKED"}
     out = subprocess.run([str(SCRIPT), "demo"], capture_output=True, text=True, env=env)
     assert out.returncode == 75
     assert "up to an hour" in out.stdout
-    assert (tmp_path / "lockf.args").read_text().startswith(f"-k -t 3600 {lock} ")
+    app_lock = tmp_path / "tmp/agent/locks/install-com.example.demo.lock"
+    folder_lock = tmp_path / "repo/Build/bugkit-build.lock"
+    asked = (tmp_path / "lockf.args").read_text().replace("/./", "/")
+    assert asked.startswith(f"-k -t 3600 {app_lock} lockf -k -t 3600 {folder_lock} ")

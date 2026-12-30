@@ -1,4 +1,6 @@
 """Host-only signing checks: every OS/build command is fake; no signing or display changes."""
+import contextlib
+import fcntl
 import importlib.util
 import json
 import os
@@ -135,7 +137,7 @@ def test_other_build_failure_preserves_exit_status(tmp_path):
 
 
 @pytest.mark.parametrize("unsigned", [False, True])
-def test_reader_signed_path_wraps_guard_inside_lock_and_stops_before_install(tmp_path, monkeypatch, unsigned):
+def test_reader_signed_path_wraps_guard_holds_its_folder_and_stops_before_install(tmp_path, monkeypatch, unsigned):
     spec = importlib.util.spec_from_file_location("guarded_reader_build", ROOT / "scripts/build-cloudkit-reader.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -155,6 +157,9 @@ def test_reader_signed_path_wraps_guard_inside_lock_and_stops_before_install(tmp
     def fake_run(args, **kwargs):
         calls.append(args)
         streams.append(kwargs.get("stderr"))
+        folder = fake_root / "DerivedData/CloudKitReader/bugkit-build.lock"
+        with folder.open() as other, pytest.raises(BlockingIOError):  # two builds in one folder stop each other
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return subprocess.CompletedProcess(args, 0 if args[0] == "xcodegen" else 78)
 
     monkeypatch.setattr(module.subprocess, "run", fake_run)
@@ -164,8 +169,7 @@ def test_reader_signed_path_wraps_guard_inside_lock_and_stops_before_install(tmp
         assert build[0] == "xcodebuild" and "CODE_SIGNING_ALLOWED=NO" in build
         assert not any("signing-guard" in arg for arg in build)
     else:
-        assert build[:4] == ["lockf", "-k", "-t", "900"]
-        assert build[5:7] == [str(fake_root / "scripts/signing-guard.sh"), "xcodebuild"]
+        assert build[:2] == [str(fake_root / "scripts/signing-guard.sh"), "xcodebuild"]
         assert streams[1] is None  # guard wait/stop messages reach the terminal, not only the log
     assert len(calls) == 2
     assert not destination.exists()
@@ -435,3 +439,96 @@ def test_a_keyed_build_that_fails_on_signing_with_the_credentials_line_stops(tmp
     result = guarded(env, "-allowProvisioningUpdates", *key_args(tmp_path), "build")
     assert result.returncode == 78
     assert "do not retry or install" in result.stderr
+
+
+# "Test it, then remove the lock" (Igor, 2026-12-30): two builds signed with the key at the same moment broke nothing, so
+# only a build that would use the Apple ID takes the Mac-wide signing lock, and one that adds a device or a capability,
+# which was not tried beside another, stays alone. Real kernel locks under a temporary HOME; the builds are fake.
+
+UNLOCKED = '"CGSSessionScreenIsLocked" = No'
+
+
+def lock_file(tmp_path, name):
+    path = tmp_path / "tmp/agent/locks" / f"{name}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+@contextlib.contextmanager
+def held_elsewhere(path, mode="EX"):
+    """A process beside the build holds the lock: one that this process held would count as the build's own caller's."""
+    script = ("import fcntl, sys; f = open(sys.argv[1], 'a'); fcntl.flock(f, getattr(fcntl, 'LOCK_' + sys.argv[2])); "
+              "print('held', flush=True); sys.stdin.read()")
+    with subprocess.Popen([sys.executable, "-c", script, str(path), mode], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as holder:
+        assert holder.stdout.readline() == "held\n"
+        yield
+        holder.stdin.close()
+
+
+def lock_env(tmp_path, build):
+    """The guard's fakes, a build that reports who else could lock what, and the arguments for one kind of build."""
+    env = fake_tools(tmp_path, [UNLOCKED])
+    env["BUG_KIT_SIGNING_WAIT"] = "1"
+    tool(tmp_path / "bin", "fake-build", '''import fcntl, os
+for name in ("xcode-signing", "signing-alone"):
+    with open(os.path.join(os.environ["HOME"], "tmp/agent/locks", name + ".lock"), "a") as f:
+        state = "held"
+        for mode, answer in ((fcntl.LOCK_SH, "shared"), (fcntl.LOCK_EX, "free")):
+            try:
+                fcntl.flock(f, mode | fcntl.LOCK_NB)
+                state = answer
+            except BlockingIOError:
+                pass
+    print(name, state)
+''')
+    if "alone" in build:
+        env["BUGKIT_SIGN_ALONE"] = "1"
+    if "keyed" in build.split():
+        mac_key(tmp_path)
+    return env
+
+
+@pytest.mark.parametrize("build,signing,alone", [
+    ("keyed", "free", "shared"),
+    ("with no key", "held", "shared"),
+    ("keyed alone", "held", "held"),
+])
+def test_which_signing_locks_a_build_holds_while_it_runs(tmp_path, build, signing, alone):
+    env = lock_env(tmp_path, build)
+    lock_file(tmp_path, "xcode-signing")
+    result = guarded(env, "-allowProvisioningUpdates")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [f"xcode-signing {signing}", f"signing-alone {alone}"]
+
+
+@pytest.mark.parametrize("build,busy,mode,starts", [
+    ("keyed", "xcode-signing", "EX", True),  # another app's install recipe, or a build with the Apple ID
+    ("keyed", "signing-alone", "SH", True),  # another keyed build
+    ("keyed", "signing-alone", "EX", False),  # a build that adds a device
+    ("with no key", "xcode-signing", "EX", False),
+    ("keyed alone", "xcode-signing", "EX", False),
+    ("keyed alone", "signing-alone", "SH", False),
+])
+def test_what_a_build_waits_for(tmp_path, build, busy, mode, starts):
+    env = lock_env(tmp_path, build)
+    with held_elsewhere(lock_file(tmp_path, busy), mode):
+        result = guarded(env, "-allowProvisioningUpdates")
+    assert result.returncode == (0 if starts else 75), result.stderr
+    assert ("signing-alone" in result.stdout) == starts  # the build ran, or nothing was built
+    assert ("nothing built" in result.stderr) != starts
+
+
+@pytest.mark.parametrize("build", ["with no key", "keyed alone"])
+@pytest.mark.parametrize("caller", ["recipe", "ota-build"])
+def test_a_lock_the_caller_holds_already_is_not_waited_for(tmp_path, build, caller):
+    env = lock_env(tmp_path, build)
+    command = [str(GUARD), "fake-build", "-allowProvisioningUpdates"]
+    if caller == "recipe":  # an app's recipe from before the guard took the lock itself
+        command = ["lockf", "-k", str(lock_file(tmp_path, "xcode-signing")), *command]
+    else:
+        locks = ROOT / "scripts/signing-locks.sh"
+        command = ["/bin/bash", "-c", '. "$0" && signing_locks_take 0 && "$@"', str(locks), *command]
+    result = subprocess.run(command, env=env, cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert "xcode-signing held" in result.stdout

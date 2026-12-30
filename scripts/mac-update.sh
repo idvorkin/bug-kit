@@ -32,21 +32,25 @@ plist=$HOME/Library/LaunchAgents/$label.plist
 log=$HOME/Library/Logs/bugkit-mac-update.log
 usage() { sed -n '2,/^set /{ /^set /d; p; }' "$0" | sed 's/^# \{0,1\}//'; }
 
-# Built and signed once per version of its sources, under the signing lock.
+# Built and signed once per version of its sources, one run at a time in its folder. codesign uses the login keychain's
+# identity, never the Apple ID, so it needs no signing lock.
 build() {
+  mkdir -p "$shelves" && lockf -k -t 900 "$shelves/bugkit-build.lock" /bin/bash "$kit/scripts/mac-update.sh" _build
+}
+build_in_turn() {
   local sources=("$kit"/Tools/mac-update/*.swift "$kit/Sources/BugKit/MacUpdateShared.swift") tag
   tag=$(cat "${sources[@]}" | shasum -a 256 | cut -c1-16) || return 1
   if [ "$(cat "$helper.version" 2>/dev/null)" = "$tag" ] && codesign --verify --strict "$helper" 2>/dev/null; then
     return 0
   fi
-  mkdir -p "$shelves" "$HOME/tmp/agent/locks" || return 1
   xcrun swiftc -O "${sources[@]}" -o "$helper.new" || return 1
-  lockf -k -t 900 "$HOME/tmp/agent/locks/xcode-signing.lock" codesign --force --timestamp=none --options runtime \
+  codesign --force --timestamp=none --options runtime \
     --sign "${MAC_UPDATE_IDENTITY:-Apple Development}" --identifier "$label" "$helper.new" || return 1
   mv -f "$helper.new" "$helper" && echo "$tag" >"$helper.version"
 }
 
 case ${1:-} in
+  _build) build_in_turn ;;
   run | check | back | install)
     build || { echo "mac-update: the helper couldn't be built or signed; nothing changed" >&2; exit 1; }
     exec "$helper" "$@"
