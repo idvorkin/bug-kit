@@ -148,6 +148,8 @@ class Cockpit:
             self.builds.setdefault(last, {"state": "held", "sha256": hashlib.sha256(body).hexdigest(), "out": False})
             return (201 if new else 200), {"ok": True, "file": last, "state": self.builds[last]["state"]}
         file = json.loads(body)["file"]
+        if (last, file) in self.answers:
+            return self.answers[last, file]
         build = self.builds.get(file)
         if not build:
             return 404, {"error": "no such build"}
@@ -505,8 +507,8 @@ def test_a_build_that_fails_leaves_the_one_before_it_to_be_tested(kitchen):
     kitchen.at(0)
     kitchen.merge()
     kitchen.tell("build-rc", "1")
-    kitchen.at(20)
     kitchen.tell("round-rc", "0")
+    kitchen.at(20)
     kitchen.at(30)
     kitchen.at(31)
     assert kitchen.cockpit.states() == {file(good): "released"}
@@ -566,18 +568,81 @@ main(["step"])
     assert kitchen.cockpit.states() == {file(commit): "failed"}
 
 
-def test_early_failure_refuses_both_packages_after_a_partial_upload(kitchen):
+@pytest.mark.parametrize("rc, state", [("0", "released"), ("1", "failed")])
+@pytest.mark.parametrize("outage", ["upload", "decision"])
+@pytest.mark.parametrize("missing, ready", [("zip", "ipa"), ("ipa", "zip")])
+def test_each_package_gets_its_verdict_during_a_sibling_outage(kitchen, rc, state, outage, missing, ready):
     commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    blocked, available = file(commit, missing), file(commit, ready)
     kitchen.tell("made", "ipa zip")
-    kitchen.tell("round-rc", "1")
-    kitchen.cockpit.answers[file(commit, "zip")] = (503, {})
-    kitchen.at(0)
+    kitchen.tell("round-rc", rc)
+    kitchen.tell("round-waits")
+    action = "release" if rc == "0" else "refuse"
+    key = blocked if outage == "upload" else (action, blocked)
+    kitchen.cockpit.answers[key] = (503, {})
+    kitchen.at(0, settle=False)
+    if rc == "1":
+        kitchen.cockpit.builds[available].update(state="hotfix", out=True)
+    kitchen.untell("round-waits")
+    kitchen.settle()
     kitchen.at(1)
-    assert kitchen.cockpit.states() == {file(commit): "held"}
-    del kitchen.cockpit.answers[file(commit, "zip")]
-    kitchen.at(10)
-    assert kitchen.cockpit.states() == {file(commit): "failed", file(commit, "zip"): "failed"}
-    assert len(kitchen.notices()) == 1
+    expected = {available: state}
+    if outage == "decision":
+        expected[blocked] = "held"
+    assert kitchen.cockpit.states() == expected
+    assert kitchen.notices() == {}
+    del kitchen.cockpit.answers[key]
+    kitchen.at(10 if outage == "upload" else 11)
+    assert kitchen.cockpit.states() == {available: state, blocked: state}
+    assert kitchen.did("test-release") == [("timer", commit)]
+    if rc == "1":
+        [text] = kitchen.notices().values()
+        assert text.count("---") == 1 and available in text and blocked not in text
+        assert ("mac-update.sh back" in text) == (ready == "zip")
+    else:
+        assert kitchen.notices() == {}
+
+
+@pytest.mark.parametrize("launch", ["crash", "unrecorded", "failed"])
+def test_restart_at_runner_launch(kitchen, launch):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.tell("round-rc", "1")
+    lock = kitchen.tmp / "home/tmp/agent/locks/test-release.lock"
+    lock.parent.mkdir(parents=True)
+    with open(lock, "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        kitchen.at(0)
+    crash = """
+import os, runpy, subprocess, sys
+main = runpy.run_path(sys.argv[1])["main"]
+spawn = subprocess.Popen
+def launch(*args, **kwargs):
+    if sys.argv[2] == "failed":
+        raise OSError("runner unavailable")
+    spawn(*args, **kwargs).wait(timeout=30)
+    os._exit(88)
+subprocess.Popen = launch
+main(["step"])
+"""
+    out = subprocess.run([sys.executable, "-c", crash, str(SCRIPT.parent / "test-rounds.py"), launch],
+                         env=kitchen.env, timeout=40)
+    state = kitchen.tmp / "state/rounds.json"
+    saved = json.loads(state.read_text())
+    build = saved["apps"]["timer"]["builds"][0]
+    if launch == "failed":
+        assert out.returncode == 0 and saved["running"] is None and build["round"] is None
+        kitchen.at(1)
+        kitchen.at(2)
+    else:
+        assert out.returncode == 88
+        assert saved["running"] == {"app": "timer", "commit": commit} and build["round"] == "running"
+        if launch == "unrecorded":
+            saved["running"] = build["round"] = None
+            state.write_text(json.dumps(saved))
+        kitchen.tell("round-rc", "0")
+        kitchen.at(1)
+    assert kitchen.cockpit.states() == {file(commit): "failed"}
+    assert kitchen.did("test-release") == [("timer", commit)]
 
 
 @pytest.mark.parametrize("lost", [False, True])

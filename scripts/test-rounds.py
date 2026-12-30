@@ -191,11 +191,6 @@ def update_clock(app, released=False):
         app["untested_since"] = min(outstanding, default=None)
 
 
-def done(app, build):
-    app["builds"].remove(build)
-    update_clock(app, build.get("released", False))
-
-
 def pending(app):
     """The builds a round may take: the newest, and a hotfix that is out untested."""
     waiting = [b for b in app["builds"] if not b["round"] and not b["skipped"]]
@@ -346,11 +341,17 @@ def start(st, name, app, build):
         overdue = "1" if is_overdue(app) else "0"
         (STATE / name).mkdir(exist_ok=True)
         with open(STATE / name / "round-runner.log", "w") as errors:
-            subprocess.Popen([sys.executable, __file__, "_round", name, app["repo"], build["commit"], overdue],
-                             stdin=subprocess.DEVNULL, stdout=errors, stderr=errors, start_new_session=True,
-                             pass_fds=(everyones.fileno(), own.fileno()))
-    build["round"] = "running"
-    st["running"] = {"app": name, "commit": build["commit"]}
+            build["round"] = "running"
+            st["running"] = {"app": name, "commit": build["commit"]}
+            write_json(FILE, st)
+            try:
+                subprocess.Popen([sys.executable, __file__, "_round", name, app["repo"], build["commit"], overdue],
+                                 stdin=subprocess.DEVNULL, stdout=errors, stderr=errors, start_new_session=True,
+                                 pass_fds=(everyones.fileno(), own.fileno()))
+            except OSError as e:
+                build["round"] = None
+                st["running"] = None
+                return f"the round can't be started ({e})"
     # A recipe that keeps finding the Mac busy is one state, however often it is tried.
     if app.get("said") != f"busy {build['commit']}":
         said(app, name, f"round {build['commit']}",
@@ -368,27 +369,30 @@ def is_overdue(app):
 def collect(st):
     """Take in the round that ended. True while one still runs."""
     running = st["running"]
-    if not running:
-        return False
     own = free(STATE / "round.lock")
     if not own:
         return True
     own.close()
-    app = st["apps"][running["app"]]
-    build = find(app, running["commit"])
-    st["running"] = None
     try:
         result = json.loads(RESULT.read_text())
     except FileNotFoundError:
         result = {}
-    name, short = running["app"], running["commit"][:8]
-    if not build:
-        say(f"{name}: the round of {short} is over; there is no build of it to release")
+    st["running"] = None
+    if running and (result.get("app"), result.get("commit")) != (running["app"], running["commit"]):
+        name, commit = running["app"], running["commit"]
+        build = find(st["apps"][name], commit)
+        if build:
+            build["round"] = None
+            say(f"{name}: the round of {commit[:8]} was cut off; it starts again, on the newest build")
+    if not result:
         return False
-    if result.get("app") != name or result.get("commit") != build["commit"]:
-        build["round"] = None
-        say(f"{name}: the round of {short} was cut off; it starts again, on the newest build")
+    name, commit = result["app"], result["commit"]
+    app = st["apps"].get(name)
+    build = find(app, commit) if app else None
+    if not build or build["round"] in ("passed", "failed"):
         return False
+    build["skipped"] = False
+    short = commit[:8]
     if result["rc"] == BUSY:
         build.update(round=None, not_before=now() + BUSY_AGAIN)
         app["wait"] = result["why"] or "its test-release found the Mac busy (75)"
@@ -410,48 +414,47 @@ def listed(names):
     return ", ".join(names[:20]) + (f" and {len(names) - 20} more" if len(names) > 20 else "")
 
 
-def not_confirmed(st, name, app, build, what, e):
+def not_confirmed(st, name, app, build, p, what, e):
     why = str(e)
-    build["tries"] += 1
-    build["next"] = now() + (600 if build["tries"] == 1 else 3600)
-    said(app, name, f"{what} {build['commit']} {build['tries'] > 1} {why}",
-         f"{what} {build['commit'][:8]} is not confirmed: {why}. "
-         + ("Trying again in 10 minutes" if build["tries"] == 1 else "Trying again hourly"))
-    if isinstance(e, Unwelcome) and build["tries"] == 1:
+    p["tries"] = p.get("tries", 0) + 1
+    p["next"] = now() + (600 if p["tries"] == 1 else 3600)
+    said(app, name, f"{what} {p['file']} {p['tries'] > 1} {why}",
+         f"{what} {p['file']} is not confirmed: {why}. "
+         + ("Trying again in 10 minutes" if p["tries"] == 1 else "Trying again hourly"))
+    if isinstance(e, Unwelcome) and p["tries"] == 1:
         notice(st, name, build, "token",
                f"{what} {build['commit'][:8]}: {why}. Tested builds are not offered until then.")
 
 
-def send(st, name, app, build):
-    """Every package of the build is at the Cockpit, held."""
-    for p in build["packages"]:
-        if p["sent"]:
-            continue
-        if not os.path.exists(p["path"]) or sha256(p["path"]) != p["sha256"]:
-            build.update(build="building", packages=[])
+def send(st, name, app, build, p):
+    try:
+        intact = sha256(p["path"]) == p["sha256"]
+    except OSError:
+        intact = False
+    if not intact:
+        if build["build"] == "built":
+            build["build"] = "building"
             last = STATE / name / "last"
             if last.exists() and last.read_text().split(" ")[0] == build["commit"]:
                 last.unlink()  # still main: ota-watch.sh builds it again
-            say(f"{name}: the package of {build['commit'][:8]} is missing or changed; it is not sent")
-            return False
-        p["tried"] = True
-        write_json(FILE, st)
-        try:
-            status, got = call("PUT", f"/builds/{p['file']}", package=p["path"])
-            states = ("held",) if status == 201 else ("held", "hotfix", "released", "failed", "left")
-            if (status not in (200, 201) or got.get("ok") is not True or got.get("file") != p["file"]
-                    or got.get("state") not in states):
-                raise NoAnswer(f"the Cockpit answered {status} for {p['file']}")
-        except NoAnswer as e:
-            not_confirmed(st, name, app, build, "sending", e)
-            return False
-        p["sent"] = True
-        if got["state"] == "hotfix":
-            build["hotfix"] = True
-        ledger(name, f"{p['file']} -> the Cockpit, {got['state']} (sha256 {p['sha256'][:16]})")
-        say(f"{name}: {p['file']} is at the Cockpit, {got['state']}")
-        build["tries"] = 0
-    return True
+            say(f"{name}: {p['file']} is missing or changed; it is not sent")
+        return
+    p["tried"] = True
+    write_json(FILE, st)
+    try:
+        status, got = call("PUT", f"/builds/{p['file']}", package=p["path"])
+        states = ("held",) if status == 201 else ("held", "hotfix", "released", "failed", "left")
+        if (status not in (200, 201) or got.get("ok") is not True or got.get("file") != p["file"]
+                or got.get("state") not in states):
+            raise NoAnswer(f"the Cockpit answered {status} for {p['file']}")
+    except NoAnswer as e:
+        not_confirmed(st, name, app, build, p, "sending", e)
+        return
+    p.update(sent=True, tries=0, next=0)
+    if got["state"] == "hotfix":
+        build["hotfix"] = True
+    ledger(name, f"{p['file']} -> the Cockpit, {got['state']} (sha256 {p['sha256'][:16]})")
+    say(f"{name}: {p['file']} is at the Cockpit, {got['state']}")
 
 
 def ledger(name, text):
@@ -461,46 +464,46 @@ def ledger(name, text):
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {name}: {text}\n")
 
 
-def decide(st, name, app, build):
-    """Release or refuse the build whose round ended."""
+def decide(st, name, app, build, p):
+    """Release or refuse one package whose round ended."""
     passed = build["round"] == "passed"
-    for p in build["packages"]:
-        if p["decided"]:
-            continue
-        body = {"file": p["file"]}
-        if not passed:
-            why = listed(named(build, "failed")) or build["why"] or f"test-release ended with {build['rc']}"
-            body["why"] = why[:500]
-        try:
-            status, got = call("POST", "/builds/" + ("release" if passed else "refuse"), body)
-            if status == 200:
-                states = ("released", "left") if passed else ("failed", "left")
-                platform = "mac" if p["file"].endswith(".zip") else "ios"
-                if (got.get("ok") is not True or got.get("file") != p["file"] or got.get("state") not in states
-                        or not isinstance(got.get("went_out"), bool) or got.get("platform", platform) != platform):
-                    raise NoAnswer(f"unexpected decision for {p['file']}")
-                got["platform"] = platform
-            elif status != 404 and not (passed and status == 409):
-                raise NoAnswer(f"the Cockpit answered {status} for {p['file']}")
-        except NoAnswer as e:
-            not_confirmed(st, name, app, build, "releasing" if passed else "refusing", e)
-            return
-        if passed and status == 404:
-            p["sent"] = False
-            say(f"{name}: {p['file']} is gone from the Cockpit; sending it again")
-            return
-        p["decided"] = True
-        if passed:
-            offered = status == 200 and got.get("state") == "released"
-            if offered:
-                build["released"] = True
-            text = "released: its full test round passed" if offered else (
-                f"not released: {got.get('error') or 'its state there is ' + str(got.get('state'))}")
-            ledger(name, f"{p['file']} {text}")
-            say(f"{name}: {p['file']} {text}")
-        elif status == 200 and got["went_out"]:
-            build.setdefault("went_out", []).append(got)
+    body = {"file": p["file"]}
+    if not passed:
+        why = listed(named(build, "failed")) or build["why"] or f"test-release ended with {build['rc']}"
+        body["why"] = why[:500]
+    try:
+        status, got = call("POST", "/builds/" + ("release" if passed else "refuse"), body)
+        if status == 200:
+            states = ("released", "left") if passed else ("failed", "left")
+            platform = "mac" if p["file"].endswith(".zip") else "ios"
+            if (got.get("ok") is not True or got.get("file") != p["file"] or got.get("state") not in states
+                    or not isinstance(got.get("went_out"), bool) or got.get("platform", platform) != platform):
+                raise NoAnswer(f"unexpected decision for {p['file']}")
+            got["platform"] = platform
+        elif status != 404 and not (passed and status == 409):
+            raise NoAnswer(f"the Cockpit answered {status} for {p['file']}")
+    except NoAnswer as e:
+        not_confirmed(st, name, app, build, p, "releasing" if passed else "refusing", e)
+        return
+    if passed and status == 404:
+        p["sent"] = False
+        say(f"{name}: {p['file']} is gone from the Cockpit; sending it again")
+        return
+    p["decided"] = True
     if passed:
+        offered = status == 200 and got.get("state") == "released"
+        if offered:
+            build["released"] = True
+        text = "released: its full test round passed" if offered else (
+            f"not released: {got.get('error') or 'its state there is ' + str(got.get('state'))}")
+        ledger(name, f"{p['file']} {text}")
+        say(f"{name}: {p['file']} {text}")
+    elif status == 200 and got["went_out"]:
+        build.setdefault("went_out", []).append(got)
+
+
+def finish(st, name, app, build):
+    if build["round"] == "passed":
         shaky, skipped = named(build, "flaky"), named(build, "skipped")
         fresh = [n for n in shaky + skipped if n not in app["told"]]
         app["told"] = shaky + skipped
@@ -511,7 +514,8 @@ def decide(st, name, app, build):
                 + ([f"Not run, to run later: {listed(skipped)}"] if skipped else [])))
     else:
         failed_notice(st, name, build)
-    done(app, build)
+    app["builds"].remove(build)
+    update_clock(app, build.get("released", False))
 
 
 def failed_notice(st, name, build):
@@ -522,6 +526,7 @@ def failed_notice(st, name, build):
         on = got.get("offered")
         number = on.get("build") if isinstance(on, dict) else None
         lines[0] = f"{short} failed its full test round after it was already out. The builds page no longer offers it."
+        lines.append(f"Previously offered: {got['file']}")
         if got.get("platform") == "mac":
             lines.append(f"The way back on a Mac that has it: scripts/mac-update.sh back {name}")
         elif type(number) in (int, str) and re.fullmatch(r"[0-9]+", str(number)):
@@ -607,10 +612,22 @@ def step(st):
         RESULT.unlink()
     for name, app in st["apps"].items():
         for build in list(app["builds"]):
-            if build["skipped"] or build["build"] != "built" or build["next"] > now():
+            if build["skipped"] or not build["packages"]:
                 continue
-            if send(st, name, app, build) and build["round"] in ("passed", "failed"):
-                decide(st, name, app, build)
+            if "next" in build:
+                due, tries = build.pop("next"), build.pop("tries")
+                waiting = [p for p in build["packages"] if not p["decided"]]
+                if waiting:
+                    min(waiting, key=lambda p: p["sent"]).update(next=due, tries=tries)
+            for p in build["packages"]:
+                if p["decided"] or p.get("next", 0) > now():
+                    continue
+                if not p["sent"]:
+                    send(st, name, app, build, p)
+                if p["sent"] and build["round"] in ("passed", "failed"):
+                    decide(st, name, app, build, p)
+            if all(p["decided"] for p in build["packages"]):
+                finish(st, name, app, build)
     supersede(st)
     if not busy:
         begin(st)
@@ -640,10 +657,10 @@ def main(argv):
             app = st["apps"].setdefault(name, {"builds": [], "seconds": 0, "told": [], "untested_since": None,
                                                "late_since": None, "late_told": False, "wait": None})
             app["repo"] = repo
-            app["builds"] = [b for b in app["builds"] if b["build"] == "built" or b["commit"] == commit]
+            app["builds"] = [b for b in app["builds"] if b["packages"] or b["commit"] == commit]
             if not find(app, commit):
                 app["builds"].append({"commit": commit, "queued": now(), "build": "building", "packages": [],
-                                      "round": None, "skipped": False, "not_before": 0, "next": 0, "tries": 0})
+                                      "round": None, "skipped": False, "not_before": 0})
                 for since in ("untested_since", "late_since"):
                     if app[since] is None:
                         app[since] = now()
@@ -656,13 +673,18 @@ def main(argv):
                     if code == "75":
                         return 75
                     raise ValueError("just ota named no package")
-                find(app, commit).update(build="built", packages=made, next=0, tries=0)
+                build = find(app, commit)
+                previous = {p["file"]: p for p in build["packages"]}
+                for p in made:
+                    if p["file"] not in previous or not previous[p["file"]]["sent"]:
+                        previous[p["file"]] = p
+                build.update(build="built", packages=list(previous.values()))
             except ValueError as e:
                 print(f"test-rounds: {e}", file=sys.stderr)
                 rc = 1
         elif verb == "failed":
             app = st["apps"][args[0]]
-            app["builds"] = [b for b in app["builds"] if b["commit"] != args[1]]
+            app["builds"] = [b for b in app["builds"] if b["commit"] != args[1] or b["packages"]]
             update_clock(app)
         else:
             step(st)
