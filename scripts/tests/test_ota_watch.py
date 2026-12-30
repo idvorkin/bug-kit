@@ -210,6 +210,15 @@ def waits(tmp_path):
     return Waits(tmp_path)
 
 
+def fake_transport(remote, down, sent, host="builds-host"):
+    return {
+        "scp": f'#!/bin/bash\necho scp >> "{sent}"\n[ ! -e "{down}" ] || exit 1\n'
+               f'src=${{@:$#-1:1}} dest=${{@:$#}}\n[ "${{dest%%:*}}" = "{host}" ] || exit 1\n'
+               f'cp "$src" "{remote}/${{dest#*:}}"\n',
+        "ssh": f'#!/bin/bash\n[ ! -e "{down}" ] || exit 255\ncd "{remote}"\n/bin/bash -c "${{@:$#}}"\n',
+    }
+
+
 class Waits:
     def __init__(self, tmp_path: Path):
         self.tmp = tmp_path
@@ -223,9 +232,7 @@ class Waits:
         self.sent = tmp_path / "sent.log"
         fakes = {
             "just": FAKE_JUST,
-            "scp": f'#!/bin/bash\necho scp >> "{self.sent}"\n[ ! -e "{self.down}" ] || exit 1\n'
-                   f'src=${{@:$#-1:1}} dest=${{@:$#}}\ncp "$src" "{self.remote}/${{dest#*:}}"\n',
-            "ssh": f'#!/bin/bash\n[ ! -e "{self.down}" ] || exit 255\ncd "{self.remote}"\n/bin/bash -c "${{@:$#}}"\n',
+            **fake_transport(self.remote, self.down, self.sent),
             "larry": f'#!/bin/bash\n[ "$1" = threads ] && echo probe >> "{self.sent}"\n'
                      f'[ ! -e "{self.down}" ] || exit 75\n[ "$1" = post ] || exit 0\n'
                      f'{{ echo "$*"; cat; }} >> "{self.sent}"\n'

@@ -185,8 +185,8 @@ waiting_send() {
   state_is "published $w_commit" "published ${w_commit:0:8} to $shown"
 }
 
-one() { # <checkout>
-  local repo name dir head when last wt rc since recipes
+discover() { # <checkout>
+  local repo name dir head when last wt since recipes
   local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
   repo=$(cd "$1" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null) || repo=""
   name=$(basename -- "${repo:-$1}") dir=$state/$name
@@ -234,15 +234,34 @@ one() { # <checkout>
   # Main exactly, nothing left over (ignored files, such as the derived data, stay and keep the build quick).
   git -C "$wt" checkout -q --detach -f "$head" && git -C "$wt" clean -fdq ||
     { state_is "checkout $head" "can't check out ${head:0:8}"; return; }
-  # A lane that stays busy is one state, however many passes try it.
-  [ "$(cat "$dir/said" 2>/dev/null)" = "busy $head" ] || state_is "publishing $head" "publishing ${head:0:8} ($dir/ota.log)"
   # Unknown recipes are a failure, not "no round": that would offer an untested build.
   recipes=$(cd "$wt" && just --summary 2>"$dir/ota.log") || { record_failed 1; return; }
   if [[ " $recipes " = *" test-release "* ]]; then
+    if ! rounds ready 2>"$dir/ota.log"; then
+      state_is "no-cockpit" "it has a test-release recipe, so its build must be held, and this machine can't: $(tail -1 "$dir/ota.log")"
+      return
+    fi
+    rounds queue "$name" "$repo" "$head" || return
+    modes+=(held)
+  else
+    modes+=(legacy)
+  fi
+  due+=( "$name" )
+  heads+=( "$head" )
+}
+
+one() { # <index in this pass>
+  local name=${due[$1]} head=${heads[$1]} dir wt rc
+  local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
+  dir=$state/$name wt=$state/$name/checkout
+  # A lane that stays busy is one state, however many passes try it.
+  [ "$(cat "$dir/said" 2>/dev/null)" = "busy $head" ] || state_is "publishing $head" "publishing ${head:0:8} ($dir/ota.log)"
+  if [ "${modes[$1]}" = held ]; then
     held
     return
   fi
-  build
+  waiting_read
+  build -u OTA_HOLD
   rc=$?
   if [ "$rc" = 75 ]; then
     waiting_note "$wt" "$head"
@@ -268,7 +287,7 @@ one() { # <checkout>
   fi
 }
 
-# These three use one()'s variables: main's commit is dealt with, so it isn't built again.
+# These use the current app's variables: main's commit is dealt with, so it isn't built again.
 record() { # <what became of it>
   echo "$head $1 $(now)" >"$dir/last"
   rm -f "$dir/unquiet"
@@ -280,11 +299,6 @@ record_failed() { # <exit code>
 }
 # The build of an app with a test round, and the round beside it.
 held() {
-  if ! rounds ready 2>"$dir/ota.log"; then
-    state_is "no-cockpit" "it has a test-release recipe, so its build must be held, and this machine can't: $(tail -1 "$dir/ota.log")"
-    return
-  fi
-  rounds queue "$name" "$repo" "$head"
   # An ota-build.sh from before OTA_HOLD would publish by itself. That host can't exist (RFC 2606), so its copy fails
   # and it names the finished package, as for any upload that failed.
   build -u OTA_SEND_THREAD OTA_HOLD=1 OTA_HOST=held.invalid OTA_DIR=held
@@ -303,8 +317,13 @@ held() {
 }
 
 while true; do
-  for r in "${repos[@]}"; do one "$r"; done
+  due=() heads=() modes=()
+  for r in "${repos[@]}"; do discover "$r"; done
   rounds step
+  for ((i=0; i<${#due[@]}; i++)); do
+    one "$i"
+    rounds step
+  done
   [ "$once" = 1 ] && exit 0
   sleep "$poll"
 done

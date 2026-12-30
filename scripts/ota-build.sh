@@ -83,7 +83,7 @@ log=${OTA_UPLOAD_LOG:-$HOME/tmp/agent/notes/ota-uploads.log}
 . "$kit/signing-locks.sh"
 
 hold=${OTA_HOLD:-}
-if [ -n "$hold" ]; then
+if [ "$hold" = 1 ]; then
   send_thread=""
 elif [ -n "$send_thread" ]; then
   command -v larry >/dev/null || { echo "ota-build: --send-thread needs larry on the PATH" >&2; exit 69; }
@@ -212,7 +212,7 @@ fi
 full_sum=$(ota_sha256 "$ipa") && [ -n "$full_sum" ] || exit 1
 sum=${full_sum:0:16}
 check_checkout
-if [ -n "$hold" ]; then
+if [ "$hold" = 1 ]; then
   echo "ota-package: $file at $ipa"
   echo "ota-build: $file is built and not sent (build $count, sha256 $sum; archive $((t1 - t0)) s, export $((t2 - t1)) s)"
   exit 0

@@ -11,7 +11,7 @@ running round is never restarted by a merge, and goes on when the watcher stops;
 
 ota-watch.sh calls these; only `step` is for a person, to see what waits:
   test-rounds.py ready                          0 when this machine's Cockpit address and token are here
-  test-rounds.py queue <app> <repo> <commit>    its build starts now, and so may its round
+  test-rounds.py queue <app> <repo> <commit>    record a build for the next step
   test-rounds.py built <app> <commit> <worktree> <log> <exit of just ota>
                                                 0: packages found in the log; 75: a busy lane, nothing built; 1: neither
   test-rounds.py failed <app> <commit>          its build failed
@@ -139,6 +139,8 @@ def call(method, path, body=None, package=None):
         got = None
     if status in (401, 403):
         raise Unwelcome(f"the Cockpit refused this machine's token ({status}): it needs a new one")
+    if status == 404 or (status == 409 and path == "/builds/release"):
+        return status, got if isinstance(got, dict) else {}
     if not isinstance(got, dict) or status >= 500 or 300 <= status < 400 or status in (408, 429):
         raise NoAnswer(f"the Cockpit answered {status}")
     return status, got
@@ -180,13 +182,18 @@ def find(app, commit):
     return next((b for b in app["builds"] if b["commit"] == commit), None)
 
 
-def done(app, build):
-    app["builds"].remove(build)
+def update_clock(app, released=False):
     waiting = [b["queued"] for b in app["builds"] if not b["round"] and not b["skipped"]]
     app["late_since"] = min(waiting, default=None)
     app["late_told"] = False
-    if build["round"] == "passed":
-        app["untested_since"] = min(waiting, default=None)
+    outstanding = waiting + [b["queued"] for b in app["builds"] if b["round"] in ("running", "passed")]
+    if released or not outstanding:
+        app["untested_since"] = min(outstanding, default=None)
+
+
+def done(app, build):
+    app["builds"].remove(build)
+    update_clock(app, build.get("released", False))
 
 
 def pending(app):
@@ -256,19 +263,33 @@ def free(path):
         return None
 
 
+def stop_group(recipe):
+    with contextlib.suppress(ProcessLookupError):
+        for sign in (signal.SIGTERM, signal.SIGKILL):
+            os.killpg(recipe.pid, sign)
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                recipe.poll()
+                os.killpg(recipe.pid, 0)
+                time.sleep(0.05)
+
+
 def run_round(name, repo, commit, overdue):
     """The round's own process. It holds both locks through descriptors it was started with, so the round counts as
     running until it ends, whatever becomes of the watcher."""
     folder = STATE / name
     checkout, log, notes = folder / "round-checkout", folder / f"round-{commit[:8]}.log", folder / "round-notes"
     recipe = None
+    stopping = False
     started = time.time()
 
     def stop(*_):
+        nonlocal stopping
+        stopping = True
         if recipe:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(recipe.pid, signal.SIGTERM)
-        os._exit(1)
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            stop_group(recipe)
+            os._exit(1)
 
     signal.signal(signal.SIGTERM, stop)
     notes.write_text("")
@@ -290,18 +311,21 @@ def run_round(name, repo, commit, overdue):
             env.update(TEST_RELEASE_NOTES=str(notes), TEST_RELEASE_OVERDUE=overdue)
             limit, why = seconds("OTA_ROUND_TIMEOUT", 21600), ""
             try:
+                if stopping:
+                    return
                 recipe = subprocess.Popen(["just", "test-release"], cwd=checkout, env=env, stdin=subprocess.DEVNULL,
                                           stdout=out, stderr=out, start_new_session=True)
+                if stopping:
+                    stop()
                 rc = recipe.wait(limit)
+                stop_group(recipe)
             except subprocess.TimeoutExpired:
                 rc, why = 124, f"did not finish within {limit} s"
-                for sign, wait in ((signal.SIGTERM, 20), (signal.SIGKILL, 20)):
-                    with contextlib.suppress(ProcessLookupError):
-                        os.killpg(recipe.pid, sign)
-                    with contextlib.suppress(subprocess.TimeoutExpired):
-                        recipe.wait(wait)
+                stop_group(recipe)
             except OSError as e:
                 rc, why = BUSY, f"just can't be started ({e})"
+    if stopping:
+        return
     write_json(RESULT, {"app": name, "commit": commit, "rc": rc, "why": why, "seconds": int(time.time() - started),
                         "notes": notes.read_text(errors="replace").splitlines()})
 
@@ -355,14 +379,13 @@ def collect(st):
     st["running"] = None
     try:
         result = json.loads(RESULT.read_text())
-        RESULT.unlink()
     except FileNotFoundError:
         result = {}
     name, short = running["app"], running["commit"][:8]
     if not build:
         say(f"{name}: the round of {short} is over; there is no build of it to release")
         return False
-    if result.get("commit") != build["commit"]:
+    if result.get("app") != name or result.get("commit") != build["commit"]:
         build["round"] = None
         say(f"{name}: the round of {short} was cut off; it starts again, on the newest build")
         return False
@@ -412,20 +435,22 @@ def send(st, name, app, build):
             say(f"{name}: the package of {build['commit'][:8]} is missing or changed; it is not sent")
             return False
         p["tried"] = True
+        write_json(FILE, st)
         try:
             status, got = call("PUT", f"/builds/{p['file']}", package=p["path"])
+            states = ("held",) if status == 201 else ("held", "hotfix", "released", "failed", "left")
+            if (status not in (200, 201) or got.get("ok") is not True or got.get("file") != p["file"]
+                    or got.get("state") not in states):
+                raise NoAnswer(f"the Cockpit answered {status} for {p['file']}")
         except NoAnswer as e:
             not_confirmed(st, name, app, build, "sending", e)
             return False
-        if status not in (200, 201):
-            notice(st, name, build, "not-taken",
-                   f"the Cockpit did not take the build {p['file']}: {got.get('error') or status}. It is not offered.")
-            done(app, build)
-            return False
         p["sent"] = True
-        ledger(name, f"{p['file']} -> the Cockpit, held until its test round passes (sha256 {p['sha256'][:16]})")
-        say(f"{name}: {p['file']} is at the Cockpit, held")
-    build["tries"] = 0
+        if got["state"] == "hotfix":
+            build["hotfix"] = True
+        ledger(name, f"{p['file']} -> the Cockpit, {got['state']} (sha256 {p['sha256'][:16]})")
+        say(f"{name}: {p['file']} is at the Cockpit, {got['state']}")
+        build["tries"] = 0
     return True
 
 
@@ -440,8 +465,7 @@ def decide(st, name, app, build):
     """Release or refuse the build whose round ended."""
     passed = build["round"] == "passed"
     for p in build["packages"]:
-        # A package nobody tried to send can't be there. One whose sending was not confirmed may be.
-        if p["decided"] or not (p["sent"] or p["tried"]):
+        if p["decided"]:
             continue
         body = {"file": p["file"]}
         if not passed:
@@ -449,6 +473,15 @@ def decide(st, name, app, build):
             body["why"] = why[:500]
         try:
             status, got = call("POST", "/builds/" + ("release" if passed else "refuse"), body)
+            if status == 200:
+                states = ("released", "left") if passed else ("failed", "left")
+                platform = "mac" if p["file"].endswith(".zip") else "ios"
+                if (got.get("ok") is not True or got.get("file") != p["file"] or got.get("state") not in states
+                        or not isinstance(got.get("went_out"), bool) or got.get("platform", platform) != platform):
+                    raise NoAnswer(f"unexpected decision for {p['file']}")
+                got["platform"] = platform
+            elif status != 404 and not (passed and status == 409):
+                raise NoAnswer(f"the Cockpit answered {status} for {p['file']}")
         except NoAnswer as e:
             not_confirmed(st, name, app, build, "releasing" if passed else "refusing", e)
             return
@@ -459,11 +492,13 @@ def decide(st, name, app, build):
         p["decided"] = True
         if passed:
             offered = status == 200 and got.get("state") == "released"
+            if offered:
+                build["released"] = True
             text = "released: its full test round passed" if offered else (
                 f"not released: {got.get('error') or 'its state there is ' + str(got.get('state'))}")
             ledger(name, f"{p['file']} {text}")
             say(f"{name}: {p['file']} {text}")
-        elif status == 200 and got.get("went_out"):
+        elif status == 200 and got["went_out"]:
             build.setdefault("went_out", []).append(got)
     if passed:
         shaky, skipped = named(build, "flaky"), named(build, "skipped")
@@ -485,14 +520,15 @@ def failed_notice(st, name, build):
     lines = [f"{short} failed its full test round and is not offered."]
     for got in build.get("went_out", []):
         on = got.get("offered")
+        number = on.get("build") if isinstance(on, dict) else None
         lines[0] = f"{short} failed its full test round after it was already out. The builds page no longer offers it."
         if got.get("platform") == "mac":
             lines.append(f"The way back on a Mac that has it: scripts/mac-update.sh back {name}")
-        elif on:
-            lines.append(f"The way back on an iPhone or iPad that has it: install build {on['build']} from the builds "
+        elif type(number) in (int, str) and re.fullmatch(r"[0-9]+", str(number)):
+            lines.append(f"The way back on an iPhone or iPad that has it: install build {number} from the builds "
                          "page over it. Do not delete the app.")
         else:
-            lines.append("There is no earlier build on the builds page to go back to.")
+            lines.append("The builds page has the way back. Do not delete the app.")
     lines.append(f"What failed: {tests}" if tests else
                  f"The round {build['why']}." if build["why"] else f"test-release ended with {build['rc']}.")
     lines.append(f"Log: {STATE / name}/round-{short}.log")
@@ -508,19 +544,23 @@ def supersede(st):
             if not b["round"] and not b["skipped"] and not b.get("hotfix"):
                 b["skipped"] = True
                 st["asked"] = 0
-        app["builds"] = [b for b in app["builds"] if not b["skipped"] or now() - b["queued"] < FORGET]
-        out += [b for b in app["builds"] if b["skipped"] and any(p["sent"] for p in b["packages"])]
+        out += [b for b in app["builds"] if not b["round"] and any(p["tried"] or p["sent"] for p in b["packages"])]
     if not out or now() - st["asked"] < ASK_EVERY:
         return
+    st["asked"] = now()
     try:
-        _, got = call("GET", "/builds/state.json")
+        status, got = call("GET", "/builds/state.json")
     except NoAnswer:
         return
-    st["asked"] = now()
-    hot = {row.get("file") for row in got.get("builds", []) if row.get("state") == "hotfix"}
+    if status != 200 or not isinstance(got.get("builds"), list):
+        return
+    hot = {row["file"] for row in got["builds"] if isinstance(row, dict) and row.get("state") == "hotfix"
+           and isinstance(row.get("file"), str)}
     for b in out:
         if any(p["file"] in hot for p in b["packages"]):
             b.update(skipped=False, hotfix=True)
+    for app in st["apps"].values():
+        app["builds"] = [b for b in app["builds"] if not b["skipped"] or now() - b["queued"] < FORGET]
 
 
 def begin(st):
@@ -562,11 +602,14 @@ def post(st):
 
 def step(st):
     busy = collect(st)
+    if not busy and RESULT.exists():
+        write_json(FILE, st)
+        RESULT.unlink()
     for name, app in st["apps"].items():
         for build in list(app["builds"]):
             if build["skipped"] or build["build"] != "built" or build["next"] > now():
                 continue
-            if build["round"] == "failed" or (send(st, name, app, build) and build["round"] == "passed"):
+            if send(st, name, app, build) and build["round"] in ("passed", "failed"):
                 decide(st, name, app, build)
     supersede(st)
     if not busy:
@@ -602,7 +645,8 @@ def main(argv):
                 app["builds"].append({"commit": commit, "queued": now(), "build": "building", "packages": [],
                                       "round": None, "skipped": False, "not_before": 0, "next": 0, "tries": 0})
                 for since in ("untested_since", "late_since"):
-                    app[since] = app[since] or now()
+                    if app[since] is None:
+                        app[since] = now()
         elif verb == "built":
             name, commit, worktree, log, code = args
             app = st["apps"][name]
@@ -619,8 +663,9 @@ def main(argv):
         elif verb == "failed":
             app = st["apps"][args[0]]
             app["builds"] = [b for b in app["builds"] if b["commit"] != args[1]]
-            app["late_since"] = min((b["queued"] for b in pending(app)), default=None)
-        step(st)
+            update_clock(app)
+        else:
+            step(st)
     return rc
 
 

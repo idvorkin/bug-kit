@@ -516,16 +516,25 @@ def test_ota_build_sends_to_a_thread_without_ssh(tmp_path, on_main):
 
 
 @needs_mac
-def test_ota_build_sends_nothing_when_its_build_is_to_be_held(tmp_path):
+@pytest.mark.parametrize("hold", ["1", "0", "false", "other"])
+def test_ota_build_sends_nothing_when_its_build_is_to_be_held(tmp_path, hold):
     # Story 108: a build with a test round is never on offer before it passed.
     repo, builds, env, _ = ota_setup(tmp_path)
-    env.update(OTA_HOLD="1", OTA_SEND_THREAD="t-9")
+    posts = tmp_path / "posts"
+    larry = tmp_path / "bin/larry"
+    larry.write_text(f'#!/bin/bash\n[ "$1" != post ] || echo "$*" >> "{posts}"\n')
+    larry.chmod(0o755)
+    env.update(OTA_HOLD=hold, OTA_SEND_THREAD="t-9")
     out = ota(repo, env)
     assert out.returncode == 0, out.stdout + out.stderr
+    assert list(builds.iterdir()) == []
+    if hold != "1":
+        assert "--attach" in posts.read_text()
+        return
+    assert not posts.exists()
     [line] = [line for line in out.stdout.splitlines() if line.startswith("ota-package: ")]
     file, package = line.removeprefix("ota-package: ").split(" at ", 1)
     assert file == f"demo-{git(repo, 'rev-parse', 'HEAD')[:8]}.ipa" and (repo / package).is_file()
-    assert list(builds.iterdir()) == []
 
 
 @needs_mac

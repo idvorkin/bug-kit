@@ -260,7 +260,8 @@ lanes with branch work can take them first.
 
 **Which round runs:** one at a time over all apps and watchers (`~/tmp/agent/locks/test-release.lock`), and only while
 the Mac's load is under `OTA_WATCH_MAX_LOAD`. A hotfix that is already out goes first, then an app that is overdue, then
-the shortest by its last run. A round takes the app's newest build; older ones that had none stay held. A merge never
+the shortest by its last run. The watcher queues the due heads of all its apps before choosing a round for that pass.
+A round takes the app's newest build; older ones that had none stay held. A merge never
 restarts a running round, and a build that passed is released even when main has moved. If builds wait 3 hours
 (`OTA_ROUND_LATE`), one notice says why.
 
