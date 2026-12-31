@@ -98,6 +98,8 @@ a provisioning build while locked.
 
 ## Signing on a locked Mac with a key
 
+What else a locked Mac, iPhone or iPad can do: [the shared reference](https://github.com/idvorkin/chop-conventions/blob/main/skills/ios-codev/locked-mac.md). This section is how BugKit's guard signs there.
+
 The locked-screen failure (#53) is Xcode's read of its Apple ID from the data-protection keychain. A build that
 authenticates with an **App Store Connect API key** instead never makes that read, so the guard lets it start
 on a locked Mac. **Proved 2026-12-01:** with the screen locked, a keyed
