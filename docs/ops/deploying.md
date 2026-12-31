@@ -200,7 +200,21 @@ Story 038. One watcher publishes every app's main after its merges, outside the 
 
 ```sh
 scripts/ota-watch.sh --thread <cockpit thread> ~/gits/example-app ~/gits/other-app …   # foreground
+scripts/ota-watch.sh install --thread <cockpit thread> ~/gits/example-app …              # from now on, at each login
+scripts/ota-watch.sh uninstall
 ```
+
+Run `install` from the main checkout to start the [background watcher](README.md#background-jobs). Set the watcher,
+test round and delivery options when you install. The job saves only the environment variables listed in the
+`install` block of [ota-watch.sh](../../scripts/ota-watch.sh). For example, to choose a state directory with spaces in its name:
+
+```sh
+OTA_WATCH_STATE="$HOME/Build State" scripts/ota-watch.sh install ~/gits/example-app
+```
+
+For `--thread` or `--send-thread`, put `larry` on the watcher's launch PATH, for example in `~/.local/bin`.
+Run `install` again between builds to change the settings, apps or threads. It restarts the watcher and interrupts
+any build in progress. The launch log is `~/tmp/agent/ota-watch/launchd.log`.
 
 Each pass (every `OTA_WATCH_POLL`, 60 s) fetches each app's `origin/main`. Once main has been unchanged for
 `OTA_WATCH_QUIET` (600 s, so a merge batch is one build), or has kept moving for 30 minutes, and
@@ -328,11 +342,13 @@ has another bundle id.
 ```sh
 scripts/mac-update.sh check                  # preview the update without changing apps
 scripts/mac-update.sh run                    # check and update all listed apps once
-scripts/mac-update.sh schedule               # every 5 minutes from now on, with launchd
+scripts/mac-update.sh schedule               # every 5 minutes from now on
 scripts/mac-update.sh back example-app       # the version before; again returns to the newer one
 scripts/mac-update.sh install example-app Build/…/Example.app   # a build made here, or an app's first install
 scripts/mac-update.sh unschedule
 ```
+
+Both updaters use [background jobs](README.md#background-jobs) for scheduling.
 
 - **What it takes:** from the Cockpit's `/builds/index.json?bundle=…&platform=mac`, the highest clean build of main that is
   `released`, or a `hotfix`, which it marks so that the app says "not fully tested". Only when its number is higher than
@@ -367,7 +383,7 @@ reach. In `~/.config/bug-kit/apps.json`, `cockpit` at the top is the Cockpit's h
 ```sh
 scripts/bugkit-device-update.py check          # fetch the packages and say what it would install; installs nothing
 scripts/bugkit-device-update.py run            # one pass over the listed apps and the devices
-scripts/bugkit-device-update.py schedule       # every 5 minutes from now on, with launchd
+scripts/bugkit-device-update.py schedule       # every 5 minutes from now on
 scripts/bugkit-device-update.py unschedule
 ```
 

@@ -24,6 +24,8 @@ import fcntl
 import hashlib
 import json
 import os
+import plistlib
+import pwd
 import re
 import shutil
 import subprocess
@@ -43,6 +45,7 @@ STATE = HOME / "tmp" / "agent" / "bugs"
 LOG = STATE / "listener.log"
 SEEN = STATE / "seen.json"
 INBOX = STATE / "inbox.jsonl"
+LABEL = f"com.{pwd.getpwuid(os.getuid()).pw_name}.bug-listener"  # its background item
 # One poll at a time (bug-s5l): each poll loads seen.json once and replaces it at the end, so two at once file one
 # report twice. `--once` waits this long for a poll in flight; the always-on loop skips its tick instead.
 LOCK_WAIT_SECONDS = 600
@@ -1679,6 +1682,47 @@ def usage(ctx: typer.Context, config: Optional[Path] = typer.Option(None, "--con
                 print(f"  {label}: " + ", ".join(f"{name} {n}" for name, n in result[label]))
 
 
+def background_item(*args: str, job: bytes = b"") -> None:
+    """scripts/background-item.sh, which says itself what went wrong."""
+    script = Path(__file__).resolve().parents[1] / "scripts" / "background-item.sh"
+    code = subprocess.run([str(script), *args], input=job).returncode
+    if code:
+        raise typer.Exit(code)
+
+
+@app.command()
+def install(ctx: typer.Context, config: Optional[Path] = typer.Option(None, "--config"),
+            interval: Optional[int] = typer.Option(None, "--interval", min=1,
+                                                   help="Seconds between polls (config: 300).")) -> None:
+    """Keep the listener running from now on and at each login, as BugKit Bug Listener. Restarts one that runs."""
+    script = Path(__file__).resolve()
+    if (script.parents[1] / ".git").is_file():
+        print("ERROR: this is a worktree, which may go away; install from the main checkout")
+        raise typer.Exit(2)
+    path = Path(os.path.abspath((config or ctx.obj["config"]).expanduser()))
+    every = interval or ctx.obj["interval"]
+    try:
+        load_config(path)
+    except (OSError, ValueError, TypeError) as e:
+        print(f"ERROR: {e}")
+        raise typer.Exit(2)
+    background_item("check")
+    STATE.mkdir(parents=True, exist_ok=True)
+    background_item("install", "BugKit Bug Listener", job=plistlib.dumps({
+        "Label": LABEL,
+        "ProgramArguments": [str(script), "--config", str(path), *(["--interval", str(every)] if every else [])],
+        "EnvironmentVariables": {"PATH": f"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{HOME}/.local/bin"},
+        "RunAtLoad": True, "KeepAlive": True,
+        "StandardOutPath": str(STATE / "launchd.out"), "StandardErrorPath": str(STATE / "launchd.err")}))
+    print(f"Installed as BugKit Bug Listener; its log is {LOG}")
+
+
+@app.command()
+def uninstall() -> None:
+    """Stop the installed listener and remove it from this Mac's login items."""
+    background_item("uninstall", LABEL)
+
+
 @app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
@@ -1689,7 +1733,10 @@ def main(
     config: Path = typer.Option(CONFIG, "--config", help="The apps file."),
 ) -> None:
     global DRY
-    ctx.obj = {"config": config}
+    if ctx.invoked_subcommand in ("install", "uninstall") and (once or dry_run or backfill):
+        print("ERROR: --once, --dry-run and --backfill are for a poll only")
+        raise typer.Exit(2)
+    ctx.obj = {"config": config, "interval": interval}
     if ctx.invoked_subcommand is not None:
         return
     DRY = dry_run

@@ -4,7 +4,7 @@
   bugkit-device-update.py run                  for every listed app and device: ask the Cockpit, and install a newer released
                                                build or hotfix. An app that is on screen or busy waits for a later pass
   bugkit-device-update.py check                say what `run` would do; fetches the package to look into it, installs nothing
-  bugkit-device-update.py schedule [minutes]   `run` every so many minutes (5) with launchd, from now on
+  bugkit-device-update.py schedule [minutes]   `run` every so many minutes (5) with launchd, from now on, as BugKit Device Updater
   bugkit-device-update.py unschedule           stop that
 
 An app is listed by `"auto_install": true` in its entry of ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG), and "cockpit" at
@@ -46,7 +46,7 @@ CONFIG = Path(os.environ.get("BUG_KIT_CONFIG") or HOME / ".config/bug-kit/apps.j
 FOLDER = HOME / "Library/Application Support/BugKit device updates"
 LOCKS = HOME / "tmp/agent/locks"  # deploy-all.sh and the apps' install recipes hold the same ones
 LABEL = "com.bugkit.device-update"
-PLIST = HOME / f"Library/LaunchAgents/{LABEL}.plist"
+BACKGROUND_ITEM = Path(__file__).resolve().parent / "background-item.sh"
 LOG = HOME / "Library/Logs/bugkit-device-update.log"
 STATE_FILE = "Library/Application Support/BugKit/running.json"  # BugKitRunningState.path
 CALL_LIMIT = 60
@@ -457,22 +457,20 @@ def schedule(minutes):
     if (script.parents[1] / ".git").is_file():
         raise Stop("this is a worktree, which may go away; schedule it from the main checkout", 64)
     config()
-    for path in (PLIST, LOG):
-        path.parent.mkdir(parents=True, exist_ok=True)
-    # The script itself is the program, so macOS shows its name in Login Items, not python3's.
-    PLIST.write_bytes(plistlib.dumps({
+    if subprocess.run([str(BACKGROUND_ITEM), "check"]).returncode != 0:
+        raise Stop("the schedule wasn't set up", 74)
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    job = plistlib.dumps({
         "Label": LABEL, "ProgramArguments": [str(script), "run"], "StartInterval": int(minutes) * 60, "RunAtLoad": True,
-        "ProcessType": "Background", "StandardOutPath": str(LOG), "StandardErrorPath": str(LOG)}))
-    domain = f"gui/{os.getuid()}"
-    subprocess.run(["launchctl", "bootout", f"{domain}/{LABEL}"], stderr=subprocess.DEVNULL)
-    if subprocess.run(["launchctl", "bootstrap", domain, str(PLIST)]).returncode != 0:
-        raise Stop("launchd didn't take the schedule", 74)
+        "ProcessType": "Background", "StandardOutPath": str(LOG), "StandardErrorPath": str(LOG)})
+    if subprocess.run([str(BACKGROUND_ITEM), "install", "BugKit Device Updater"], input=job).returncode != 0:
+        raise Stop("the schedule wasn't set up", 74)
     print(f"bugkit-device-update: every {minutes} minutes from now on; its log is {LOG}")
 
 
 def unschedule():
-    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], stderr=subprocess.DEVNULL)
-    PLIST.unlink(missing_ok=True)
+    if subprocess.run([str(BACKGROUND_ITEM), "uninstall", LABEL]).returncode != 0:
+        raise Stop("the schedule wasn't removed", 74)
     print("bugkit-device-update: no longer scheduled")
 
 

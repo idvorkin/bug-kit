@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from background_items import BackgroundItems  # noqa: E402
 from local_server import LocalServer  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -558,14 +559,13 @@ def test_check_only_says_without_creating_a_shelf_or_taking_the_lock(mac):
     assert not list(mac.shelf.iterdir())
 
 
-def test_schedule_runs_the_signed_program_itself(tmp_path):
-    """launchctl, codesign and xcrun are stand-ins: nothing is scheduled or signed on this Mac."""
+def test_schedule_runs_the_signed_program_itself_as_bugkit_app_updater(tmp_path):
+    """The name is Igor's ask of 2026-12-31 (test_background_items.py). codesign, xcrun and the background-item tool are
+    stand-ins: nothing is scheduled or signed on this Mac."""
     bin_dir, home = tmp_path / "bin", tmp_path / "home"
     bin_dir.mkdir()
-    home.mkdir()
-    calls = tmp_path / "calls"
-    for tool in ("launchctl", "codesign"):
-        (bin_dir / tool).write_text(f'#!/bin/bash\necho "{tool} $*" >>"{calls}"\n')
+    items = BackgroundItems(home)
+    (bin_dir / "codesign").write_text("#!/bin/bash\n")
     (bin_dir / "xcrun").write_text('#!/bin/bash\nfor a; do last=$a; done\necho built >"$last"\n')
     for tool in bin_dir.iterdir():
         tool.chmod(0o755)
@@ -573,25 +573,23 @@ def test_schedule_runs_the_signed_program_itself(tmp_path):
     run = functools.partial(subprocess.run, capture_output=True, text=True, env=env, timeout=30)
     out = run(["/bin/bash", str(SCRIPT), "schedule", "7"])
     assert out.returncode == 0, out.stderr
-    agent = home / "Library/LaunchAgents/com.bugkit.mac-update.plist"
-    plist = plistlib.loads(agent.read_bytes())
+    plist = items.job("BugKit App Updater")
     helper = home / "Library/Application Support/BugKit Mac updates/bugkit-mac-update"
     assert plist["ProgramArguments"] == [str(helper), "run"] and helper.exists()
-    assert plist["StartInterval"] == 420
-    assert f"launchctl bootstrap gui/{os.getuid()} {agent}" in calls.read_text()
+    assert plist["Label"] == "com.bugkit.mac-update" and plist["StartInterval"] == 420
     assert run(["/bin/bash", str(SCRIPT), "unschedule"]).returncode == 0
-    assert not agent.exists()
+    assert items.removed() == ["com.bugkit.mac-update"]
 
 
 def test_two_runs_build_the_helper_one_after_the_other_beside_a_signing_build(tmp_path):
     """"Test it, then remove the lock" (Igor, 2026-12-30): signing the helper waits for no other app's signing build, only
-    for a run that builds the same file. launchctl, codesign and xcrun are stand-ins, as above."""
+    for a run that builds the same file. codesign, xcrun and the background-item tool are stand-ins, as above."""
     bin_dir, home = tmp_path / "bin", tmp_path / "home"
     bin_dir.mkdir()
     (home / "tmp/agent/locks").mkdir(parents=True)
+    BackgroundItems(home)
     log, queued = tmp_path / "log", tmp_path / "queued"
     queued.mkdir()
-    (bin_dir / "launchctl").write_text("#!/bin/bash\n")
     (bin_dir / "codesign").write_text(f'#!/bin/bash\n[ "$1" = --verify ] || echo signed >>"{log}"\n')
     # The first compile goes on once both runs have asked for the folder's lock.
     (bin_dir / "xcrun").write_text(f'#!/bin/bash\nfor a; do last=$a; done\necho compiling >>"{log}"\n'
