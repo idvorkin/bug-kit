@@ -709,7 +709,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** a round that went on without the watcher counts; one that was cut off starts again, and the package isn't built again
 
 - **Scenario:** A busy Mac
-- **Given:** the load is at its limit, or the recipe finds no room (75)
+- **Given:** processor use reaches the [limit for a round](../ops/deploying.md#tested-before-it-is-offered-test-release), or the recipe finds no room (75)
 - **Then:** the build stays held and the round is tried again; after 3 hours one notice says why it waits
 
 - **Scenario:** A shaky test
@@ -774,7 +774,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Summary:** Every app's main is published to the Cockpit after its merges, so an installed build can offer it
 - **From:** every app publishes each merge, never slowing a merge; bead bug-kkt
 - **Status:**
-  - `scripts/ota-watch.sh`: polls each app's origin/main, waits for main to be quiet (at most 30 minutes, since 2026-12-30), builds it with the app's `just ota` in a worktree of its own, one app at a time and only under a load limit. Verified on the host by `scripts/tests/test_ota_watch.py` (quiet wait, the worktree, no rebuild, a failure kept until main moves, a busy lane retried, one watcher). Still to do: running it on the Mac for every app.
+  - `scripts/ota-watch.sh`: polls each app's origin/main, waits for main to be quiet (at most 30 minutes, since 2026-12-30), builds it with the app's `just ota` in a worktree of its own, one app at a time and only under a limit for processor use. Verified on the host by `scripts/tests/test_ota_watch.py` (quiet wait, the worktree, no rebuild, a failure kept until main moves, a busy lane retried, one watcher). Still to do: running it on the Mac for every app.
   - [Upload retries and Cockpit delivery](../ops/deploying.md#every-merge-on-builds-ota-watchsh) were verified on the host by `scripts/tests/test_ota_watch.py` with stand-ins for `just`, `ssh`, `scp` and `larry`, one of them running the real `ota-build.sh` under the watcher. Not yet run against a real Cockpit.
 
 #### Use Case:
@@ -793,7 +793,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** after 30 minutes the watcher builds the newest commit anyway
 
 - **Scenario:** Not during a merge, not on a busy Mac
-- **Given:** main moved less than the quiet time ago, or the Mac's 5-minute load is at the limit (60)
+- **Given:** main moved less than the quiet time ago, or processor use reaches the [build limit](../ops/deploying.md#every-merge-on-builds-ota-watchsh)
 - **Then:** it waits for a later pass; merges themselves never run it
 
 - **Scenario:** Main moves while another app is built
@@ -823,7 +823,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** Main moves while a package waits
 - **Given:** a finished package waiting to be sent
 - **When:** the app's main is another commit
-- **Then:** the waiting package is never sent, and the new commit is built by the usual rules (quiet time, load)
+- **Then:** the waiting package is never sent, and the new commit is built by the [usual rules](../ops/deploying.md#every-merge-on-builds-ota-watchsh)
 
 - **Scenario:** The waiting package is gone or damaged
 - **Given:** a waiting package that is missing or fails its checksum when it is due

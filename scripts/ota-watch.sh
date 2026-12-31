@@ -4,7 +4,8 @@
 # a merge is never slowed by it. Per app it polls origin/main, waits until main has been quiet for a while (a merge
 # batch is one build), checks main out into its own worktree (never the person's checkout), and runs the app's
 # `just ota` there (bug-kit's ota-build.sh, signed with the App Store Connect key). Apps build one after another,
-# each from its main as it is at its turn, and only while the Mac's 5-minute load is under OTA_WATCH_MAX_LOAD.
+# each from its main as it is at its turn, and only while the Mac's processor is less than OTA_WATCH_MAX_CPU
+# percent busy.
 #
 # An app whose justfile has a `test-release` recipe, its full test round, is offered only what passed it (story 108):
 # its build goes to the Cockpit held, the round runs beside the build, and its end releases or refuses it. That is
@@ -19,7 +20,8 @@
 #                  Not for an app with a test round: its packages go straight to the Cockpit
 #
 # Environment: OTA_WATCH_POLL (seconds between passes, 60), OTA_WATCH_QUIET (seconds main must be unchanged before
-# building, 600; it waits for that 30 minutes at most), OTA_WATCH_MAX_LOAD (60),
+# building, 600; it waits for that 30 minutes at most), OTA_WATCH_MAX_CPU (90) and OTA_ROUND_MAX_CPU
+# (85: some of a round's tests measure time), the percent of all cores in use from which no build and no round starts,
 # OTA_WATCH_STATE (~/tmp/agent/ota-watch: per app, the last built or failed commit and the worktree), OTA_WATCH_NOW
 # (seconds since the epoch, tests only); for the test rounds, test-rounds.py --help.
 #
@@ -48,7 +50,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ ${#repos[@]} -gt 0 ] || { echo "ota-watch: name at least one app checkout (--help)" >&2; exit 64; }
-poll=${OTA_WATCH_POLL:-60} quiet=${OTA_WATCH_QUIET:-600} quiet_max=1800 max_load=${OTA_WATCH_MAX_LOAD:-60}
+poll=${OTA_WATCH_POLL:-60} quiet=${OTA_WATCH_QUIET:-600} quiet_max=1800
 state=${OTA_WATCH_STATE:-$HOME/tmp/agent/ota-watch}
 log=${OTA_UPLOAD_LOG:-$HOME/tmp/agent/notes/ota-uploads.log}
 if [ -n "$send_thread" ]; then
@@ -56,7 +58,7 @@ if [ -n "$send_thread" ]; then
   export OTA_SEND_THREAD=$send_thread
 fi
 mkdir -p "$state" || exit 1
-export OTA_WATCH_STATE=$state OTA_WATCH_MAX_LOAD=$max_load OTA_WATCH_THREAD=$thread
+export OTA_WATCH_STATE=$state OTA_WATCH_THREAD=$thread
 
 if [ -z "${OTA_WATCH_LOCKED:-}" ]; then
   OTA_WATCH_LOCKED=1 lockf -k -t 0 "$state/watch.lock" /bin/bash "$0" "${args[@]}"
@@ -67,13 +69,15 @@ fi
 
 now() { echo "${OTA_WATCH_NOW:-$(date +%s)}"; }
 say() { echo "ota-watch $(date '+%H:%M:%S'): $*"; }
-load5() { sysctl -n vm.loadavg 2>/dev/null | awk '{print int($3)}' || echo 0; }
 post() {
   [ -n "$thread" ] || return 0
   printf '%s\n' "$2" | larry post --thread "$thread" --id "$1" >/dev/null 2>&1 || say "the post $1 failed"
 }
 
 rounds() { python3 "$kit/test-rounds.py" "$@"; }
+
+[ -z "${OTA_WATCH_MAX_LOAD:-}" ] ||
+  say "OTA_WATCH_MAX_LOAD is no longer read: it was a load average. Set OTA_WATCH_MAX_CPU and OTA_ROUND_MAX_CPU, in percent"
 
 # Rounds end, and packages come due, while another app builds for an hour. TERM waits for a running step to finish.
 rounds_beside() {
@@ -267,8 +271,12 @@ discover() { # <place in repos>
   heads[$1]=$head
 }
 
+publishing() {
+  state_is "publishing $head" "publishing ${head:0:8} ($dir/ota.log${reading:+; $reading})"
+}
+
 one() { # <place in repos>
-  local name=${names[$1]} head=${heads[$1]} dir wt rc key="" why=""
+  local name=${names[$1]} head=${heads[$1]} dir wt rc key="" why="" reading=""
   local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
   dir=$state/$name wt=$state/$name/checkout
   # The builds before this one may have taken hours since the pass began: what main is now counts, for each app.
@@ -281,8 +289,9 @@ one() { # <place in repos>
   fi
   head=${heads[$1]}
   [ -n "$head" ] || return
-  if [ -z "$why" ] && [ "$(load5)" -ge "$max_load" ]; then
-    key="load $head" why="load $(load5) is at or over $max_load; building once it is under"
+  if [ -z "$why" ]; then
+    reading=$(rounds room)
+    [ $? != 75 ] || key="processor $head" why="the Mac is busy ($reading); building once it is under"
   fi
   # A build whose round has begun is made all the same: that round's verdict needs its package.
   if [ -n "$why" ] && { [ "${modes[$1]}" != held ] || rounds put-off "$name" "$head" "$why"; }; then
@@ -290,7 +299,7 @@ one() { # <place in repos>
     return
   fi
   # A lane that stays busy is one state, however many passes try it.
-  [ "$(cat "$dir/said" 2>/dev/null)" = "busy $head" ] || state_is "publishing $head" "publishing ${head:0:8} ($dir/ota.log)"
+  [ "$(cat "$dir/said" 2>/dev/null)" = "busy $head" ] || publishing
   if [ "${modes[$1]}" = held ]; then
     held
     return
@@ -302,6 +311,7 @@ one() { # <place in repos>
     waiting_note "$wt" "$head"
     case $? in
       0)
+        publishing
         # Only ssh was tried (an app's older pin): its package goes to the thread now, not in ten minutes.
         if [ -n "$send_thread" ] && [[ "$w_dest" = ssh:* ]]; then waiting_send; else waiting_failed; fi
         return
@@ -313,6 +323,7 @@ one() { # <place in repos>
       *) rc=1 ;;
     esac
   fi
+  publishing
   rm -f "$dir/waiting"
   if [ "$rc" = 0 ]; then
     record published
@@ -347,6 +358,7 @@ held() {
       return
     fi
   fi
+  publishing
   if [ "$rc" = 0 ]; then
     record built
   else

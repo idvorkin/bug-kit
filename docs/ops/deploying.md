@@ -204,9 +204,10 @@ scripts/ota-watch.sh --thread <cockpit thread> ~/gits/example-app ~/gits/other-a
 
 Each pass (every `OTA_WATCH_POLL`, 60 s) fetches each app's `origin/main`. Once main has been unchanged for
 `OTA_WATCH_QUIET` (600 s, so a merge batch is one build), or has kept moving for 30 minutes, and
-the Mac's 5-minute load is under `OTA_WATCH_MAX_LOAD` (60), it checks main out into `~/tmp/agent/ota-watch/<app>/checkout`, a worktree of its own, and runs the app's
+the Mac's processor is less than `OTA_WATCH_MAX_CPU` percent busy (90, all cores together, measured by `iostat` over
+10 seconds), it checks main out into `~/tmp/agent/ota-watch/<app>/checkout`, a worktree of its own, and runs the app's
 `just ota` there, one app at a time. The builds before an app's own can take hours, so at its turn it is looked up again:
-main as it is by then is built, once it has been quiet, and the load is read again. That goes too for an app that had
+main as it is by then is built, once it has been quiet, and the processor is read again. That goes too for an app that had
 nothing to build when the pass began. 0 records the commit as published; 75 is a wait (below); any other exit
 (78: a signing credential needs a person) is recorded as a failure and that commit isn't retried until main moves.
 `--thread` posts failure notices and the [test rounds'](#tested-before-it-is-offered-test-release). Use `--send-thread`
@@ -226,6 +227,11 @@ A 75 means one of two things, told apart by the line `ota-build.sh` prints once 
 
 This needs nothing from the apps: `ota-build.sh` has printed that line since story 048, so an app's pinned BugKit can
 stay where it is. The log has one line per change of state, not one per pass.
+
+The watcher logs processor use and the limit when a build or round starts or waits for the Mac to be less busy.
+After a busy lane, it logs the retry's reading when the build or round finishes without another busy result.
+If `iostat` fails or gives no usable reading within 30 seconds, the watcher logs why and lets the build or round proceed.
+The watcher ignores the old load average limit, `OTA_WATCH_MAX_LOAD`, and warns at startup if it is still set.
 
 **`--send-thread ID`** sends the packages to that Cockpit thread instead of over ssh, for a server whose ssh needs an
 approval that runs out: `larry post --no-queue --attach <name>-<sha8>.ipa`, with the app, version, build, commit,
@@ -269,11 +275,12 @@ lanes with branch work can take them first. Only a release ends those 12 hours: 
 to build, leaves them running.
 
 **Which round runs:** one at a time over all apps and watchers (`~/tmp/agent/locks/test-release.lock`), and only while
-the Mac's load is under `OTA_WATCH_MAX_LOAD`. A hotfix that is already out goes first, then an app that is overdue, then
+the Mac's processor is less than `OTA_ROUND_MAX_CPU` percent busy (85, lower than for a build because some of its tests
+measure time). A hotfix that is already out goes first, then an app that is overdue, then
 the shortest by its last run. The watcher queues the due heads of all its apps before choosing a round for that pass.
 A round takes the app's newest build; older ones that had none stay held. A merge never
 restarts a running round, and a build that passed is released even when main has moved. A build whose round has begun is
-made whatever the load is and although main moved; any other is put off, and gets no round until the watcher queues it
+made however busy the Mac is and although main moved; any other is put off, and gets no round until the watcher queues it
 again. If builds wait 3 hours without a round, one notice says why, also when the Mac was too busy to build them.
 
 **A build that is put back after its round began**, because its lane stayed busy, the watcher stopped mid-build, or its
