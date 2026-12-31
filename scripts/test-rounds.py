@@ -381,7 +381,10 @@ def start(st, name, app, build):
         (STATE / name).mkdir(exist_ok=True)
         with open(STATE / name / "round-runner.log", "w") as errors:
             build["round"] = "running"
-            build["reading"] = reading
+            if app.get("said") == f"busy {build['commit']}":
+                build["unsaid"] = reading
+            else:
+                build.pop("unsaid", None)
             st["running"] = {"app": name, "commit": build["commit"]}
             write_json(FILE, st)
             try:
@@ -390,10 +393,11 @@ def start(st, name, app, build):
                                  pass_fds=(everyones.fileno(), own.fileno()))
             except OSError as e:
                 build["round"] = None
+                build.pop("unsaid", None)
                 st["running"] = None
                 return f"the round can't be started ({e})"
     # A recipe that keeps finding the Mac busy is one state, however often it is tried.
-    if app.get("said") != f"busy {build['commit']}":
+    if "unsaid" not in build:
         said(app, name, f"round {build['commit']}",
              f"{build['commit'][:8]} is in its full test round ({STATE / name}/round-{build['commit'][:8]}.log; "
              f"{reading})")
@@ -432,6 +436,7 @@ def collect(st):
         name, commit = running["app"], running["commit"]
         build = find(st["apps"][name], commit)
         if build:
+            build.pop("unsaid", None)
             undecided(st["apps"][name], build)
             say(f"{name}: the round of {commit[:8]} was cut off; it starts again, on the newest build")
     if not result:
@@ -443,6 +448,7 @@ def collect(st):
         return False
     build["skipped"] = False
     short = commit[:8]
+    reading = build.pop("unsaid", None)
     if result["rc"] == BUSY:
         undecided(app, build)
         build["not_before"] = now() + BUSY_AGAIN
@@ -450,9 +456,8 @@ def collect(st):
         said(app, name, f"busy {build['commit']}",
              f"{short} waits for its test round: {app['wait']}; trying every 5 minutes")
         return False
-    if app.get("said") == f"busy {commit}":
-        reading = build.get("reading", "processor use unknown: no reading recorded")
-        said(app, name, f"round {commit}", f"{short} ran its full test round ({reading})")
+    if reading is not None:
+        say(f"{name}: {short} ran its full test round ({reading})")
     app["seconds"] = result["seconds"]
     build.update(round="failed" if result["rc"] else "passed", rc=result["rc"], why=result["why"],
                  notes=result["notes"])

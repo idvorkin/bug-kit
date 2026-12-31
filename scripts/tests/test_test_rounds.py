@@ -409,22 +409,28 @@ def test_a_round_that_was_cut_off_starts_again_without_a_new_build(kitchen):
     assert kitchen.did("test-release") == [("timer", commit)] * 2 and kitchen.did("ota") == [("timer", commit)]
 
 
-def test_a_round_reports_the_reading_that_got_it_past_a_busy_lane(kitchen):
+@pytest.mark.parametrize("outage", [False, True])
+def test_a_round_reports_the_reading_that_got_it_past_a_busy_lane(kitchen, outage):
+    # bug-el4b: log the retry's reading once even if an upload fails while the round runs.
+    kitchen.cockpit.down = outage
     kitchen.tell("round-rc", "75")
     kitchen.tell("round-waits")
     kitchen.at(0, settle=False)
     kitchen.untell("round-waits")
     kitchen.settle()
     assert "found the Mac busy" in kitchen.at(1)
-    assert "full test round" not in kitchen.at(6)
-    assert "found the Mac busy" not in kitchen.at(7)
+    if not outage:
+        assert "full test round" not in kitchen.at(6)
+        assert "found the Mac busy" not in kitchen.at(7)
     kitchen.tell("round-rc", "0")
     kitchen.processor(80)
     kitchen.tell("round-waits")
-    kitchen.at(12, settle=False)
+    assert "full test round" not in kitchen.at(6 if outage else 12, settle=False)
+    if outage:
+        assert "not confirmed" in kitchen.at(10, settle=False)
     kitchen.untell("round-waits")
     kitchen.settle()
-    out = kitchen.at(13)
+    out = kitchen.at(14)
     assert out.count("ran its full test round") == 1
     assert "ran its full test round (processor 80%, limit 85%)" in out
 
