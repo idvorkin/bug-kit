@@ -196,6 +196,10 @@ For Apple dictation, add `NSSpeechRecognitionUsageDescription` and `NSMicrophone
      the commit's title or message (#221); beads are known only when `.beads/metadata.json` names the prefix. The first
      commit a Status names built the story, so it shows the story's Summary, unless its title names a story; a later one
      shows its own words. A Status commit that is no longer in history is passed over.
+   - In Status, use 7–40 lowercase hex characters. An id with both letters and digits or one in a `/commit/` link
+     counts as written. For a bare id made only of digits or only of letters, the feed and both forms of `--check`
+     look for a full commit id starting with those characters across the repository's refs and HEAD.
+     This includes commits older than the feed or the change being checked.
    - Left out: commits typed `test`, `docs`, `refactor`, `chore`, `build`, `ci` or `style`, and reverts, unless they
      carry a `Whats-New: <words>` line (below). Give `--path` more than once to say what the app is
      (`--path app --path ':(exclude)app/Tests'`), and `--tooling 09-tooling.md` for a story file about building and testing.

@@ -352,7 +352,7 @@ public enum WhatsNew {
   }
 
   /// Each story's commits and beads (#221), from its Status and Issues lines and the indented lines under them.
-  /// A bare number or word counts only when it starts a full commit id in the repository.
+  /// A bare number or word counts only if it prefixes an entry in `fullIDs`. The default skips both.
   public static func evidence(
     fromMarkdown markdown: String, beadPrefix: String?, fullIDs: [String] = []
   ) -> [Int: Evidence] {
