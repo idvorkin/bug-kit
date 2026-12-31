@@ -147,7 +147,7 @@
     fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
     try await fixture.until { fixture.dictation.problem != nil && !fixture.dictation.busy }
     fixture.capture.startError = nil
-    await fixture.provider.failNextStart()
+    await fixture.nextProvider.failNextStart()
     fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
     try await fixture.until { fixture.dictation.problemState["stage"] == .string("provider") }
     #expect(fixture.dictation.problemState["capture_error"] == nil)
@@ -371,7 +371,7 @@
     try await fixture.until { fixture.dictation.problem != nil && !fixture.dictation.busy }
     #expect(floor.releases == 0)
     refuse = false
-    await fixture.provider.failNextStart()
+    await fixture.nextProvider.failNextStart()
     fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
     try await fixture.until {
       fixture.dictation.problemState["stage"] == .string("provider") && !fixture.dictation.busy
@@ -861,7 +861,7 @@
     try await fixture.until { fixture.dictation.listening }
     fixture.dictation.stop(why: "closed")
     #expect(fixture.events.last("dictation_stop")?["ms_first_audio"] == .int(250))
-    await fixture.provider.failNextStart()
+    await fixture.nextProvider.failNextStart()
     fixture.dictation.toggle(note: "") { fixture.note.value = $0 }
     try await fixture.until { fixture.dictation.problem != nil && !fixture.dictation.busy }
     #expect(fixture.events.last("dictation_stop") == ["why": .string("error"), "ms_first_audio": .null])
@@ -1479,7 +1479,9 @@
   @MainActor
   private final class DictationFixture {
     let capture = TestDictationCapture()
-    let provider = TestNoteProvider()
+    private let providers = FreshProviders()
+    var provider: TestNoteProvider { providers.latest }
+    var nextProvider: TestNoteProvider { providers.next }
     let note = NoteValue()
     let permissions = PermissionCounts()
     let events = LoggedEvents()
@@ -1507,7 +1509,7 @@
       queue = DictationAudioQueue(waitLimit: stopWait)
       dictation = NoteDictation(
         logger: { name, fields in MainActor.assumeIsolated { events.all.append((name, fields)) } },
-        providerFactory: providerFactory ?? { [provider] in provider }, capture: capture,
+        providerFactory: providerFactory ?? { [providers] in providers.take() }, capture: capture,
         permissions: DictationPermissions(
           speech: {
             counts.speech += 1; return true
@@ -1691,6 +1693,21 @@
   }
 
   private enum TestNoteError: Error { case failed }
+
+  /// One provider per dictation, as `BugDictationProvider` asks of an app (bug-jici): an ended dictation cancels its
+  /// provider in a task of its own, which on a busy Mac can run after the next dictation has started.
+  @MainActor private final class FreshProviders {
+    private(set) var next = TestNoteProvider()
+    private var taken: TestNoteProvider?
+    /// The one the latest dictation got; before the first dictation, the one it will get.
+    var latest: TestNoteProvider { taken ?? next }
+    func take() -> TestNoteProvider {
+      let provider = next
+      taken = provider; next = TestNoteProvider()
+      return provider
+    }
+  }
+
   private actor TestNoteProvider: BugDictationProvider {
     nonisolated let name = "Test server"
     nonisolated let requiresSpeechAuthorization = false
