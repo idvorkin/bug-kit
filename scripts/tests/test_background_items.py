@@ -58,22 +58,22 @@ def mac(tmp_path):
 
 
 def test_the_build_watcher_is_installed_by_name_with_what_it_was_given(mac):
-    out = mac.watcher("install", "--thread", "builds", "--send-thread", "packages", "example-app")
+    state = str(mac.home / "Build State")
+    out = mac.run("env", f"OTA_WATCH_STATE={state}", "OTA_WATCH_POLL=90", "/bin/bash", mac.kit / "scripts/ota-watch.sh",
+                  "install", "--thread", "builds", "--send-thread", "packages", "example-app", cwd=mac.home / "gits")
     assert out.returncode == 0, out.stderr
     assert mac.items.names() == ["App Build Watcher"]
     job = mac.items.job("App Build Watcher")
     assert job["Label"] == f"com.{subprocess.check_output(['id', '-un'], text=True).strip()}.ota-watch.bugkit"
-    command = job["ProgramArguments"]
-    start = command.index(str(mac.kit / "scripts/ota-watch.sh"))
-    assert command[start + 1:] == ["--thread", "builds", "--send-thread", "packages", str(mac.app)]
+    assert job["ProgramArguments"] == [str(mac.kit / "scripts/ota-watch.sh"), "--thread", "builds",
+                                       "--send-thread", "packages", str(mac.app)]
     assert job["KeepAlive"] and job["RunAtLoad"]
     assert Path(job["StandardOutPath"]).parent.is_dir()  # launchd makes the file, not its folder
 
-    # What stands before the watcher starts it, with or without the settings file.
+    # Only the launch environment is available when the watcher starts again.
     env = {"HOME": str(mac.home), **job["EnvironmentVariables"]}
-    assert mac.run(*command[:start], "larry", env=env).stdout == f"{mac.home}/.local/bin/larry\n"
-    (mac.settings / "ota-watch.env").write_text('OTA_WATCH_STATE="/Users/me/Build State"\n')
-    assert "OTA_WATCH_STATE=/Users/me/Build State" in mac.run(*command[:start], "/usr/bin/env", env=env).stdout.splitlines()
+    assert env["OTA_WATCH_STATE"] == state and env["OTA_WATCH_POLL"] == "90"
+    assert mac.run("larry", env=env).stdout == f"{mac.home}/.local/bin/larry\n"
 
     assert mac.watcher("uninstall").returncode == 0
     assert mac.items.removed() == [job["Label"]]

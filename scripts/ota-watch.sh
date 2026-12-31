@@ -20,8 +20,8 @@
 #                  Not for an app with a test round: its packages go straight to the Cockpit
 #
 #   scripts/ota-watch.sh install [--thread ID] [--send-thread ID] <app checkout>...
-#                  run it so from now on and at each login, as App Build Watcher (background-item.sh), with the settings in
-#                  ~/.config/bug-kit/ota-watch.env. Bash reads this file at startup. Quote values with spaces.
+#                  run it so from now on and at each login, as App Build Watcher (background-item.sh).
+#                  Set the watch and build options in the environment when running install.
 #                  Run install again to change the apps or threads. It restarts a running watcher.
 #   scripts/ota-watch.sh uninstall    stop that
 #
@@ -79,16 +79,21 @@ if [ "$installing" = 1 ]; then
   launchd_log=$HOME/tmp/agent/ota-watch/launchd.log
   mkdir -p "$(dirname "$launchd_log")" || exit 74
   python3 -c '
-import plistlib, sys
-label, log, home, path, *command = sys.argv[1:]
-start = "set -a; [ ! -f \"$0\" ] || . \"$0\"; set +a; exec \"$@\""
+import os, plistlib, sys
+label, log, path, *command = sys.argv[1:]
+settings = {"PATH": path}
+for key in ("OTA_WATCH_POLL", "OTA_WATCH_QUIET", "OTA_WATCH_MAX_CPU", "OTA_WATCH_STATE",
+            "OTA_ROUND_MAX_CPU", "OTA_ROUND_TIMEOUT", "OTA_UPLOAD_LOG", "OTA_HOST",
+            "OTA_DIR", "OTA_COCKPIT_DIR", "OTA_REMOTE_TIMEOUT", "OTA_LARRY_TIMEOUT"):
+    if key in os.environ:
+        settings[key] = os.environ[key]
 sys.stdout.buffer.write(plistlib.dumps({
     "Label": label,
-    "ProgramArguments": ["/bin/bash", "-c", start, home + "/.config/bug-kit/ota-watch.env", *command],
-    "EnvironmentVariables": {"PATH": path},
+    "ProgramArguments": command,
+    "EnvironmentVariables": settings,
     "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 60, "ProcessType": "Background",
     "StandardOutPath": log, "StandardErrorPath": log}))
-' "$label" "$launchd_log" "$HOME" "$launch_path" "$kit/ota-watch.sh" ${thread:+--thread "$thread"} \
+' "$label" "$launchd_log" "$launch_path" "$kit/ota-watch.sh" ${thread:+--thread "$thread"} \
     ${send_thread:+--send-thread "$send_thread"} "${repos[@]}" |
     "$kit/background-item.sh" install "App Build Watcher" || exit $?
   echo "ota-watch: installed as App Build Watcher; its log is $launchd_log"

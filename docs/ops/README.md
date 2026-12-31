@@ -46,8 +46,9 @@ its "can run in the background" notice:
 | BugKit Device Updater | `scripts/bugkit-device-update.py schedule` | `scripts/bugkit-device-update.py unschedule` |
 
 Each needs chop-conventions' `background-item` skill, in `~/.claude/skills` or `~/gits/chop-conventions`, uv, and the
-Mac's Apple Development identity. `scripts/background-item.sh` finds the skill. Installing replaces a job with the same
-label, starts it at once and may bring one macOS notice. To see what is installed:
+Mac's Apple Development identity. If `scripts/background-item.sh` can't find the executable, the installer stops before
+preparing or replacing the job. Installing replaces a job with the same label, starts it at once and may bring one
+macOS notice. To see what is installed:
 `~/gits/chop-conventions/skills/background-item/background_item.py status`.
 
 ## Sources

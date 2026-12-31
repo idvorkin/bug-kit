@@ -165,8 +165,9 @@ listener/bug-listener install                                   # add --config <
 listener/bug-listener uninstall
 ```
 
-It starts now and at each login, and again when it ends. macOS shows it as BugKit Bug Listener
-([background jobs](README.md#background-jobs)). Run `install` again to change what it is given; that restarts it.
+The [background job](README.md#background-jobs) starts now, at each login and again when the listener exits.
+Run `install` again to restart it with a different config file or interval. Use `--once`, `--dry-run` and `--backfill`
+only when polling. Both `install` and `uninstall` reject these flags.
 What it prints goes to `~/tmp/agent/bugs/launchd.out` and `launchd.err`. It looks for `uv`, `gh`, `bd` and `herdr` in
 `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. It is a login item because `gh` reads its token from the login
 keychain.
