@@ -409,6 +409,26 @@ def test_a_round_that_was_cut_off_starts_again_without_a_new_build(kitchen):
     assert kitchen.did("test-release") == [("timer", commit)] * 2 and kitchen.did("ota") == [("timer", commit)]
 
 
+def test_a_round_reports_the_reading_that_got_it_past_a_busy_lane(kitchen):
+    kitchen.tell("round-rc", "75")
+    kitchen.tell("round-waits")
+    kitchen.at(0, settle=False)
+    kitchen.untell("round-waits")
+    kitchen.settle()
+    assert "found the Mac busy" in kitchen.at(1)
+    assert "full test round" not in kitchen.at(6)
+    assert "found the Mac busy" not in kitchen.at(7)
+    kitchen.tell("round-rc", "0")
+    kitchen.processor(80)
+    kitchen.tell("round-waits")
+    kitchen.at(12, settle=False)
+    kitchen.untell("round-waits")
+    kitchen.settle()
+    out = kitchen.at(13)
+    assert out.count("ran its full test round") == 1
+    assert "ran its full test round (processor 80%, limit 85%)" in out
+
+
 def test_a_busy_mac_is_reported_and_refuses_nothing(kitchen):
     commit = git(kitchen.apps[0], "rev-parse", "HEAD")
     kitchen.tell("round-rc", "75")
@@ -1038,7 +1058,8 @@ def test_a_reading_that_cannot_be_taken_stops_no_round(kitchen):
     # bug-el4b: "A reading that cannot be taken must not stop builds for ever".
     (kitchen.tmp / "bin/iostat").write_text("#!/bin/bash\nexit 1\n")
     said = kitchen.at(0)
-    assert "is in its full test round" in said and "processor use unknown: " in said
+    assert any("is in its full test round" in line and "processor use unknown: " in line
+               for line in said.splitlines())
     assert len(kitchen.did("test-release")) == 1
 
 
@@ -1205,7 +1226,9 @@ def test_a_build_put_back_for_a_busy_lane_gets_no_round_until_it_is_tried_again(
     kitchen.step(1)  # as beside another app's build
     assert kitchen.did("test-release") == []
     kitchen.untell("build-rc")
-    kitchen.at(2)
+    kitchen.processor(80)
+    out = kitchen.at(2)
+    assert any("publishing" in line and "processor 80%, limit 90%" in line for line in out.splitlines())
     kitchen.at(3)
     assert kitchen.did("test-release") == [("timer", commit)]
     assert kitchen.cockpit.states() == {file(commit): "released"}

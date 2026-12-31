@@ -381,6 +381,7 @@ def start(st, name, app, build):
         (STATE / name).mkdir(exist_ok=True)
         with open(STATE / name / "round-runner.log", "w") as errors:
             build["round"] = "running"
+            build["reading"] = reading
             st["running"] = {"app": name, "commit": build["commit"]}
             write_json(FILE, st)
             try:
@@ -449,6 +450,9 @@ def collect(st):
         said(app, name, f"busy {build['commit']}",
              f"{short} waits for its test round: {app['wait']}; trying every 5 minutes")
         return False
+    if app.get("said") == f"busy {commit}":
+        reading = build.get("reading", "processor use unknown: no reading recorded")
+        said(app, name, f"round {commit}", f"{short} ran its full test round ({reading})")
     app["seconds"] = result["seconds"]
     build.update(round="failed" if result["rc"] else "passed", rc=result["rc"], why=result["why"],
                  notes=result["notes"])

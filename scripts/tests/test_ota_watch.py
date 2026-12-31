@@ -58,7 +58,7 @@ def setup(tmp_path: Path):
     (bin_dir / "just").chmod(0o755)
     fake_processor(bin_dir, 39)
     env = {
-        **os.environ,
+        **{k: v for k, v in os.environ.items() if not k.startswith("OTA_")},
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "OTA_WATCH_STATE": str(tmp_path / "state"),
         "OTA_WATCH_QUIET": "600",
@@ -424,7 +424,10 @@ def test_a_busy_lane_builds_nothing_so_the_next_pass_tries_again_and_says_so_onc
     assert "busy" in waits.at(0, FAKE_BUSY="1")
     assert waits.at(1, FAKE_BUSY="1") == ""
     assert waits.built() == 2
-    assert "published" in waits.at(2, rc=0)
+    fake_processor(waits.tmp / "bin", 80)
+    out = waits.at(2, rc=0)
+    assert "published" in out
+    assert out.count("publishing") == 1 and "processor 80%, limit 90%" in out
 
 
 def test_a_new_commit_replaces_the_waiting_package(waits):

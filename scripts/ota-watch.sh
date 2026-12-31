@@ -271,6 +271,10 @@ discover() { # <place in repos>
   heads[$1]=$head
 }
 
+publishing() {
+  state_is "publishing $head" "publishing ${head:0:8} ($dir/ota.log${reading:+; $reading})"
+}
+
 one() { # <place in repos>
   local name=${names[$1]} head=${heads[$1]} dir wt rc key="" why="" reading=""
   local w_commit w_fails w_next w_sum w_file w_dest w_version w_build w_ipa
@@ -295,7 +299,7 @@ one() { # <place in repos>
     return
   fi
   # A lane that stays busy is one state, however many passes try it.
-  [ "$(cat "$dir/said" 2>/dev/null)" = "busy $head" ] || state_is "publishing $head" "publishing ${head:0:8} ($dir/ota.log${reading:+; $reading})"
+  [ "$(cat "$dir/said" 2>/dev/null)" = "busy $head" ] || publishing
   if [ "${modes[$1]}" = held ]; then
     held
     return
@@ -307,6 +311,7 @@ one() { # <place in repos>
     waiting_note "$wt" "$head"
     case $? in
       0)
+        publishing
         # Only ssh was tried (an app's older pin): its package goes to the thread now, not in ten minutes.
         if [ -n "$send_thread" ] && [[ "$w_dest" = ssh:* ]]; then waiting_send; else waiting_failed; fi
         return
@@ -318,6 +323,7 @@ one() { # <place in repos>
       *) rc=1 ;;
     esac
   fi
+  publishing
   rm -f "$dir/waiting"
   if [ "$rc" = 0 ]; then
     record published
@@ -352,6 +358,7 @@ held() {
       return
     fi
   fi
+  publishing
   if [ "$rc" = 0 ]; then
     record built
   else
