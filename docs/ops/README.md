@@ -49,7 +49,8 @@ Each needs chop-conventions' `background-item` skill, in `~/.claude/skills` or `
 Mac's Apple Development identity. If `scripts/background-item.sh` can't find the executable, the installer stops before
 preparing or replacing the job. Installing replaces a job with the same label, starts it at once and may bring one
 macOS notice. To see what is installed:
-`~/gits/chop-conventions/skills/background-item/background_item.py status`.
+`~/.claude/skills/background-item/background_item.py status`, or the same file under
+`~/gits/chop-conventions/skills`.
 
 ## Sources
 
