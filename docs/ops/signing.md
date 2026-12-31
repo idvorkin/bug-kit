@@ -90,9 +90,11 @@ App Store Connect key ([below](#every-signing-build-uses-the-key-story-029)); a 
 Other build failures keep their original nonzero exit status.
 
 The display assertion prevents automatic display sleep; it cannot override a person manually locking
-the screen during a build. Leave the Mac unlocked until signing finishes. Host checks use fake ioreg,
-caffeinate and build tools. The real `=Yes` wait/unlock behavior and display assertion remain to verify
-at the next signing build, without starting a provisioning build while locked.
+the screen during a build. A build through Xcode's Apple ID needs the Mac left unlocked until signing
+finishes. Only that kind does: a build with the App Store Connect key signs on a locked Mac
+([below](#signing-on-a-locked-mac-with-a-key)). Host checks use fake ioreg, caffeinate and build tools. The real
+`=Yes` wait/unlock behavior and display assertion remain to verify at the next signing build, without starting
+a provisioning build while locked.
 
 ## Signing on a locked Mac with a key
 
