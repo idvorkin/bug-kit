@@ -87,12 +87,19 @@ beads=$(sed -n 's/.*"dolt_database": *"\([A-Za-z0-9_-]*\)".*/\1/p' "$repo/.beads
 read_stories=(--stories "$stories" --base-url "$base" --bead-prefix "$beads" ${tooling[@]+"${tooling[@]}"})
 log() { git -C "$repo" log --format='%h%x1f%cI%x1f%s%x1f%b%x1f%p%x1e' "$@" 2>/dev/null; }
 
+revisions=(HEAD)
 if [ -n "$range" ]; then
   case "$range" in ?*..?*) ;; *) echo "whats-new: --check needs <base>..<head>" >&2; exit 2 ;; esac
   from=${range%%..*} to=${range##*..}
   for end in "$from" "$to"; do
     git -C "$repo" rev-parse -q --verify "$end^{commit}" >/dev/null 2>&1 || cannot "no commit $end in $repo"
   done
+  revisions+=("$from" "$to")
+fi
+git -C "$repo" rev-list --all "${revisions[@]}" >"$work/ids.txt" || cannot "can't read commit ids"
+read_stories+=(--full-ids "$work/ids.txt")
+
+if [ -n "$range" ]; then
   if [ -n "$each_merge" ]; then
     log "$from..$to" >"$work/history.txt" || cannot "can't read $range"
     names=$("$tool" "${read_stories[@]}" --changes "$work/history.txt") || cannot "can't read $range"

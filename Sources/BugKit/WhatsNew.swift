@@ -297,9 +297,10 @@ public enum WhatsNew {
     pattern: #"^[^:;]*\btests?\b"#, options: [.caseInsensitive])
   private static let trailer = try! NSRegularExpression(
     pattern: #"^Whats-New:[ \t]*(\S.*?)[ \t]*$"#, options: [.caseInsensitive, .anchorsMatchLines])
-  private static let sha = try! NSRegularExpression(
+  private static let statusID = try! NSRegularExpression(
     pattern: #"(?<=/commit/)[0-9a-f]{7,40}(?![\w-])"#
-      + #"|(?<![\w-])(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![\w-])"#)
+      + #"|(?<![\w-])(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![\w-])"#
+      + #"|(?<![\w-])([0-9a-f]{7,40})(?![\w-])"#)
 
   /// "none", also with a reason after it ("none (internal)"); not "None of the recipes are lost".
   private static let saidNone = try! NSRegularExpression(
@@ -351,7 +352,10 @@ public enum WhatsNew {
   }
 
   /// Each story's commits and beads (#221), from its Status and Issues lines and the indented lines under them.
-  public static func evidence(fromMarkdown markdown: String, beadPrefix: String?) -> [Int: Evidence] {
+  /// A bare number or word counts only if it prefixes an entry in `fullIDs`. The default skips both.
+  public static func evidence(
+    fromMarkdown markdown: String, beadPrefix: String?, fullIDs: [String] = []
+  ) -> [Int: Evidence] {
     let bead = beadPrefix.map(beadID)
     var out: [Int: Evidence] = [:]
     var current: Int?
@@ -370,7 +374,9 @@ public enum WhatsNew {
       }
       guard let id = current, !inField.isEmpty else { continue }
       if inField == "Status" {
-        for commit in all(sha, in: line) where out[id]?.commits.contains(commit) != true {
+        for match in statusID.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+          guard let commit = group(match, 0, line), out[id]?.commits.contains(commit) != true else { continue }
+          if group(match, 1, line) != nil && !fullIDs.contains(where: { $0.hasPrefix(commit) }) { continue }
           out[id, default: Evidence()].commits.append(commit)
         }
       }

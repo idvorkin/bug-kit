@@ -48,6 +48,35 @@ import Testing
     #expect(WhatsNew.evidence(fromMarkdown: markdown, beadPrefix: nil)[12]?.beads == [])
   }
 
+  /// Ids such as 8217550 are in BugKit's own history; a date, a run's number or a word looks the same.
+  @Test func aNumberOnAStatusLineMustPrefixAFullCommitID() {
+    let status = """
+      ### User Story 012:
+
+      - **Summary:** Find a recipe
+      - **Status:** the defaced list is back (20261006, [run](https://example.com/actions/runs/52997433305)), built in 82175501, then 82175502, then aaaaaaa1
+      """
+    let fullIDs = ["82175502b785265e72c7d6dde7e205b4a333dccd"]
+    let evidence = WhatsNew.evidence(fromMarkdown: status, beadPrefix: nil, fullIDs: fullIDs)
+    #expect(evidence[12]?.commits == ["82175502", "aaaaaaa1"])
+
+    let mixed = commit("aaaaaaa1", "Two words match both")
+    let from = WhatsNew.Sources(
+      stories: WhatsNew.stories(fromMarkdown: status),
+      evidence: WhatsNew.evidence(fromMarkdown: status, beadPrefix: nil))
+    #expect(from.evidence[12]?.commits == ["aaaaaaa1"])
+    #expect(lines([mixed], from) == ["12 Find a recipe"], "a number before it does not make it a later commit")
+  }
+
+  @Test func aLinkCountsWhereItAppearsEvenWhenItsNumberAppearsEarlier() {
+    let status = """
+      ### User Story 012:
+      - **Status:** run 20261006, built in aaaaaaa1, then https://example.com/commit/20261006
+      """
+    let evidence = WhatsNew.evidence(fromMarkdown: status, beadPrefix: nil)
+    #expect(evidence[12]?.commits == ["aaaaaaa1", "20261006"])
+  }
+
   @Test func theCommitThatBuiltAStoryShowsItsSummaryInPlainWords() {
     #expect(lines([commit("aaaaaaa1f", "Recipes: an index (my-app-zzzz)")]) == ["12 Find a recipe by its ingredients"])
   }

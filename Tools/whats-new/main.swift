@@ -1,7 +1,7 @@
 //  The I/O half of What's new: reads the `git log` text and the stories, hands them to BugKit's WhatsNew.swift
 //  (compiled in beside this file by scripts/whats-new.sh, not part of the package) and writes the app's JSON, or
 //  judges whether each change gives a line (`--check`).
-//  Usage: whats-new --stories <dir> [--base-url <url>] [--bead-prefix <prefix>] [--tooling <story file>]…
+//  Usage: whats-new --stories <dir> [--full-ids <one full commit id per line>] [--base-url <url>] [--bead-prefix <prefix>] [--tooling <story file>]…
 //           --log <log file> [--history <log of every commit>] [--notes <dir>] --out <out.json> [--days 30] [--issues <issues.json: `gh issue list --json number,body`>]
 //         whats-new --stories <dir> … --check <changes file>
 //         whats-new --stories <dir> … --changes <log of every commit>: names each change of the log, oldest first
@@ -15,7 +15,7 @@ var options: [String: [String]] = [:]
 var rest = CommandLine.arguments.dropFirst()
 let known = [
   "--stories", "--base-url", "--bead-prefix", "--tooling", "--log", "--history", "--notes", "--out", "--days",
-  "--issues",
+  "--issues", "--full-ids",
   "--check", "--changes",
 ]
 while let name = rest.popFirst() {
@@ -53,10 +53,11 @@ let tooling = options["--tooling"] ?? []
 for missing in tooling where !files.contains(missing) {
   complain("whats-new: no story file \(missing) in \(storiesDir)")
 }
+let fullIDs = text(option("--full-ids")).split(separator: "\n").map(String.init)
 for file in files.sorted() {
   let markdown = text(dir.appendingPathComponent(file).path)
   let stories = WhatsNew.stories(fromMarkdown: markdown, file: file, baseURL: option("--base-url"))
-  let evidence = WhatsNew.evidence(fromMarkdown: markdown, beadPrefix: from.beadPrefix)
+  let evidence = WhatsNew.evidence(fromMarkdown: markdown, beadPrefix: from.beadPrefix, fullIDs: fullIDs)
   from.stories.merge(stories) { first, _ in first }
   from.issueStories.merge(WhatsNew.issueStories(fromMarkdown: markdown)) { first, _ in first }
   from.evidence.merge(evidence) { first, _ in first }
