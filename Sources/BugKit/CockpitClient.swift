@@ -1,4 +1,4 @@
-//  CockpitClient (S6, stories 060–064): the one place an app sends to the Cockpit. It owns the Cockpit's address, the
+//  CockpitClient (S6, stories 060–065): the one place an app sends to the Cockpit. It owns the Cockpit's address, the
 //  app's key (when it has one) and an outbox: a send that cannot go now waits on disk and goes out later, in order.
 //  A repeat carries the same idempotency key, which a Cockpit POST honours for 24 hours. It is also the one place that decides what the Cockpit's answer means for a send. Foundation only, so
 //  it builds in an app extension and on Linux; the key and the bodies never reach a log, an error or a description.
@@ -22,7 +22,12 @@ public struct CockpitSend: Codable, Equatable, Sendable, CustomStringConvertible
   /// The path under the Cockpit's address, as "workout" or "events".
   public let path: String
   public let contentType: String
+  /// Empty when the content is in `file`.
   public let body: Data
+  /// The file whose content is sent, for a send too large for the outbox, which keeps only this path. The app keeps
+  /// the file, unchanged, until the send is delivered or dropped: the idempotency key covers one content. The client
+  /// never changes or deletes it.
+  public let file: URL?
   public let createdAt: Date
 
   public init(
@@ -33,31 +38,81 @@ public struct CockpitSend: Codable, Equatable, Sendable, CustomStringConvertible
       id: UUID().uuidString, method: method, path: path, contentType: contentType, body: body, createdAt: createdAt)
   }
 
+  /// A send whose content stays in a file on this device, as "audio/flac".
+  public init(method: String = "POST", path: String, contentType: String, file: URL, createdAt: Date = Date()) {
+    self.init(
+      id: UUID().uuidString, method: method, path: path, contentType: contentType, body: Data(), file: file,
+      createdAt: createdAt)
+  }
+
   init(
     id: String, method: String = "POST", path: String, contentType: String = "application/json", body: Data,
-    createdAt: Date = Date()
+    file: URL? = nil, createdAt: Date = Date()
   ) {
     self.id = id
     self.method = method
     self.path = path
     self.contentType = contentType
     self.body = body
+    self.file = file.map { URL(fileURLWithPath: $0.standardizedFileURL.path, isDirectory: false) }
     self.createdAt = createdAt
   }
 
-  /// Never the body: it is the person's data.
-  public var description: String { "CockpitSend(\(id), \(method) /\(path), \(body.count) bytes)" }
+  private enum CodingKeys: String, CodingKey { case id, method, path, contentType, body, file, createdAt }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    let file = try values.decodeIfPresent(String.self, forKey: .file)
+    self.init(
+      id: try values.decode(String.self, forKey: .id), method: try values.decode(String.self, forKey: .method),
+      path: try values.decode(String.self, forKey: .path),
+      contentType: try values.decode(String.self, forKey: .contentType),
+      body: file == nil ? try values.decode(Data.self, forKey: .body) : Data(),
+      file: file.map { Self.fileURL(stored: $0, home: NSHomeDirectory()) },
+      createdAt: try values.decode(Date.self, forKey: .createdAt))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var values = encoder.container(keyedBy: CodingKeys.self)
+    try values.encode(id, forKey: .id)
+    try values.encode(method, forKey: .method)
+    try values.encode(path, forKey: .path)
+    try values.encode(contentType, forKey: .contentType)
+    if let file {
+      try values.encode(Self.storedPath(of: file, home: NSHomeDirectory()), forKey: .file)
+    } else {
+      try values.encode(body, forKey: .body)
+    }
+    try values.encode(createdAt, forKey: .createdAt)
+  }
+
+  /// iOS moves an app's container when it updates the app, so a path inside it is kept relative to the home folder.
+  static func storedPath(of file: URL, home: String) -> String {
+    let home = URL(fileURLWithPath: home, isDirectory: true).standardizedFileURL.path
+    return file.path.hasPrefix(home + "/") ? "~" + file.path.dropFirst(home.count) : file.path
+  }
+
+  static func fileURL(stored: String, home: String) -> URL {
+    URL(fileURLWithPath: stored.hasPrefix("~/") ? home + stored.dropFirst() : stored, isDirectory: false)
+  }
+
+  /// Never the body or the file's name: they are the person's data.
+  public var description: String { "CockpitSend(\(id), \(method) /\(path), \(size))" }
+  private var size: String { file == nil ? "\(body.count) bytes" : "a file" }
   public var debugDescription: String { description }
   public var customMirror: Mirror {
-    Mirror(self, children: ["id": id, "method": method, "path": path, "bytes": body.count], displayStyle: .struct)
+    Mirror(self, children: ["id": id, "method": method, "path": path, "content": size], displayStyle: .struct)
   }
 
   func sameContent(as other: CockpitSend) -> Bool {
     method == other.method && path == other.path && contentType == other.contentType && body == other.body
+      && file == other.file
   }
 
   func withNewKey() -> CockpitSend {
-    CockpitSend(method: method, path: path, contentType: contentType, body: body, createdAt: createdAt)
+    CockpitSend(
+      id: UUID().uuidString, method: method, path: path, contentType: contentType, body: body, file: file,
+      createdAt: createdAt)
   }
 }
 
@@ -138,7 +193,7 @@ public enum CockpitStop: Equatable, Sendable {
   case notTaken(status: Int, until: Date)
   /// The Cockpit's address is not https: the key and the bodies would cross the network in the clear.
   case notHTTPS
-  /// The outbox could not be read or saved on this device.
+  /// The outbox, or the file of the send whose turn it is, could not be read or saved on this device.
   case outboxUnavailable
 
   /// The words an app shows.
@@ -157,7 +212,7 @@ public enum CockpitStop: Equatable, Sendable {
 /// What one flush did.
 public struct CockpitFlushReport: Equatable, Sendable {
   public var delivered: [String] = []
-  /// Sends the Cockpit can never take (400/413/415/422): removed, by id and status.
+  /// Sends that can never go: the Cockpit refused them (400/413/415/422), or their file is gone. Removed.
   public var dropped: [CockpitDropped] = []
   public var waiting: Int = 0
   public var stopped: CockpitStop?
@@ -168,12 +223,17 @@ public struct CockpitFlushReport: Equatable, Sendable {
 public struct CockpitDropped: Equatable, Sendable {
   public var id: String
   public var path: String
+  /// The Cockpit's answer; 0 when the file was missing, as nothing was sent.
   public var status: Int
+  /// The send's file was no longer on this device.
+  public var fileMissing = false
 }
 
 /// The shared Cockpit sender. One per app (or per Cockpit address); safe from any task.
 public actor CockpitClient {
   public typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+  /// Sends the request with the file's content as its body, without holding it in memory.
+  public typealias FileTransport = @Sendable (URLRequest, URL) async throws -> (Data, URLResponse)
   /// The app's key, read at each flush so a new pairing takes effect at the next one; nil for a tailnet app with none.
   public typealias KeyProvider = @Sendable () async -> String?
   /// One line per send: method, path, status, milliseconds, id. Never the key or a body.
@@ -183,6 +243,7 @@ public actor CockpitClient {
   private let key: KeyProvider
   private let store: CockpitOutboxStore
   private let transport: Transport
+  private let fileTransport: FileTransport
   private let now: @Sendable () -> Date
   private let log: Log
   private let defaultHold: TimeInterval
@@ -194,15 +255,28 @@ public actor CockpitClient {
   private var refusedKey: String??
   private var refusedStatus = 401
 
+  /// With a `transport` and no `fileTransport`, a file's content goes through `transport` as the request's body, so
+  /// no send leaves by another way than the app chose.
   public init(
     base: URL, key: @escaping KeyProvider, store: CockpitOutboxStore,
-    transport: @escaping Transport = CockpitClient.urlSessionTransport,
+    transport: Transport? = nil, fileTransport: FileTransport? = nil,
     now: @escaping @Sendable () -> Date = Date.init, log: @escaping Log = { _ in }, defaultHold: TimeInterval = 30
   ) {
     self.base = base
     self.key = key
     self.store = store
-    self.transport = transport
+    self.transport = transport ?? Self.urlSessionTransport
+    if let fileTransport {
+      self.fileTransport = fileTransport
+    } else if let transport {
+      self.fileTransport = { request, file in
+        var request = request
+        request.httpBody = try Data(contentsOf: file, options: .mappedIfSafe)
+        return try await transport(request)
+      }
+    } else {
+      self.fileTransport = Self.urlSessionFileTransport
+    }
     self.now = now
     self.log = log
     self.defaultHold = defaultHold
@@ -238,6 +312,12 @@ public actor CockpitClient {
     return send
   }
 
+  /// Queues a file's content for `path`; see `CockpitSend.file` for how long the file must stay.
+  @discardableResult
+  public func enqueue(path: String, file: URL, contentType: String, method: String = "POST") throws -> CockpitSend {
+    try enqueue(CockpitSend(method: method, path: path, contentType: contentType, file: file, createdAt: now()))
+  }
+
   /// Replaces a waiting send's body in its place in the queue, under a new key (the old key named the old body).
   /// A flush that is running ends first; the same body keeps its key. Returns nil when the send is no longer waiting:
   /// it was delivered or dropped, and queuing the new body then makes a second send. If an earlier attempt's answer was
@@ -248,9 +328,10 @@ public actor CockpitClient {
     var waiting = try sends()
     guard let index = waiting.firstIndex(where: { $0.id == id }) else { return nil }
     let old = waiting[index]
-    if old.body == json { return old }
+    if old.file == nil, old.body == json { return old }
     let renewed = CockpitSend(
-      method: old.method, path: old.path, contentType: old.contentType, body: json, createdAt: old.createdAt)
+      method: old.method, path: old.path, contentType: old.file == nil ? old.contentType : "application/json",
+      body: json, createdAt: old.createdAt)
     waiting[index] = renewed
     try save(waiting)
     return renewed
@@ -303,12 +384,27 @@ public actor CockpitClient {
       refusedKey = nil
     }
     while let send = loaded?.first {
+      switch send.file.map(Self.fileState) {
+      case nil, .ready: break
+      case .missing:
+        log("cockpit send \(send.method) /\(send.path) file-missing id=\(send.id)")
+        report.dropped.append(CockpitDropped(id: send.id, path: send.path, status: 0, fileMissing: true))
+        report.stopped = remove(send)
+        if report.stopped != nil { return report }
+        continue
+      case .unreadable:
+        log("cockpit send \(send.method) /\(send.path) file-unreadable id=\(send.id)")
+        report.stopped = .outboxUnavailable
+        return report
+      }
       let started = now()
       let status: Int?
       let retryAfter: String?
       let replay: Bool
       do {
-        let (_, response) = try await transport(Self.request(for: send, base: base, key: current))
+        let request = Self.request(for: send, base: base, key: current)
+        let (_, response) =
+          if let file = send.file { try await fileTransport(request, file) } else { try await transport(request) }
         let http = response as? HTTPURLResponse
         status = http?.statusCode
         retryAfter = http?.value(forHTTPHeaderField: "Retry-After")
@@ -363,6 +459,22 @@ public actor CockpitClient {
 
   // MARK: - The rules, testable on their own
 
+  enum FileState: Equatable { case ready, missing, unreadable }
+
+  /// Only a file that is gone is missing; one that can't be opened now, as before the first unlock, may be later.
+  static func fileState(_ file: URL) -> FileState {
+    var isFolder: ObjCBool = false
+    if FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder), isFolder.boolValue { return .missing }
+    do {
+      try FileHandle(forReadingFrom: file).close()
+      return .ready
+    } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+      return .missing
+    } catch {
+      return .unreadable
+    }
+  }
+
   enum Outcome: Equatable { case delivered, drop, offline, needsPairing, busy, notTaken }
 
   /// What an answer means for a send. A 2xx replay (`Idempotent-Replay: true`) is the first answer to this key, so it
@@ -395,7 +507,7 @@ public actor CockpitClient {
   static func request(for send: CockpitSend, base: URL, key: String?) -> URLRequest {
     var request = URLRequest(url: base.appendingPathComponent(send.path), timeoutInterval: 15)
     request.httpMethod = send.method
-    request.httpBody = send.body
+    if send.file == nil { request.httpBody = send.body }
     request.setValue(send.contentType, forHTTPHeaderField: "Content-Type")
     request.setValue(origin(of: base), forHTTPHeaderField: "Origin")
     request.setValue(send.id, forHTTPHeaderField: "Idempotency-Key")
@@ -417,6 +529,13 @@ public actor CockpitClient {
 
   static func urlSessionTransport(_ session: URLSession) -> Transport {
     { try await session.data(for: $0, delegate: NoRedirects()) }
+  }
+
+  /// `urlSessionTransport` for a file: URLSession reads it from disk as it uploads.
+  public static let urlSessionFileTransport: FileTransport = urlSessionFileTransport(.shared)
+
+  static func urlSessionFileTransport(_ session: URLSession) -> FileTransport {
+    { try await session.upload(for: $0, fromFile: $1, delegate: NoRedirects()) }
   }
 }
 

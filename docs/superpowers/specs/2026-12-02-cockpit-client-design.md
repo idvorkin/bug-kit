@@ -30,6 +30,9 @@ Card's ledger sends one, and only Think a Card stops sending when the Cockpit re
 - **A send the Cockpit can never take is dropped, and said so.** A 400, 413, 415 or 422 removes that one send and reports
   it, so one bad send does not block every send behind it. Any other answer, as a 404 from an endpoint the Cockpit does
   not have yet, keeps the send and holds the whole outbox for a short default, so the order is kept.
+- **A large send stays a file.** A send can name a file on the device instead of holding a body. The outbox, one JSON
+  file written again at every change, then keeps only the path, and the file is uploaded from disk with the same key,
+  order and stops. A send whose file is gone is dropped and reported.
 - **Nothing goes in the clear.** An address that is not https is refused before anything is sent, as in CockpitPairing;
   what waits is kept. A redirect is never followed: it is not a delivery.
 - **An outbox that can't be read is never written over.** Nothing is sent or queued until it can be read; a corrupt file

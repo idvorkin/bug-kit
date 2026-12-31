@@ -34,7 +34,7 @@ The rungs are described in [../ops/test-ladder.md](../ops/test-ladder.md):
 | [05-pairing.md](05-pairing.md) | 040–046: pairing a device from Larry's link; pairing each app with the Cockpit by approving a card, one shared device identity, re-asking when a key lapses; one Keychain item type for every app |
 | [06-voice.md](06-voice.md) | 050–052, 054–056: VoiceKit, speech to words for apps and keyboard extensions; live, service and forced finals; stop and failures that keep words and leak nothing; picking a microphone and keeping it |
 | [07-keys.md](07-keys.md) | 053: one table of keys drives the "?" sheet and the iPad's keyboard commands |
-| [08-cockpit.md](08-cockpit.md) | 060–064: one client for sending to the Cockpit: its address, its key, an outbox that loses nothing and repeats a send under the same key |
+| [08-cockpit.md](08-cockpit.md) | 060–065: one client for sending to the Cockpit: its address, its key, an outbox that loses nothing and repeats a send under the same key, a file sent from disk |
 | [09-tracing.md](09-tracing.md) | 070–076: tracing that never slows the app or carries what the person wrote; slow screen and camera frames; collector defaults |
 | [10-camera.md](10-camera.md) | 080–081: one camera feed for the Mac apps, set the way each needs; a clip in place of the camera |
 | [11-private-browsing.md](11-private-browsing.md) | 090: one answer to "is this browser window private?" for the Mac apps |

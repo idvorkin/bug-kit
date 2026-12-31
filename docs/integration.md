@@ -1404,7 +1404,7 @@ BugKit has no pairing screen yet: each app shows the status words and the error 
 
 ## Send to the Cockpit
 
-`CockpitClient` (stories 060–064) is the one sender: it adds the Origin, the key as `Authorization: Bearer` when the
+`CockpitClient` (stories 060–065) is the one sender: it adds the Origin, the key as `Authorization: Bearer` when the
 app has one, and an `Idempotency-Key` per send, and keeps what can't go yet in an outbox. Make one per app, with a file
 outbox in the app's Application Support, and flush it at launch, on foregrounding and after each send. One client in
 one process per outbox file: an extension that sends has its own file. The address must be https, or a flush stops with
@@ -1423,12 +1423,27 @@ if case .needsPairing = report.stopped { /* show CockpitPairing's re-pair prompt
 
 `enqueue` throws when the send could not be kept, and then it is not queued; a flush that can't read or save the outbox
 stops with `.outboxUnavailable`. An outbox file that is not valid is moved aside as `<name>.corrupt-<id>` and reported
-once this way; the next call starts a new one. A `transport` of your own must not follow redirects.
+once this way; the next call starts a new one. A `transport` or `fileTransport` of your own must not follow
+redirects.
 
-A report's `dropped` sends (400/413/415/422) are worth a session-log event or a `BugProblem`; `stopped.message` is the line to
-show. The log closure gets method, path, status (with "replay" when the Cockpit replayed an earlier answer),
-milliseconds and the send's id, never the key or a body. To change a waiting send, use `replace(id, json:)`: it keeps
-the send's place and gives it a new key, since the Cockpit answers a reused key with the first body's answer (the same body
-keeps its key). It waits for a running flush. It returns nil when the send is no longer waiting, because it was delivered or
-dropped; queuing the new body then makes a second send. If an earlier attempt's answer was lost, the Cockpit may already
-have the old body, and the new one lands beside it.
+Send something large, such as a recording, as a file. The outbox then keeps only the file's path, and URLSession uploads
+from disk:
+
+```swift
+try await cockpit.enqueue(path: "mic/moments/sound", file: soundURL, contentType: "audio/flac")
+```
+
+Keep the file in the app's own folder, unchanged, until a report names the send as delivered or dropped: its key covers
+one content. The client never deletes it. A send whose file is gone is dropped, with `fileMissing` true and status 0. A
+file that can't be opened yet, as on a locked phone, stops the flush with `.outboxUnavailable` and waits. A path inside the
+app's home folder is still found after an iOS update moves that folder; an app group's folder is not covered. If you pass
+a `transport` and no `fileTransport`, the file's content goes through your `transport` as the request's body.
+
+A report's `dropped` sends (400/413/415/422, or a missing file) are worth a session-log event or a `BugProblem`;
+`stopped.message` is the line to show. The log closure gets method, path, status (with "replay" when the Cockpit
+replayed an earlier answer), milliseconds and the send's id, never the key or a body. To change a waiting send, use
+`replace(id, json:)`: it keeps the send's place and gives it a new key, since the Cockpit answers a reused key with
+the first body's answer (the same body keeps its key). A file's send replaced this way becomes a JSON send. It waits
+for a running flush. It returns nil when the send is no longer waiting, because it was delivered or dropped; queuing
+the new body then makes a second send. If an earlier attempt's answer was lost, the Cockpit may already have the old
+body, and the new one lands beside it.
