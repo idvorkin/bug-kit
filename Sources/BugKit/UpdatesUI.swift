@@ -141,7 +141,7 @@
 
     @ViewBuilder private func installNewest(_ builds: [BugKitNewerBuild]) -> some View {
       if let line = BugKitUpdatesPage.cautionLine(caution, above: builds) {
-        Text(line).accessibilityIdentifier("bugkit-updates-caution")
+        Text(line)
       }
       if let newest = builds.first {
         installButton(newest.build, title: "Install the newest", id: "bugkit-updates-install-newest")

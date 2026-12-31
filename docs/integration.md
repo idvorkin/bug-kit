@@ -1252,7 +1252,8 @@ install link, so iOS asks "… would like to install …" without a tap on *Inst
   then, so an app may mark itself busy for a moment at each opening, until it knows whether something is going on. A
   mark that lasts longer puts the question off to the next opening.
 - **Opened means the whole app.** On an iPad, a second window that opens or comes back while another is in use doesn't
-  ask; the first window in front after the whole app was in the background does.
+  ask; the first window in front after the whole app was in the background does. A root view that appears later, as
+  behind a loading screen, asks when it appears.
 - **Only right after opening, about a build just confirmed.** The Cockpit has to have named the build in the last 30
   minutes and answered within 10 seconds of opening; otherwise it waits for the next opening.
 - **If iOS refuses**, the copyable error shows under the banner with *Install from Safari*; Safari doesn't open by itself.
@@ -1281,7 +1282,7 @@ BugKitUpdates.endInstallWait(logger: log.logger)
   [the question](#ioss-install-question-by-itself-once-per-build), except that a dialog that closes without an answer
   isn't settled: it comes back when the app is idle again within those 10 seconds, or at the next opening.
 - **The banner** shows the same sentence and the same two choices in place of *Install*. *What's new* and the close
-  button stay.
+  button stay. The app moves down below it, navigation bar included.
 - **The later choice** hides the banner, the dialog and the notification, for newer builds too, until the app calls
   `endInstallWait` or the next calendar day begins, whichever comes first. The next opening then asks again, also about a
   build that was asked about before. The wait is kept across launches.

@@ -1,5 +1,6 @@
-// Stories 104 and 110: the question of an opening, with the real `.bugKitUpdates` in a window. The rules it follows are
-// in UpdateMonitorTests; these are about when it is tried. Expectations come from the stories' "busy" scenarios.
+// Stories 104 and 110: the question of an opening and a caution's banner, with the real `.bugKitUpdates` in a window. The
+// rules they follow are in UpdateMonitorTests; these are about when the question is tried and where the banner goes.
+// Expectations come from the stories' scenarios.
 
 #if canImport(UIKit) && os(iOS)
   import SwiftUI
@@ -18,13 +19,14 @@
 
   private let link = "itms-services://?action=download-manifest&url=https://cockpit.example/a.plist"
 
-  /// An app that was just opened, with a newer build the Cockpit named a moment ago: no check is due, so nothing is read.
+  /// An app in front whose first view appears now, with a newer build the Cockpit named a moment ago: no check is due, so
+  /// nothing is read.
   @MainActor private final class OpenedApp {
     private let window: UIWindow
     private(set) var links: [URL] = []
     let log = Log()
 
-    init(caution: BugKitInstallCaution? = nil) throws {
+    init(asksOnOpen: Bool = true, caution: BugKitInstallCaution? = nil) throws {
       let store = UserDefaults.standard
       Self.forget()
       let offer = CockpitBuild(
@@ -37,11 +39,11 @@
       window = UIWindow(
         windowScene: try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
       window.rootViewController = UIHostingController(
-        rootView: Text("App")
+        rootView: NavigationStack { Text("App").navigationTitle("Training") }
           .bugKitUpdates(
             cockpit: URL(string: "https://cockpit.example"),
             running: BugKitRunningBuild(bundleID: "com.example.app", version: "1.0", build: "100", commit: "aaaa1111"),
-            logger: { [log] in log.record($1) }, asksOnOpen: true, caution: caution
+            logger: { [log] in log.record($1) }, asksOnOpen: asksOnOpen, caution: caution
           )
           .environment(\.scenePhase, .active)
           .environment(
@@ -56,6 +58,14 @@
     var dialog: UIAlertController? {
       let shown = window.rootViewController?.presentedViewController as? UIAlertController
       return shown?.isBeingDismissed == true ? nil : shown
+    }
+
+    /// How far the app's navigation bar is below the status bar.
+    var barOffset: CGFloat? {
+      func bar(in view: UIView) -> UINavigationBar? {
+        view as? UINavigationBar ?? view.subviews.lazy.compactMap { bar(in: $0) }.first
+      }
+      return bar(in: window).map { $0.convert($0.bounds, to: window).minY - window.safeAreaInsets.top }
     }
 
     func close() {
@@ -78,6 +88,23 @@
 
   // One at a time: they share the app's defaults, its busy marks and its opening, as the app itself does.
   @MainActor @Suite(.serialized) struct UpdateQuestionTests {
+    // Found on a simulator: only a change of phase set the opening, and none comes for an app already in front.
+    @Test func aFirstViewThatAppearsInAnAppAlreadyInFrontAsks() async throws {
+      let app = try OpenedApp()
+      defer { app.close() }
+      #expect(try await app.settles { !app.links.isEmpty })
+      #expect(app.links.map(\.absoluteString) == [link])
+    }
+
+    // Found on a simulator: the banner covered the title and the first rows of a page in a `NavigationStack`.
+    @Test func theAppMovesDownBelowACautionsBanner() async throws {
+      let app = try OpenedApp(
+        asksOnOpen: false, caution: BugKitInstallCaution("The watch app is gone for some minutes.", later: "Later"))
+      defer { app.close() }
+      // The banner's first row, the sentence and the choices take more than two rows of 44 points.
+      #expect(try await app.settles { (app.barOffset ?? 0) > 88 })
+    }
+
     @Test func aQuestionHeldBackForAMomentOpensInTheSameOpening() async throws {
       let watchLink = BugKitBusyMark()
       watchLink.set(.timer)

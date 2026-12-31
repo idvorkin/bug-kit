@@ -37,7 +37,7 @@ extension BugKitUpdates {
   import UIKit
 
   /// "Build N is ready", the app's sentence, the later choice as the main button and *Install now*. UIKit's alert on
-  /// top of whatever is up: a SwiftUI `.alert` on the root view doesn't show while the app has a sheet open.
+  /// top of whatever is up: a SwiftUI `.alert` on the root view closes the sheet the app has open.
   @MainActor
   final class BugKitCautionDialog: ObservableObject {
     /// In the window that asks; set by `Anchor`.

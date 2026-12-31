@@ -108,41 +108,50 @@
     }
 
     func body(content: Content) -> some View {
-      content
-        .safeAreaInset(edge: .top, spacing: 0) {
-          if let offer { banner(offer) }
-        }
-        .animation(.default, value: offer?.name)
-        .background { if caution != nil { BugKitCautionDialog.Anchor(dialog: dialog) } }
-        .sheet(isPresented: $showingWhatsNew) {
-          NavigationStack {
-            BugKitUpdatesView(
-              cockpit: cockpit, running: running, logger: logger, about: about, extraRows: extraRows, caution: caution
-            )
-            .toolbar {
-              ToolbarItem(placement: .confirmationAction) { Button("Done") { showingWhatsNew = false } }
-            }
+      // A caution's banner is several lines high, and a `NavigationStack` doesn't make room for a safe area inset: its
+      // title and first rows would stay covered. The stack is there without a caution too, or the app's views would
+      // lose their state when the app passes one later.
+      VStack(spacing: 0) {
+        if let offer, caution != nil { banner(offer) }
+        content
+      }
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if let offer, caution == nil { banner(offer) }
+      }
+      .animation(.default, value: offer?.name)
+      .background { if caution != nil { BugKitCautionDialog.Anchor(dialog: dialog) } }
+      .sheet(isPresented: $showingWhatsNew) {
+        NavigationStack {
+          BugKitUpdatesView(
+            cockpit: cockpit, running: running, logger: logger, about: about, extraRows: extraRows, caution: caution
+          )
+          .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("Done") { showingWhatsNew = false } }
           }
         }
-        .task { await check(.launch) }
-        .onChange(of: scenePhase, initial: true) { before, phase in
-          openedAt = BugKitOpening.shared.window(inFront: phase == .active)
-          guard before != phase else { return }  // the initial call: `.task` checks at launch
-          switch phase {
-          case .active: Task { await check(.foreground) }
-          case .background:
-            if let backgroundRefresh, cockpit != nil {
-              BugKitUpdateNotifications.schedule(backgroundRefresh, logger: logger, askPermission: true)
-            }
-          default: break
+      }
+      .task {
+        // No change of phase comes for a view that appears once the app is in front, as behind a loading screen.
+        if scenePhase == .active { openedAt = BugKitOpening.shared.window(inFront: true) }
+        await check(.launch)
+      }
+      .onChange(of: scenePhase) { _, phase in
+        openedAt = BugKitOpening.shared.window(inFront: phase == .active)
+        switch phase {
+        case .active: Task { await check(.foreground) }
+        case .background:
+          if let backgroundRefresh, cockpit != nil {
+            BugKitUpdateNotifications.schedule(backgroundRefresh, logger: logger, askPermission: true)
           }
+        default: break
         }
-        .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { _ in follow() }
-        .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in
-          follow()
-          // An app can be busy for a moment at each opening, until it knows whether something is going on.
-          if !BugKitBusy.shared.isBusy { ask() }
-        }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { _ in follow() }
+      .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in
+        follow()
+        // An app can be busy for a moment at each opening, until it knows whether something is going on.
+        if !BugKitBusy.shared.isBusy { ask() }
+      }
     }
 
     @MainActor private func follow() {

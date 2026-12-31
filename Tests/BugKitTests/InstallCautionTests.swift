@@ -81,6 +81,10 @@ private func build(_ number: String, install: Bool = true) -> CockpitBuild {
     #expect(alert.presentedViewController === report)
     await withCheckedContinuation { gone in report.dismiss(animated: false) { gone.resume() } }
     #expect(stage.dialog.close(unlessFor: nil))
+    // A dialog about a newer build may follow at once.
+    #expect(stage.show())
+    #expect(try await stage.settles { stage.alert.map { $0 !== alert && $0.viewIfLoaded?.window != nil } ?? false })
+    #expect(stage.dialog.close(unlessFor: nil))
     #expect(try await stage.settles { stage.sheet.presentedViewController == nil })
     #expect(stage.window.rootViewController?.presentedViewController === stage.sheet)
   }
