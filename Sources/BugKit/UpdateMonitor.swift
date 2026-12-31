@@ -140,7 +140,8 @@ public final class BugKitUpdateMonitor {
   private let interval: TimeInterval
   private let busy: BugKitBusy
 
-  /// Posted (on the main actor) when the offer or its dismissal changes, so every window's banner follows.
+  /// Posted (on the main actor) when the offer, its dismissal or a caution's wait changes, so every
+  /// window's banner follows.
   public static let changed = Notification.Name("BugKitUpdateMonitorChanged")
 
   static let lastCheckKey = "bugkit.updates.lastCheck"
@@ -292,7 +293,7 @@ public final class BugKitUpdateMonitor {
   }
 
   /// Story 037: check if due, then return the offer to announce in a notification, once per build (never a dismissed
-  /// one, and none while the app is busy: a later check announces it). Marks it announced.
+  /// one, and none while the app is busy or a caution's wait lasts: a later check announces it). Marks it announced.
   public func backgroundCheck() async -> CockpitBuild? {
     await checkIfDue(.background)
     guard let build = banner, let sha = BugKitUpdates.commit(of: build) else { return nil }
