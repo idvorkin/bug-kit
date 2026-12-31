@@ -62,7 +62,8 @@ import Testing
 
     let mixed = commit("aaaaaaa1", "Two words match both")
     let from = WhatsNew.Sources(
-      stories: WhatsNew.stories(fromMarkdown: status), evidence: WhatsNew.evidence(fromMarkdown: status, beadPrefix: nil))
+      stories: WhatsNew.stories(fromMarkdown: status),
+      evidence: WhatsNew.evidence(fromMarkdown: status, beadPrefix: nil))
     #expect(from.evidence[12]?.commits == ["aaaaaaa1"])
     #expect(lines([mixed], from) == ["12 Find a recipe"], "a number before it does not make it a later commit")
   }
