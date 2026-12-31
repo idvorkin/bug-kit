@@ -1426,8 +1426,8 @@ stops with `.outboxUnavailable`. An outbox file that is not valid is moved aside
 once this way; the next call starts a new one. A `transport` or `fileTransport` of your own must not follow
 redirects.
 
-Send something large, such as a recording, as a file. The outbox then keeps only the file's path, and URLSession uploads
-from disk:
+From 0.4.30, send something large, such as a recording, as a file. The outbox then keeps only the file's path, and
+URLSession uploads from disk:
 
 ```swift
 try await cockpit.enqueue(path: "mic/moments/sound", file: soundURL, contentType: "audio/flac")
