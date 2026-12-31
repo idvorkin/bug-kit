@@ -228,9 +228,10 @@ A 75 means one of two things, told apart by the line `ota-build.sh` prints once 
 This needs nothing from the apps: `ota-build.sh` has printed that line since story 048, so an app's pinned BugKit can
 stay where it is. The log has one line per change of state, not one per pass.
 
-A build's or a round's line in the log names the processor reading it started or waits on. When `iostat` gives no
-reading within 30 seconds, the build or round starts all the same, and the line says why there is none. The watcher no
-longer reads the older limit for the load average, `OTA_WATCH_MAX_LOAD`, and says so at its start when it is still set.
+The watcher logs processor use and the limit when a build or round starts or waits for the Mac to be less busy.
+After a busy lane, it logs the retry's reading when the build or round finishes without another busy result.
+If `iostat` fails or gives no usable reading within 30 seconds, the watcher logs why and lets the build or round proceed.
+The watcher ignores the old load average limit, `OTA_WATCH_MAX_LOAD`, and warns at startup if it is still set.
 
 **`--send-thread ID`** sends the packages to that Cockpit thread instead of over ssh, for a server whose ssh needs an
 approval that runs out: `larry post --no-queue --attach <name>-<sha8>.ipa`, with the app, version, build, commit,
