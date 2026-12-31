@@ -48,6 +48,25 @@ import Testing
     #expect(WhatsNew.evidence(fromMarkdown: markdown, beadPrefix: nil)[12]?.beads == [])
   }
 
+  /// Ids such as 8217550 are in BugKit's own history; a date, a run's number or a word looks the same.
+  @Test func aNumberOnAStatusLineIsACommitOnlyWhenTheLogHasIt() {
+    let status = """
+      ### User Story 012:
+
+      - **Summary:** Find a recipe
+      - **Status:** the defaced list is back (20261006, [run](https://example.com/actions/runs/52997433305)), built in 82175501, then aaaaaaa1
+      """
+    let evidence = { (log: [WhatsNew.Commit]) in
+      WhatsNew.evidence(fromMarkdown: status, beadPrefix: nil, log: log)
+    }
+    let (digits, mixed) = (commit("8217550", "An index", minutes: -9), commit("aaaaaaa1", "Two words match both"))
+    #expect(evidence([mixed, digits])[12]?.commits == ["82175501", "aaaaaaa1"])
+
+    let from = WhatsNew.Sources(stories: WhatsNew.stories(fromMarkdown: status), evidence: evidence([mixed]))
+    #expect(from.evidence[12]?.commits == ["aaaaaaa1"])
+    #expect(lines([mixed], from) == ["12 Find a recipe"], "a number before it does not make it a later commit")
+  }
+
   @Test func theCommitThatBuiltAStoryShowsItsSummaryInPlainWords() {
     #expect(lines([commit("aaaaaaa1f", "Recipes: an index (my-app-zzzz)")]) == ["12 Find a recipe by its ingredients"])
   }

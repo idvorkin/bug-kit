@@ -53,10 +53,15 @@ let tooling = options["--tooling"] ?? []
 for missing in tooling where !files.contains(missing) {
   complain("whats-new: no story file \(missing) in \(storiesDir)")
 }
+/// Every commit this run was given, to tell an id made only of digits from a number on a Status line. The changes file
+/// is logs too, with separators of its own around them.
+let given = ["--log", "--history", "--check"].flatMap {
+  WhatsNew.commits(fromLog: text(option($0)).replacingOccurrences(of: "\u{1c}", with: "\u{1e}"))
+}
 for file in files.sorted() {
   let markdown = text(dir.appendingPathComponent(file).path)
   let stories = WhatsNew.stories(fromMarkdown: markdown, file: file, baseURL: option("--base-url"))
-  let evidence = WhatsNew.evidence(fromMarkdown: markdown, beadPrefix: from.beadPrefix)
+  let evidence = WhatsNew.evidence(fromMarkdown: markdown, beadPrefix: from.beadPrefix, log: given)
   from.stories.merge(stories) { first, _ in first }
   from.issueStories.merge(WhatsNew.issueStories(fromMarkdown: markdown)) { first, _ in first }
   from.evidence.merge(evidence) { first, _ in first }

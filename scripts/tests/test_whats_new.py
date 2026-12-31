@@ -1,6 +1,7 @@
 """whats-new.sh end to end on a throwaway repository: the feed, and --check in both directions (#221)."""
 
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -49,6 +50,20 @@ class Repo:
             self.git("add", "-A")
         self.git("commit", "-q", "--allow-empty", "-m", message)
         return self.git("rev-parse", "HEAD")
+
+    def reword_until(self, wanted):
+        """Gives the last commit another message until its id is `wanted`; hashed here, as git would take minutes."""
+        commit = subprocess.run(["git", "-C", str(self.root), "cat-file", "commit", "HEAD"],
+                                capture_output=True, check=True).stdout
+        for n in range(1_000_000):
+            tried = commit + b"\nTry %d\n" % n
+            sha = hashlib.sha1(b"commit %d\0" % len(tried) + tried).hexdigest()
+            if wanted(sha):
+                subprocess.run(["git", "-C", str(self.root), "hash-object", "-t", "commit", "-w", "--stdin"],
+                               input=tried, capture_output=True, check=True)
+                self.git("reset", "-q", "--soft", sha)
+                return sha
+        raise AssertionError("no such id in a million tries")
 
     def merge(self, branch):
         self.git("checkout", "-q", "main")
@@ -135,6 +150,19 @@ def test_the_storys_own_commit_list_finds_a_change_that_names_nothing(repo):
     repo.story(13, "Results show while I type", status=f"implemented in {sha[:8]}")
     repo.commit("Story 013 Status names it", "docs/stories/01-recipes.md")
     assert repo.feed() == ["Results show while I type"]
+
+
+def test_a_commit_id_made_only_of_digits_or_letters_is_found(repo):
+    """BugKit's own history has such ids (8217550); about 1 in 43 ids of eight characters has no letter."""
+    for number, kind in [(13, str.isdigit), (14, str.isalpha)]:
+        base = repo.git("rev-parse", "HEAD")
+        repo.commit("An index", f"app/{number}.txt")
+        sha = repo.reword_until(lambda sha: kind(sha[:8]))
+        repo.story(number, f"Results show while I type {number}", status=f"implemented in {sha[:8]}")
+        repo.commit("Status", "docs/stories/01-recipes.md")
+        assert f"Results show while I type {number}" in repo.feed(), sha
+        checked = repo.run("--check", f"{base}..HEAD")
+        assert checked.returncode == 0 and f"Results show while I type {number}" in checked.stdout, sha
 
 
 def test_check_fails_for_a_change_whats_new_would_not_mention(repo):

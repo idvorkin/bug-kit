@@ -300,6 +300,8 @@ public enum WhatsNew {
   private static let sha = try! NSRegularExpression(
     pattern: #"(?<=/commit/)[0-9a-f]{7,40}(?![\w-])"#
       + #"|(?<![\w-])(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![\w-])"#)
+  /// `sha`, and also what may as well be a number or a word: "8217550", "20261006", "defaced".
+  private static let shaOrPlain = try! NSRegularExpression(pattern: #"(?<![\w-])[0-9a-f]{7,40}(?![\w-])"#)
 
   /// "none", also with a reason after it ("none (internal)"); not "None of the recipes are lost".
   private static let saidNone = try! NSRegularExpression(
@@ -351,7 +353,11 @@ public enum WhatsNew {
   }
 
   /// Each story's commits and beads (#221), from its Status and Issues lines and the indented lines under them.
-  public static func evidence(fromMarkdown markdown: String, beadPrefix: String?) -> [Int: Evidence] {
+  /// `log`: the commits there are. An id made only of digits, or only of letters, counts when it names one of them;
+  /// else it is a date, a run's number or a word, which must not take the place of the commit that built the story.
+  public static func evidence(
+    fromMarkdown markdown: String, beadPrefix: String?, log: [Commit] = []
+  ) -> [Int: Evidence] {
     let bead = beadPrefix.map(beadID)
     var out: [Int: Evidence] = [:]
     var current: Int?
@@ -370,7 +376,11 @@ public enum WhatsNew {
       }
       guard let id = current, !inField.isEmpty else { continue }
       if inField == "Status" {
-        for commit in all(sha, in: line) where out[id]?.commits.contains(commit) != true {
+        let certain = all(sha, in: line)
+        for commit in all(shaOrPlain, in: line)
+        where out[id]?.commits.contains(commit) != true
+          && (certain.contains(commit) || log.contains { names(commit, $0.sha) })
+        {
           out[id, default: Evidence()].commits.append(commit)
         }
       }
