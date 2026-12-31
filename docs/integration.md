@@ -1443,7 +1443,7 @@ A report's `dropped` sends (400/413/415/422, or a missing file) are worth a sess
 `stopped.message` is the line to show. The log closure gets method, path, status (with "replay" when the Cockpit
 replayed an earlier answer), milliseconds and the send's id, never the key or a body. To change a waiting send, use
 `replace(id, json:)`: it keeps the send's place and gives it a new key, since the Cockpit answers a reused key with
-the first body's answer (the same body keeps its key). A file's send replaced this way becomes a JSON send. It waits
-for a running flush. It returns nil when the send is no longer waiting, because it was delivered or dropped; queuing
+the first body's answer (the same body keeps its key). A file's send replaced this way becomes a JSON send. `replace`
+waits for a running flush. It returns nil when the send is no longer waiting, because it was delivered or dropped; queuing
 the new body then makes a second send. If an earlier attempt's answer was lost, the Cockpit may already have the old
 body, and the new one lands beside it.
