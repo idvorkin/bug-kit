@@ -727,7 +727,10 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Summary:** A tested build installs itself on my iPhone and iPad at home, with no tap, while I don't use the app
 - **From:** apps that install their own updates; bead bug-wt86
 - **Status:**
-  - `BugKitRunningState`, kept by `BugReporter`, and `scripts/bugkit-device-update.py`. Verified on the host by `RunningStateTests` and, with a stand-in for `devicectl` whose answers are shaped like a real iPhone's, by `scripts/tests/test_device_update.py`. In a simulator a sample app's file was right on screen, off screen and with a recording marked off screen. Still to do: reading that file from a real device, and a real install on an iPhone and an iPad.
+  - `BugKitRunningState`, kept by `BugReporter`, and `scripts/bugkit-device-update.py`. Verified on the host by `RunningStateTests` and, with a stand-in for `devicectl` whose answers are shaped like a real iPhone's, by `scripts/tests/test_device_update.py`. In a simulator a sample app's file was right on screen, off screen and with a recording marked off screen.
+  - **No real install with no tap has happened yet.** A trial with a tested build of Larry (`com.idvorkin.grabbernative`) ran for hours against a real iPad. The script found the iPad, read its installed build and its running programs, and left the app alone each time: Larry was running, and that build doesn't write its busy state. When the iPad dropped its connection, the script logged it and asked again at the next pass. The iPad then got the build another way, which ended the trial.
+  - Larry seems to run nearly all the time: every pass that got an answer before that found it running. So waiting for it to be closed may never end; it needs a build with a BugKit that writes the busy state, and that first one arrives by hand or while Larry is closed.
+  - Still to do: reading that file from a real device, and a real install on an iPhone and an iPad.
 
 #### Use Case:
 - **As someone** with the same apps on an iPhone and an iPad
