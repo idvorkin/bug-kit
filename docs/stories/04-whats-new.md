@@ -109,8 +109,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** that name is passed over, and the change is found through its title, message, issue or bead
 
 - **Scenario:** The Status names a commit by an id made only of digits, or only of letters
-- **Given:** a Status line that says "implemented in 82175501"
-- **Then:** the change is found like any other when the log the feed is made from has that commit
+- **Given:** a Status line that says "implemented in 82175502"
+- **Then:** the feed and both forms of `--check` count it when a full commit id in the repository starts with 82175502, even if the commit is older than the feed or the change being checked
 - **And given:** a number or a word that is no commit there, such as "20261006", the number of a CI run or "defaced"
 - **Then:** it is not taken for a commit, and the commit named after it still counts as the first
 

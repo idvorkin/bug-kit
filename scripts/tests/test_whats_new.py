@@ -165,6 +165,24 @@ def test_a_commit_id_made_only_of_digits_or_letters_is_found(repo):
         assert checked.returncode == 0 and f"Results show while I type {number}" in checked.stdout, sha
 
 
+def test_an_older_digit_id_keeps_a_later_fix_in_its_own_words(repo, monkeypatch):
+    with monkeypatch.context() as old:
+        old.setenv("GIT_COMMITTER_DATE", "2020-01-01T12:00:00Z")
+        repo.commit("An index", "app/find.txt")
+        built = repo.reword_until(lambda sha: sha[:8].isdigit())
+    repo.commit("Keep the cursor in place", "app/find.txt")
+    fixed = repo.reword_until(lambda sha: not (sha[:8].isdigit() or sha[:8].isalpha()))
+    repo.story(13, "Results show while I type", status=f"built in {built[:8]}, fixed in {fixed[:8]}")
+    repo.commit("Status", "docs/stories/01-recipes.md")
+
+    assert repo.feed() == ["Keep the cursor in place"]
+    for options in [[], ["--each-merge"]]:
+        checked = repo.run("--check", f"{built}..{fixed}", *options)
+        assert checked.returncode == 0, checked.stdout
+        assert "       Keep the cursor in place\n" in checked.stdout
+        assert "Results show while I type" not in checked.stdout
+
+
 def test_check_fails_for_a_change_whats_new_would_not_mention(repo):
     repo.git("checkout", "-q", "-b", "side")
     repo.commit("Recipes: a bigger picture (my-app-zzzz)", "app/picture.txt")
