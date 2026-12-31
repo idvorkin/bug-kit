@@ -33,6 +33,23 @@ Pulling and deployment use `~/.config/bug-kit/apps.json`, the listener's file. W
 - `scripts/bump-apps.py <version> [--apply] [--only …] [--pin minor]`: moves every app's pin and lockfile onto a release ([releasing.md](releasing.md)).
 - `scripts/bugkit-scripts.sh [--min n]`: which BugKit's scripts an app runs: `$BUG_KIT`, `~/gits/bug-kit`, then the package checkout ([releasing.md](releasing.md#scripts-from-one-place)).
 
+## Background jobs
+
+Four jobs can run in the background on a Mac, each under a small signed app whose name macOS shows in Login Items and in
+its "can run in the background" notice:
+
+| Shown as | Install | Remove |
+| --- | --- | --- |
+| App Build Watcher | `scripts/ota-watch.sh install …` | `scripts/ota-watch.sh uninstall` |
+| BugKit Bug Listener | `listener/bug-listener install` | `listener/bug-listener uninstall` |
+| BugKit App Updater | `scripts/mac-update.sh schedule` | `scripts/mac-update.sh unschedule` |
+| BugKit Device Updater | `scripts/bugkit-device-update.py schedule` | `scripts/bugkit-device-update.py unschedule` |
+
+Each needs chop-conventions' `background-item` skill, in `~/.claude/skills` or `~/gits/chop-conventions`, uv, and the
+Mac's Apple Development identity. `scripts/background-item.sh` finds the skill. Installing replaces a job with the same
+label, starts it at once and may bring one macOS notice. To see what is installed:
+`~/gits/chop-conventions/skills/background-item/background_item.py status`.
+
 ## Sources
 
 The rules come from these places:

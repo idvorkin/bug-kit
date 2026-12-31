@@ -200,7 +200,14 @@ Story 038. One watcher publishes every app's main after its merges, outside the 
 
 ```sh
 scripts/ota-watch.sh --thread <cockpit thread> ~/gits/example-app ~/gits/other-app …   # foreground
+scripts/ota-watch.sh install --thread <cockpit thread> ~/gits/example-app …              # from now on, at each login
+scripts/ota-watch.sh uninstall
 ```
+
+`install` runs it as [App Build Watcher](README.md#background-jobs), from the main checkout. Put its settings (the
+`OTA_WATCH_…` variables) in `~/.config/bug-kit/ota-watch.env`, one `NAME=value` per line; it reads them when it starts.
+Run `install` again to change the apps or the threads. That restarts the watcher: a build under way is lost and starts
+again, so do it between builds. Its log is `~/tmp/agent/ota-watch/launchd.log`.
 
 Each pass (every `OTA_WATCH_POLL`, 60 s) fetches each app's `origin/main`. Once main has been unchanged for
 `OTA_WATCH_QUIET` (600 s, so a merge batch is one build), or has kept moving for 30 minutes, and
@@ -328,7 +335,7 @@ has another bundle id.
 ```sh
 scripts/mac-update.sh check                  # preview the update without changing apps
 scripts/mac-update.sh run                    # check and update all listed apps once
-scripts/mac-update.sh schedule               # every 5 minutes from now on, with launchd
+scripts/mac-update.sh schedule               # every 5 minutes from now on, as BugKit App Updater
 scripts/mac-update.sh back example-app       # the version before; again returns to the newer one
 scripts/mac-update.sh install example-app Build/…/Example.app   # a build made here, or an app's first install
 scripts/mac-update.sh unschedule
@@ -367,7 +374,7 @@ reach. In `~/.config/bug-kit/apps.json`, `cockpit` at the top is the Cockpit's h
 ```sh
 scripts/bugkit-device-update.py check          # fetch the packages and say what it would install; installs nothing
 scripts/bugkit-device-update.py run            # one pass over the listed apps and the devices
-scripts/bugkit-device-update.py schedule       # every 5 minutes from now on, with launchd
+scripts/bugkit-device-update.py schedule       # every 5 minutes from now on, as BugKit Device Updater
 scripts/bugkit-device-update.py unschedule
 ```
 

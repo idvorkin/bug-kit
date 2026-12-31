@@ -158,30 +158,18 @@ listener/bug-listener --once --dry-run --backfill   # what first contact would f
 **In a Herdr pane.** Open a pane in the driver's workspace and run `~/gits/bug-kit/listener/bug-listener`. The pane
 shows one short line per step. Notifications come from `herdr notification show`.
 
-**Under launchd.** Save this as `~/Library/LaunchAgents/com.example.bug-listener.plist`, replacing `YOU` with your
-user name, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.bug-listener.plist`. PATH
-must reach `uv`, `gh`, `bd` and `herdr`. A login agent (gui domain) is required, because `gh` reads its token from
-the login keychain.
+**Always on.** Install it from the main checkout, once per Mac:
 
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>com.example.bug-listener</string>
-  <key>ProgramArguments</key>
-  <array><string>/Users/YOU/gits/bug-kit/listener/bug-listener</string></array>
-  <key>EnvironmentVariables</key>
-  <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>/Users/YOU/tmp/agent/bugs/launchd.out</string>
-  <key>StandardErrorPath</key><string>/Users/YOU/tmp/agent/bugs/launchd.err</string>
-</dict>
-</plist>
+```sh
+listener/bug-listener install                                   # add --config <file> or --interval <seconds> as needed
+listener/bug-listener uninstall
 ```
 
-Stop it with `launchctl bootout gui/$(id -u)/com.example.bug-listener`.
+It starts now and at each login, and again when it ends. macOS shows it as BugKit Bug Listener
+([background jobs](README.md#background-jobs)). Run `install` again to change what it is given; that restarts it.
+What it prints goes to `~/tmp/agent/bugs/launchd.out` and `launchd.err`. It looks for `uv`, `gh`, `bd` and `herdr` in
+`/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. It is a login item because `gh` reads its token from the login
+keychain.
 
 ## Automatic crash discovery
 

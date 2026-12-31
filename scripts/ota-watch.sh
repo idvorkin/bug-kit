@@ -19,6 +19,11 @@
 #     --send-thread ID  send the packages to this Cockpit thread (larry post) instead of over ssh; default ssh.
 #                  Not for an app with a test round: its packages go straight to the Cockpit
 #
+#   scripts/ota-watch.sh install [--thread ID] [--send-thread ID] <app checkout>...
+#                  run it so from now on and at each login, as App Build Watcher (background-item.sh), with the settings in
+#                  ~/.config/bug-kit/ota-watch.env. Again to change what it is given. It restarts a watcher that runs
+#   scripts/ota-watch.sh uninstall    stop that
+#
 # Environment: OTA_WATCH_POLL (seconds between passes, 60), OTA_WATCH_QUIET (seconds main must be unchanged before
 # building, 600; it waits for that 30 minutes at most), OTA_WATCH_MAX_CPU (90) and OTA_ROUND_MAX_CPU
 # (85: some of a round's tests measure time), the percent of all cores in use from which no build and no round starts,
@@ -35,6 +40,12 @@ set -uo pipefail
 kit=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 . "$kit/release-common.sh"
 . "$kit/ota-remote.sh"
+label=com.$(id -un).ota-watch.bugkit
+installing=0
+case ${1:-} in
+  install) installing=1; shift ;;
+  uninstall) exec "$kit/background-item.sh" uninstall "$label" ;;
+esac
 args=("$@")
 once=0 thread="" send_thread="" repos=()
 while [ $# -gt 0 ]; do
@@ -56,6 +67,31 @@ log=${OTA_UPLOAD_LOG:-$HOME/tmp/agent/notes/ota-uploads.log}
 if [ -n "$send_thread" ]; then
   command -v larry >/dev/null || { echo "ota-watch: --send-thread needs larry on the PATH" >&2; exit 69; }
   export OTA_SEND_THREAD=$send_thread
+fi
+if [ "$installing" = 1 ]; then
+  [ "$once" = 0 ] || { echo "ota-watch: an installed watcher runs on; leave out --once" >&2; exit 64; }
+  [ ! -f "$kit/../.git" ] || { echo "ota-watch: this is a worktree, which may go away; install from the main checkout" >&2; exit 64; }
+  for i in "${!repos[@]}"; do
+    repos[i]=$(cd "${repos[i]}" && pwd -P) || exit 64
+  done
+  launchd_log=$HOME/tmp/agent/ota-watch/launchd.log
+  mkdir -p "$(dirname "$launchd_log")" || exit 74
+  python3 -c '
+import plistlib, sys
+label, log, home, *command = sys.argv[1:]
+start = "set -a; [ ! -f \"$0\" ] || . \"$0\"; set +a; exec \"$@\""
+sys.stdout.buffer.write(plistlib.dumps({
+    "Label": label,
+    "ProgramArguments": ["/bin/bash", "-c", start, home + "/.config/bug-kit/ota-watch.env", *command],
+    "EnvironmentVariables": {"PATH": home + "/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:"
+                                     "/usr/bin:/bin:/usr/sbin:/sbin"},
+    "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 60, "ProcessType": "Background",
+    "StandardOutPath": log, "StandardErrorPath": log}))
+' "$label" "$launchd_log" "$HOME" "$kit/ota-watch.sh" ${thread:+--thread "$thread"} \
+    ${send_thread:+--send-thread "$send_thread"} "${repos[@]}" |
+    "$kit/background-item.sh" install "App Build Watcher" || exit $?
+  echo "ota-watch: installed as App Build Watcher; its log is $launchd_log"
+  exit 0
 fi
 mkdir -p "$state" || exit 1
 export OTA_WATCH_STATE=$state OTA_WATCH_THREAD=$thread

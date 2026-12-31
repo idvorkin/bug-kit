@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from background_items import BackgroundItems  # noqa: E402
 from local_server import LocalServer  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parents[1] / "bugkit-device-update.py"
@@ -403,23 +404,24 @@ def test_without_the_cockpit_no_device_is_asked(home):
     assert not (home.devices / "asked").exists()
 
 
-def test_the_schedule_runs_the_script_itself_and_not_from_a_worktree(home):
+def test_the_schedule_runs_the_script_as_bugkit_device_updater_and_not_from_a_worktree(home):
+    """The name is Igor's ask of 2026-12-31 (test_background_items.py)."""
     kit = home.tmp / "kit"
     (kit / "scripts").mkdir(parents=True)
     script = kit / "scripts" / SCRIPT.name
     shutil.copy(SCRIPT, script)
-    (home.tmp / "bin/launchctl").write_text(f'#!/bin/bash\necho "$@" >>"{home.tmp}/launchctl"\n')
-    (home.tmp / "bin/launchctl").chmod(0o755)
-    plist = home.tmp / "home/Library/LaunchAgents/com.bugkit.device-update.plist"
+    shutil.copy(SCRIPT.parent / "background-item.sh", kit / "scripts")
+    items = BackgroundItems(home.tmp / "home")
 
-    def schedule():
-        return subprocess.run([str(script), "schedule", "10"], capture_output=True, text=True, env=home.env, timeout=60)
+    def run(*args):
+        return subprocess.run([str(script), *args], capture_output=True, text=True, env=home.env, timeout=60)
 
     (kit / ".git").write_text("gitdir: elsewhere\n")
-    assert schedule().returncode == 64 and not plist.exists()
+    assert run("schedule", "10").returncode == 64 and items.names() == []
     (kit / ".git").unlink()
     (kit / ".git").mkdir()
-    assert schedule().returncode == 0
-    made = plistlib.loads(plist.read_bytes())
+    assert run("schedule", "10").returncode == 0
+    made = items.job("BugKit Device Updater")
     assert made["ProgramArguments"] == [str(script), "run"] and made["StartInterval"] == 600
-    assert (home.tmp / "launchctl").read_text().splitlines()[-1] == f"bootstrap gui/{os.getuid()} {plist}"
+    assert run("unschedule").returncode == 0
+    assert items.removed() == ["com.bugkit.device-update"]

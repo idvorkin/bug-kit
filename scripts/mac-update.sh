@@ -9,8 +9,8 @@
 #   mac-update.sh back <app>              the version before, in place again; again returns to the newer one. `run` never
 #                                         brings back the build that was left, only a newer one
 #   mac-update.sh install <app> <x.app>   put a build made here in place, also an app's first; the last one is kept
-#   mac-update.sh schedule [minutes]      `run` every so many minutes (5) with launchd, from now on; again after this
-#                                         script or Tools/mac-update changed
+#   mac-update.sh schedule [minutes]      `run` every so many minutes (5) with launchd, from now on, as BugKit App Updater
+#                                         (background-item.sh); again after this script or Tools/mac-update changed
 #   mac-update.sh unschedule              stop that
 #
 # <app> is a name or bundle id in ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG). An app is listed by its "mac" entry, and
@@ -28,7 +28,6 @@ kit=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
 shelves="$HOME/Library/Application Support/BugKit Mac updates"
 helper=$shelves/bugkit-mac-update
 label=com.bugkit.mac-update
-plist=$HOME/Library/LaunchAgents/$label.plist
 log=$HOME/Library/Logs/bugkit-mac-update.log
 usage() { sed -n '2,/^set /{ /^set /d; p; }' "$0" | sed 's/^# \{0,1\}//'; }
 
@@ -58,23 +57,21 @@ case ${1:-} in
   schedule)
     minutes=${2:-5}
     [[ $minutes =~ ^[1-9][0-9]{0,3}$ ]] || { echo "mac-update: how many minutes is $minutes?" >&2; exit 64; }
-    # launchd runs the signed program itself, so macOS judges its team, and nothing is built or signed unattended.
+    # launchd's job becomes the signed program itself, so macOS judges its team, and nothing is built or signed unattended.
     build || { echo "mac-update: the helper couldn't be built or signed; nothing changed" >&2; exit 1; }
-    mkdir -p "$(dirname "$plist")" "$(dirname "$log")" || exit 74
-    rm -f "$plist.new"
+    mkdir -p "$(dirname "$log")" || exit 74
+    plist=$(mktemp -d)/$label.plist || exit 74
+    trap 'rm -rf "$(dirname "$plist")"' EXIT
     for entry in ":Label string $label" ":ProgramArguments array" ":ProgramArguments:0 string $helper" \
       ":ProgramArguments:1 string run" ":StartInterval integer $((minutes * 60))" ":RunAtLoad bool true" \
       ":ProcessType string Background" ":StandardOutPath string $log" ":StandardErrorPath string $log"; do
-      /usr/libexec/PlistBuddy -c "Add $entry" "$plist.new" >/dev/null || exit 74
+      /usr/libexec/PlistBuddy -c "Add $entry" "$plist" >/dev/null || exit 74
     done
-    mv -f "$plist.new" "$plist" || exit 74
-    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null
-    launchctl bootstrap "gui/$(id -u)" "$plist" || exit $?
+    "$kit/scripts/background-item.sh" install "BugKit App Updater" <"$plist" || exit $?
     echo "mac-update: every $minutes minutes from now on; its log is $log"
     ;;
   unschedule)
-    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null
-    rm -f "$plist"
+    "$kit/scripts/background-item.sh" uninstall "$label" || exit $?
     echo "mac-update: no longer scheduled"
     ;;
   -h | --help) usage ;;
