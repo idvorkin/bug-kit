@@ -101,7 +101,12 @@ def test_a_job_that_could_not_run_is_not_installed(mac):
     assert mac.watcher("install", "no-such-app").returncode == 64
     assert mac.watcher("install", "--once", "example-app").returncode == 64
     assert mac.listener("--config", "no-such-file.json", "install").returncode == 2
-    (mac.settings / "apps.json").write_text('{"apps": []}')
+    (mac.settings / "apps.json").write_text('{"apps": [{"name": "example", "bundle": "com.example.app"}]}')
+    for flag in ("--once", "--dry-run", "--backfill"):
+        for command in ("install", "uninstall"):
+            out = mac.listener(flag, command)
+            assert out.returncode == 2 and "poll" in out.stdout, out
+    assert not any(mac.items.kept.iterdir())
     (mac.kit / ".git").rmdir()
     (mac.kit / ".git").write_text("gitdir: elsewhere\n")  # a worktree, which may go away
     assert mac.watcher("install", "example-app").returncode == 64

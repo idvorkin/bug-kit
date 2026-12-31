@@ -1733,6 +1733,9 @@ def main(
     config: Path = typer.Option(CONFIG, "--config", help="The apps file."),
 ) -> None:
     global DRY
+    if ctx.invoked_subcommand in ("install", "uninstall") and (once or dry_run or backfill):
+        print("ERROR: --once, --dry-run and --backfill are for a poll only")
+        raise typer.Exit(2)
     ctx.obj = {"config": config, "interval": interval}
     if ctx.invoked_subcommand is not None:
         return
