@@ -205,7 +205,8 @@ scripts/ota-watch.sh uninstall
 ```
 
 `install` runs it as [App Build Watcher](README.md#background-jobs), from the main checkout. Put its settings (the
-`OTA_WATCH_…` variables) in `~/.config/bug-kit/ota-watch.env`, one `NAME=value` per line; it reads them when it starts.
+`OTA_WATCH_…` variables) in `~/.config/bug-kit/ota-watch.env`, one `NAME=value` per line. Bash reads the file at startup.
+Quote values with spaces, for example `OTA_WATCH_STATE="/Users/me/Build State"`.
 Run `install` again to change the apps or the threads. That restarts the watcher: a build under way is lost and starts
 again, so do it between builds. Its log is `~/tmp/agent/ota-watch/launchd.log`.
 

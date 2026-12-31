@@ -4,7 +4,6 @@ running in the background is installed under a name that says what it is, and st
 uv run --with typer --with pytest pytest scripts/tests/test_background_items.py
 """
 
-import getpass
 import json
 import os
 import shutil
@@ -31,15 +30,19 @@ class Mac:
             shutil.copytree(ROOT / folder, self.kit / folder, ignore=shutil.ignore_patterns("tests", "__pycache__"))
         self.items = BackgroundItems(home)
         (home / "bin").mkdir()
-        (home / "bin/larry").write_text("#!/bin/bash\n")
-        (home / "bin/larry").chmod(0o755)
+        larry = home / ".local/bin/larry"
+        larry.parent.mkdir(parents=True)
+        larry.write_text('#!/bin/bash\necho "$0"\n')
+        larry.chmod(0o755)
         self.app = home / "gits/example-app"
         self.app.mkdir()
         self.settings = home / ".config/bug-kit"
         self.settings.mkdir(parents=True)
 
-    def run(self, *command, **kw):
-        env = {**os.environ, "HOME": str(self.home), "PATH": f"{self.home}/bin:{os.environ['PATH']}"}
+    def run(self, *command, env=None, **kw):
+        if env is None:
+            env = {**os.environ, "HOME": str(self.home), "LOGNAME": "stale-account",
+                   "PATH": f"{self.home}/bin:{os.environ['PATH']}", "BUG_KIT_CONFIG": str(self.settings / "apps.json")}
         return subprocess.run([str(part) for part in command], env=env, capture_output=True, text=True, timeout=60, **kw)
 
     def watcher(self, *args):
@@ -59,7 +62,7 @@ def test_the_build_watcher_is_installed_by_name_with_what_it_was_given(mac):
     assert out.returncode == 0, out.stderr
     assert mac.items.names() == ["App Build Watcher"]
     job = mac.items.job("App Build Watcher")
-    assert job["Label"] == f"com.{getpass.getuser()}.ota-watch.bugkit"
+    assert job["Label"] == f"com.{subprocess.check_output(['id', '-un'], text=True).strip()}.ota-watch.bugkit"
     command = job["ProgramArguments"]
     start = command.index(str(mac.kit / "scripts/ota-watch.sh"))
     assert command[start + 1:] == ["--thread", "builds", "--send-thread", "packages", str(mac.app)]
@@ -67,9 +70,10 @@ def test_the_build_watcher_is_installed_by_name_with_what_it_was_given(mac):
     assert Path(job["StandardOutPath"]).parent.is_dir()  # launchd makes the file, not its folder
 
     # What stands before the watcher starts it, with or without the settings file.
-    assert mac.run(*command[:start], "/bin/echo", "it", "runs").stdout == "it runs\n"
-    (mac.settings / "ota-watch.env").write_text("OTA_WATCH_QUIET=900\n")
-    assert "OTA_WATCH_QUIET=900" in mac.run(*command[:start], "/usr/bin/env").stdout.splitlines()
+    env = {"HOME": str(mac.home), **job["EnvironmentVariables"]}
+    assert mac.run(*command[:start], "larry", env=env).stdout == f"{mac.home}/.local/bin/larry\n"
+    (mac.settings / "ota-watch.env").write_text('OTA_WATCH_STATE="/Users/me/Build State"\n')
+    assert "OTA_WATCH_STATE=/Users/me/Build State" in mac.run(*command[:start], "/usr/bin/env", env=env).stdout.splitlines()
 
     assert mac.watcher("uninstall").returncode == 0
     assert mac.items.removed() == [job["Label"]]
@@ -82,7 +86,7 @@ def test_the_bug_listener_is_installed_by_name_with_its_own_settings(mac):
     assert out.returncode == 0, out.stdout + out.stderr
     assert mac.items.names() == ["BugKit Bug Listener"]
     job = mac.items.job("BugKit Bug Listener")
-    assert job["Label"] == f"com.{getpass.getuser()}.bug-listener"
+    assert job["Label"] == f"com.{subprocess.check_output(['id', '-un'], text=True).strip()}.bug-listener"
     assert job["ProgramArguments"] == [str(mac.kit / "listener/bug-listener"), "--config",
                                        str(mac.settings / "apps.listener.json"), "--interval", "60"]
     assert job["KeepAlive"] and job["RunAtLoad"]
@@ -105,8 +109,33 @@ def test_a_job_that_could_not_run_is_not_installed(mac):
     assert mac.items.names() == []
 
 
-def test_without_the_tool_the_installer_says_what_is_missing(mac):
+def test_without_the_tool_each_installer_leaves_the_home_alone(mac):
+    """The missing skill must stop preparation, including rebuilding an already scheduled helper."""
     shutil.rmtree(mac.home / ".claude")
-    out = mac.watcher("install", "example-app")
-    assert out.returncode == 69 and "chop-conventions" in out.stderr
-    assert "installed" not in out.stdout
+    (mac.settings / "apps.json").write_text(json.dumps({"cockpit": "https://example.org", "apps": [
+        {"name": "example", "bundle": "com.example.app", "auto_install": True}]}))
+    helper = mac.home / "Library/Application Support/BugKit Mac updates/bugkit-mac-update"
+    helper.parent.mkdir(parents=True)
+    helper.write_bytes(b"old helper")
+    shutil.copytree(ROOT / "Tools/mac-update", mac.kit / "Tools/mac-update")
+    (mac.kit / "Sources/BugKit").mkdir(parents=True)
+    shutil.copy(ROOT / "Sources/BugKit/MacUpdateShared.swift", mac.kit / "Sources/BugKit")
+    for name, body in {"lockf": 'shift 4; exec "$@"', "codesign": "exit 0",
+                       "xcrun": 'for a; do last=$a; done; echo built >"$last"'}.items():
+        stub = mac.home / "bin" / name
+        stub.write_text(f"#!/bin/bash\n{body}\n")
+        stub.chmod(0o755)
+
+    scripts = mac.kit / "scripts"
+    before = set(mac.home.rglob("*"))
+    for command, code in [
+        (("/bin/bash", scripts / "ota-watch.sh", "install", mac.app), 69),
+        ((sys.executable, mac.kit / "listener/bug-listener", "install"), 69),
+        (("/bin/bash", scripts / "mac-update.sh", "schedule"), 69),
+        ((sys.executable, scripts / "bugkit-device-update.py", "schedule"), 74),
+    ]:
+        out = mac.run(*command)
+        assert out.returncode == code and "chop-conventions" in out.stderr, out
+        assert "installed" not in out.stdout
+        assert set(mac.home.rglob("*")) == before
+        assert helper.read_bytes() == b"old helper"

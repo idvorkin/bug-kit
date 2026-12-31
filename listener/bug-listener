@@ -21,11 +21,11 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import fcntl
-import getpass
 import hashlib
 import json
 import os
 import plistlib
+import pwd
 import re
 import shutil
 import subprocess
@@ -45,7 +45,7 @@ STATE = HOME / "tmp" / "agent" / "bugs"
 LOG = STATE / "listener.log"
 SEEN = STATE / "seen.json"
 INBOX = STATE / "inbox.jsonl"
-LABEL = f"com.{getpass.getuser()}.bug-listener"  # its background item
+LABEL = f"com.{pwd.getpwuid(os.getuid()).pw_name}.bug-listener"  # its background item
 # One poll at a time (bug-s5l): each poll loads seen.json once and replaces it at the end, so two at once file one
 # report twice. `--once` waits this long for a poll in flight; the always-on loop skips its tick instead.
 LOCK_WAIT_SECONDS = 600
@@ -1706,6 +1706,7 @@ def install(ctx: typer.Context, config: Optional[Path] = typer.Option(None, "--c
     except (OSError, ValueError, TypeError) as e:
         print(f"ERROR: {e}")
         raise typer.Exit(2)
+    background_item("check")
     STATE.mkdir(parents=True, exist_ok=True)
     background_item("install", "BugKit Bug Listener", job=plistlib.dumps({
         "Label": LABEL,

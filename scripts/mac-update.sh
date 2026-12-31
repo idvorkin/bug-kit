@@ -57,6 +57,7 @@ case ${1:-} in
   schedule)
     minutes=${2:-5}
     [[ $minutes =~ ^[1-9][0-9]{0,3}$ ]] || { echo "mac-update: how many minutes is $minutes?" >&2; exit 64; }
+    "$kit/scripts/background-item.sh" check || exit $?
     # launchd's job becomes the signed program itself, so macOS judges its team, and nothing is built or signed unattended.
     build || { echo "mac-update: the helper couldn't be built or signed; nothing changed" >&2; exit 1; }
     mkdir -p "$(dirname "$log")" || exit 74

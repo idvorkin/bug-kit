@@ -11,8 +11,17 @@ class BackgroundItems:
         self.kept.mkdir(parents=True)
         tool = home / ".claude/skills/background-item/background_item.py"
         tool.parent.mkdir(parents=True)
-        tool.write_text(f'#!/bin/bash\ncase $1 in\ninstall) cat >"{self.kept}/$3" ;;\n'
-                        f'uninstall) echo "$2" >>"{self.kept}/removed" ;;\nesac\n')
+        tool.write_text(f'''#!/bin/bash
+case $1:$# in
+  install:4)
+    [[ $2 == --name && -n $3 && $4 == - ]] || exit 64
+    cat >"{self.kept}/$3" ;;
+  uninstall:2)
+    [[ -n $2 ]] || exit 64
+    echo "$2" >>"{self.kept}/removed" ;;
+  *) exit 64 ;;
+esac
+''')
         tool.chmod(0o755)
 
     def names(self) -> list[str]:

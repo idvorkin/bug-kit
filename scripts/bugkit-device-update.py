@@ -457,6 +457,8 @@ def schedule(minutes):
     if (script.parents[1] / ".git").is_file():
         raise Stop("this is a worktree, which may go away; schedule it from the main checkout", 64)
     config()
+    if subprocess.run([str(BACKGROUND_ITEM), "check"]).returncode != 0:
+        raise Stop("the schedule wasn't set up", 74)
     LOG.parent.mkdir(parents=True, exist_ok=True)
     job = plistlib.dumps({
         "Label": LABEL, "ProgramArguments": [str(script), "run"], "StartInterval": int(minutes) * 60, "RunAtLoad": True,
