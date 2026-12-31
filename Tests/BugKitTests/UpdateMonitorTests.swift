@@ -1,6 +1,6 @@
-// Stories 036, 037, 103 and 104: the automatic update check. Expectations come from the stories' scenarios: the
+// Stories 036, 037, 103, 104 and 110: the automatic update check. Expectations come from the stories' scenarios: the
 // 30-minute throttle, which build is offered, dismissal per build, the log, the once-only announcement, nothing while
-// the app is busy, and iOS's install question once per build.
+// the app is busy, iOS's install question once per build, and the wait that a caution's later choice starts.
 
 import Foundation
 import Testing
@@ -464,4 +464,71 @@ private let new = listed("app-cccc3333", sha: "cccc3333", number: "120", at: "20
   opening.leave()
   clock.now += 60
   #expect(check.takeQuestion(openedAt: opening.window(inFront: true, now: clock.now))?.name == new.name)
+}
+
+// MARK: Story 110: a caution and its later choice
+
+@MainActor @Test func theLaterChoiceHoldsBackEveryOfferAlsoOfANewerBuildUntilTheNextDay() async {
+  let server = Server([old, mid])
+  let clock = Clock()
+  clock.now = Calendar.current.startOfDay(for: clock.now) + 10 * 3600
+  let store = defaults()
+  let build = running("aaaa1111", number: "100")
+  let check = monitor(server, running: build, defaults: store, clock: clock)
+  await check.checkIfDue(.launch)
+  check.installLater(mid)
+  #expect(check.banner == nil)
+  #expect(check.nextQuestion(openedAt: clock.now) == nil)
+  // 11:30 PM, with a newer build, after a relaunch.
+  server.serve([old, mid, new])
+  clock.now += 13 * 3600 + 30 * 60
+  let relaunched = monitor(server, running: build, defaults: store, clock: clock)
+  #expect(await relaunched.backgroundCheck() == nil)
+  #expect(relaunched.banner == nil)
+  #expect(relaunched.nextQuestion(openedAt: clock.now) == nil)
+  // 12:10 AM.
+  clock.now += 40 * 60
+  #expect(await relaunched.backgroundCheck()?.name == new.name)
+  #expect(relaunched.banner?.name == new.name)
+  #expect(relaunched.nextQuestion(openedAt: clock.now)?.name == new.name)
+}
+
+@MainActor @Test func onceTheWaitIsOverTheNextOpeningAsksAgainAboutABuildAskedAboutBefore() async {
+  let clock = Clock()
+  clock.now = Calendar.current.startOfDay(for: clock.now) + 10 * 3600
+  let log = Log()
+  let store = defaults()
+  let check = monitor(
+    Server([old, new]), running: running("aaaa1111", number: "100"), defaults: store, clock: clock, log: log)
+  await check.checkIfDue(.launch)
+  // Install now, then Cancel in iOS's question: the banner stays, and its later choice is tapped.
+  check.markAsked(new)
+  #expect(check.nextQuestion(openedAt: clock.now) == nil)
+  check.installLater(new)
+  #expect(log.events.last?["action"] == .string("install_later"))
+  // Updates installs during the wait too; cancelled again, that doesn't use up the question after it.
+  check.markAsked(new)
+  clock.now += 20 * 60
+  BugKitUpdates.endInstallWait(logger: { log.record($0, $1) }, defaults: store)
+  #expect(log.events.last?["action"] == .string("install_wait_over"))
+  #expect(check.banner?.name == new.name)
+  #expect(check.nextQuestion(openedAt: clock.now)?.name == new.name)
+}
+
+@MainActor @Test func aCautionIsShownOncePerOpeningAndAgainAtTheNextWhenNobodyAnswered() async {
+  let clock = Clock()
+  let check = monitor(
+    Server([old, new]), running: running("aaaa1111", number: "100"), defaults: defaults(), clock: clock)
+  let opening = BugKitOpening()
+  #expect(!opening.takeCaution())
+  await check.checkIfDue(.launch)
+  #expect(check.nextQuestion(openedAt: opening.window(inFront: true, now: clock.now))?.name == new.name)
+  #expect(opening.takeCaution())
+  // A second window that came back with the first.
+  #expect(!opening.takeCaution())
+  // The app got busy and the dialog closed unanswered; the app is opened again.
+  opening.leave()
+  clock.now += 60
+  #expect(check.nextQuestion(openedAt: opening.window(inFront: true, now: clock.now))?.name == new.name)
+  #expect(opening.takeCaution())
 }

@@ -72,7 +72,25 @@ import Foundation
         .bugKitUpdates(logger: log.logger, asksOnOpen: true)
     }
   }
+
+  /// Story 110: one caution for the root view and for the Settings row.
+  let watchCaution = BugKitInstallCaution(
+    "The watch app is gone for some minutes while iOS replaces it.", later: "After my workout")
+
+  struct RootWithACaution: View {
+    let log: SessionLog
+
+    var body: some View {
+      NavigationStack {
+        List { BugKitUpdatesLink(logger: log.logger, caution: watchCaution) }
+      }
+      .bugKitUpdates(logger: log.logger, asksOnOpen: true, caution: watchCaution)
+    }
+  }
 #endif
+
+/// What the person waited for is over; any thread, also in the background.
+func workoutFinished(log: SessionLog) { BugKitUpdates.endInstallWait(logger: log.logger) }
 
 /// Work that outlives its view keeps its own mark.
 final class CallModel {

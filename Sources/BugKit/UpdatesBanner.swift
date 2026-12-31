@@ -1,8 +1,9 @@
 //  The automatic update check's SwiftUI side (stories 036, 037): `.bugKitUpdates(…)` on the app's root view checks
 //  the Cockpit on launch and on each return to the foreground (at most every 30 minutes, `BugKitUpdateMonitor`) and
 //  shows "Build N is ready: What's new · Install" until the person installs or closes it, but not while the app is busy
-//  (story 103). `.bugKitUpdateNotifications` on the app's scene adds the optional background notification. Both compile
-//  on every platform and act only on an iPhone or iPad: an over-the-air install (`itms-services://`) exists only there.
+//  (story 103). An app's caution (story 110) is said there and in a dialog of BugKit's own before iOS's question.
+//  `.bugKitUpdateNotifications` on the app's scene adds the optional background notification. Both compile on every
+//  platform and act only on an iPhone or iPad: an over-the-air install (`itms-services://`) exists only there.
 
 #if canImport(SwiftUI)
   import SwiftUI
@@ -14,28 +15,31 @@
     /// `about` and `extraRows`: what the app's Updates row carries, so *What's new* opens the same page.
     /// `asksOnOpen` (story 104, default off): iOS's install question opens by itself, once per build, when the app is
     /// opened and nothing is busy (`BugKitBusy`). Turn it on only once the app's builds are tested before they are served.
+    /// `caution` (story 110): said in the banner, and with `asksOnOpen` in a dialog before iOS's question, each with its
+    /// later choice first; that one holds every offer back until `BugKitUpdates.endInstallWait` or the next day.
     public func bugKitUpdates(
       logger: BugLogger? = nil, bundle: Bundle = .main, backgroundRefresh: String? = nil,
-      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = [], asksOnOpen: Bool = false
+      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = [], asksOnOpen: Bool = false,
+      caution: BugKitInstallCaution? = nil
     ) -> some View {
       bugKitUpdates(
         cockpit: BugKitUpdates.cockpitURL(infoDictionary: bundle.infoDictionary ?? [:]),
         running: BugKitRunningBuild(bundle: bundle), logger: logger, backgroundRefresh: backgroundRefresh,
-        about: about, extraRows: extraRows, asksOnOpen: asksOnOpen)
+        about: about, extraRows: extraRows, asksOnOpen: asksOnOpen, caution: caution)
     }
 
     /// Story 036, for an app whose Cockpit address is its own setting: nil checks nothing and shows nothing.
-    /// `asksOnOpen`: see the settings-only form.
+    /// `asksOnOpen` and `caution`: see the settings-only form.
     public func bugKitUpdates(
       cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
       backgroundRefresh: String? = nil, about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = [],
-      asksOnOpen: Bool = false
+      asksOnOpen: Bool = false, caution: BugKitInstallCaution? = nil
     ) -> some View {
       #if os(iOS) && !targetEnvironment(macCatalyst)
         return modifier(
           BugKitUpdatesBanner(
             cockpit: cockpit, running: running, logger: logger, backgroundRefresh: backgroundRefresh, about: about,
-            extraRows: extraRows, asksOnOpen: asksOnOpen))
+            extraRows: extraRows, asksOnOpen: asksOnOpen, caution: caution))
       #else
         return self
       #endif
@@ -87,6 +91,7 @@
     let about: BugKitAboutInfo?
     let extraRows: [BugKitAboutRow]
     let asksOnOpen: Bool
+    let caution: BugKitInstallCaution?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var offer: CockpitBuild?
@@ -95,6 +100,7 @@
     @State private var openedAt: Date?
     @State private var showingWhatsNew = false
     @StateObject private var installs = BugKitInstallTracker()
+    @StateObject private var dialog = BugKitCautionDialog()
 
     /// Holds no state of its own (it is all in UserDefaults), so one per call is the same as a shared one.
     @MainActor private var monitor: BugKitUpdateMonitor {
@@ -107,12 +113,15 @@
           if let offer { banner(offer) }
         }
         .animation(.default, value: offer?.name)
+        .background { if caution != nil { BugKitCautionDialog.Anchor(dialog: dialog) } }
         .sheet(isPresented: $showingWhatsNew) {
           NavigationStack {
-            BugKitUpdatesView(cockpit: cockpit, running: running, logger: logger, about: about, extraRows: extraRows)
-              .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { showingWhatsNew = false } }
-              }
+            BugKitUpdatesView(
+              cockpit: cockpit, running: running, logger: logger, about: about, extraRows: extraRows, caution: caution
+            )
+            .toolbar {
+              ToolbarItem(placement: .confirmationAction) { Button("Done") { showingWhatsNew = false } }
+            }
           }
         }
         .task { await check(.launch) }
@@ -128,27 +137,42 @@
           default: break
           }
         }
-        .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { _ in
-          offer = monitor.banner
-        }
-        .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in
-          offer = monitor.banner
-        }
+        .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { _ in follow() }
+        .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in follow() }
+    }
+
+    @MainActor private func follow() {
+      offer = monitor.banner
+      dialog.close(unlessFor: offer)
     }
 
     @MainActor private func check(_ trigger: BugKitUpdateTrigger) async {
-      offer = monitor.banner
+      follow()
       await monitor.checkIfDue(trigger)
-      offer = monitor.banner
-      guard asksOnOpen, let build = monitor.takeQuestion(openedAt: openedAt) else { return }
-      installs.install(build, cockpit: cockpit, running: running, openURL: openURL, automatic: true) {
-        logger?("updates", $0)
+      follow()
+      guard asksOnOpen else { return }
+      if let caution {
+        guard let build = monitor.nextQuestion(openedAt: openedAt), BugKitOpening.shared.takeCaution() else { return }
+        monitor.log("ask_caution", build)
+        dialog.show(caution, for: build, later: { monitor.installLater(build) }, install: { install(build) })
+      } else if let build = monitor.takeQuestion(openedAt: openedAt) {
+        installs.install(build, cockpit: cockpit, running: running, openURL: openURL, automatic: true) {
+          logger?("updates", $0)
+        }
       }
+    }
+
+    /// A tap on *Install* in the banner, or on *Install now* there or in the dialog.
+    @MainActor private func install(_ build: CockpitBuild) {
+      monitor.log("install_update", build)
+      monitor.markAsked(build)
+      installs.install(build, cockpit: cockpit, running: running, openURL: openURL) { logger?("updates", $0) }
     }
 
     private func banner(_ build: CockpitBuild) -> some View {
       VStack(alignment: .leading, spacing: 6) {
         bannerRow(build)
+        if let caution, build.installURL != nil { cautionRows(caution, build) }
         BugKitInstallProblemView(tracker: installs, logger: logger) { logger?("updates", $0) }
       }
       .padding(.horizontal, 12).padding(.vertical, 8)
@@ -168,7 +192,7 @@
     private func bannerRow(_ build: CockpitBuild) -> some View {
       HStack(spacing: 10) {
         Image(systemName: "arrow.down.app.fill").foregroundStyle(.tint).accessibilityHidden(true)
-        Text("\(BugKitUpdates.label(build)) is ready")
+        Text(BugKitUpdates.readyLine(build))
           .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
         Spacer(minLength: 4)
         Button("What's new") {
@@ -177,15 +201,11 @@
         }
         .font(.subheadline)
         .accessibilityIdentifier("bugkit-update-banner-whats-new")
-        if build.installURL != nil {
-          Button("Install") {
-            monitor.log("install_update", build)
-            monitor.markAsked(build)
-            installs.install(build, cockpit: cockpit, running: running, openURL: openURL) { logger?("updates", $0) }
-          }
-          .font(.subheadline.weight(.semibold))
-          .buttonStyle(.borderedProminent).controlSize(.small)
-          .accessibilityIdentifier("bugkit-update-banner-install")
+        if caution == nil, build.installURL != nil {
+          Button("Install") { install(build) }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.borderedProminent).controlSize(.small)
+            .accessibilityIdentifier("bugkit-update-banner-install")
         }
         Button {
           monitor.dismiss()
@@ -196,6 +216,28 @@
         .accessibilityLabel("Close")
         .accessibilityIdentifier("bugkit-update-banner-close")
       }
+    }
+
+    @ViewBuilder private func cautionRows(_ caution: BugKitInstallCaution, _ build: CockpitBuild) -> some View {
+      Text(caution.sentence)
+        .font(.subheadline)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("bugkit-update-banner-caution")
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 10) { cautionChoices(caution, build) }
+        VStack(alignment: .leading, spacing: 8) { cautionChoices(caution, build) }
+      }
+    }
+
+    @ViewBuilder private func cautionChoices(_ caution: BugKitInstallCaution, _ build: CockpitBuild) -> some View {
+      Button(caution.later) { monitor.installLater(build) }
+        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.borderedProminent).controlSize(.small)
+        .accessibilityIdentifier("bugkit-update-banner-later")
+      Button("Install now") { install(build) }
+        .font(.subheadline)
+        .buttonStyle(.bordered).controlSize(.small)
+        .accessibilityIdentifier("bugkit-update-banner-install")
     }
   }
 

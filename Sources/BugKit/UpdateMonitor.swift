@@ -3,7 +3,8 @@
 //  (story 035's `BugKitUpdates.check`) and remembers the newest build it may offer. The banner (`.bugKitUpdates(…)`,
 //  UpdatesBanner.swift) shows it until the person installs it or closes it. Foundation only, so the throttle, the
 //  offer rule and dismissal are tested on the host. Nothing is offered or asked while the app is busy (`BugKitBusy`, story
-//  103), and iOS's install question may open by itself once per build (story 104).
+//  103), and iOS's install question may open by itself once per build (story 104). An app's caution comes first, and its
+//  later choice holds everything back for a while (story 110).
 
 import Foundation
 
@@ -82,6 +83,9 @@ extension BugKitUpdates {
     if let version = build.version, !version.isEmpty { return "Build \(version)" }
     return "Build \(build.name)"
   }
+
+  /// "Build 5204 is ready": the banner's first line and the title of a caution's dialog.
+  static func readyLine(_ build: CockpitBuild) -> String { "\(label(build)) is ready" }
 }
 
 /// When the app was last opened, for the install question (story 104): launched, or brought back from the background.
@@ -102,6 +106,17 @@ final class BugKitOpening {
 
   /// The whole app went to the background.
   func leave() { opened = nil }
+
+  /// The opening a caution's dialog was shown for (story 110).
+  private var cautioned: Date?
+
+  /// Whether this window may show a caution's dialog: once per opening, so two windows that come back together don't
+  /// both ask, and one that closed because the app got busy doesn't return until the app is opened again.
+  func takeCaution() -> Bool {
+    guard let opened, cautioned != opened else { return false }
+    cautioned = opened
+    return true
+  }
 }
 
 /// The automatic check's state and steps, shared by every window of the app through `defaults` (stories 036, 037).
@@ -128,6 +143,8 @@ public final class BugKitUpdateMonitor {
   static let confirmedKey = "bugkit.updates.lastAnswer"
   /// The commits iOS's question was opened for, newest last.
   static let askedKey = "bugkit.updates.askedCommits"
+  /// When the person chose a caution's later choice (story 110); removed when the app says the wait is over.
+  nonisolated static let waitKey = "bugkit.updates.waitsSince"
 
   public init(
     cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
@@ -139,8 +156,14 @@ public final class BugKitUpdateMonitor {
     self.defaults = defaults; self.now = now; self.interval = interval; self.busy = busy
   }
 
-  /// The build the banner shows now: `offer`, but nothing while the app is busy.
-  public var banner: CockpitBuild? { busy.isBusy ? nil : offer }
+  /// The build the banner shows now: `offer`, but nothing while the app is busy or the person put installing off.
+  public var banner: CockpitBuild? { busy.isBusy || isWaiting ? nil : offer }
+
+  /// Story 110: the person chose a caution's later choice today, and the app hasn't said since that the wait is over.
+  var isWaiting: Bool {
+    guard let since = defaults.object(forKey: Self.waitKey) as? Date else { return false }
+    return Calendar.current.isDate(since, inSameDayAs: now())
+  }
 
   /// The remembered offer, while it is still newer than this build and not dismissed.
   public var offer: CockpitBuild? {
@@ -209,7 +232,17 @@ public final class BugKitUpdateMonitor {
   /// `questionWindow` of `openedAt`, never while the app is busy, and only for an offer a check confirmed in the last
   /// `interval`: a remembered one may have been taken back since. Marks it asked.
   public func takeQuestion(openedAt: Date?) -> CockpitBuild? {
-    guard let openedAt, let build = offer, let sha = BugKitUpdates.commit(of: build), !wasAsked(sha) else { return nil }
+    guard let build = nextQuestion(openedAt: openedAt) else { return nil }
+    markAsked(build)
+    log("ask_install", build)
+    return build
+  }
+
+  /// The build to ask about now, by `takeQuestion`'s rules and never during a wait. Not marked asked: a caution's
+  /// dialog (story 110) can be closed without an answer, and the next opening then asks again.
+  func nextQuestion(openedAt: Date?) -> CockpitBuild? {
+    guard !isWaiting, let openedAt, let build = offer, let sha = BugKitUpdates.commit(of: build), !wasAsked(sha)
+    else { return nil }
     guard let confirmed = defaults.object(forKey: Self.confirmedKey) as? Date,
       (0..<interval).contains(now().timeIntervalSince(confirmed)),
       (0...BugKitUpdates.questionWindow).contains(now().timeIntervalSince(openedAt))
@@ -224,15 +257,23 @@ public final class BugKitUpdateMonitor {
         ])
       return nil
     }
-    markAsked(build)
-    log("ask_install", build)
     return build
   }
 
+  /// Story 110: the person chose a caution's later choice. Nothing is offered, asked or announced, newer builds
+  /// included, until the app says the wait is over (`BugKitUpdates.endInstallWait`) or the next calendar day begins.
+  func installLater(_ build: CockpitBuild) {
+    defaults.set(now(), forKey: Self.waitKey)
+    // After the wait the next opening asks, whatever was asked about before it.
+    defaults.removeObject(forKey: Self.askedKey)
+    log("install_later", build)
+    NotificationCenter.default.post(name: Self.changed, object: nil)
+  }
+
   /// iOS's question is open for `build`, or was: it doesn't open by itself for that build again. Also for a tap on
-  /// Install.
+  /// Install, except during a wait (story 110): Updates still installs then, and the opening after the wait still asks.
   public func markAsked(_ build: CockpitBuild) {
-    guard let sha = BugKitUpdates.commit(of: build), !wasAsked(sha) else { return }
+    guard !isWaiting, let sha = BugKitUpdates.commit(of: build), !wasAsked(sha) else { return }
     // Several, since an offer can go back to an earlier build when a newer one is taken back.
     defaults.set(Array(((defaults.stringArray(forKey: Self.askedKey) ?? []) + [sha]).suffix(20)), forKey: Self.askedKey)
   }

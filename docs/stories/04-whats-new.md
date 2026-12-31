@@ -557,6 +557,47 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** iOS refuses the link
 - **Then:** the copyable error of story 036 shows under the banner, and Safari doesn't open by itself
 
+### User Story 110:
+
+- **Summary:** An app can say what an install costs before it is offered, and I can put it off until I'm done
+- **From:** an update that took Exercise Analyzer's watch app away for some minutes at the gym; bead bug-sked
+- **Status:**
+  - `BugKitInstallCaution`, `caution:` on `.bugKitUpdates(…)`, `BugKitUpdatesLink` and `BugKitUpdatesView`, and `BugKitUpdates.endInstallWait`, off by default. The wait and the once-per-opening rule are verified on the host by `UpdateMonitorTests`, the line in Updates by `InstallCautionTests`. Still to do: the dialog on a simulator (`InstallCautionTests`, iOS), and a real device with iOS's own question, with the first app that passes a caution.
+
+#### Use Case:
+- **As someone** whose watch app is gone for some minutes while its iPhone app is replaced
+- **I want** to be told before I say yes, and to put the update off until after my workout
+- **so that** an update never takes away what I came to use
+
+#### Acceptance Criteria:
+- **Scenario:** Off until the app passes one
+- **Given:** an app that passes no caution
+- **Then:** the banner, iOS's question, the notification and Updates are as stories 035–037 and 104 say
+
+- **Scenario:** Opened with a newer build waiting
+- **Given:** the app passes a caution and turned on iOS's question (story 104)
+- **When:** I open it
+- **Then:**
+  - a dialog says "Build N is ready" and the app's sentence, with the later choice as the main button and *Install now*;
+  - *Install now* opens iOS's question; the dialog doesn't come back for that build unless I put it off later;
+  - a dialog that closed unanswered comes back at the next opening; with several windows only one shows it
+
+- **Scenario:** The banner
+- **Then:** it shows the same sentence and the same two choices, next to What's new and the close button
+
+- **Scenario:** Put off
+- **Given:** I tapped the later choice, in the dialog or on the banner
+- **Then:** no banner, no dialog and no notification, also for a newer build and after a relaunch
+- **And when:** the app says that what I waited for is over, or the next calendar day begins
+- **Then:** the banner is back, and the next opening asks again, even about a build it asked about before
+
+- **Scenario:** Updates
+- **Then:** the sentence stands above the Install buttons, which also work while the update is put off
+
+- **Scenario:** Busy
+- **Given:** the app is busy (story 103)
+- **Then:** nothing is offered; a dialog that is open closes, but never together with a bug report written on top of it
+
 ### User Story 105:
 
 - **Summary:** A Mac app says that a newer build is ready, and restarts into it on a press

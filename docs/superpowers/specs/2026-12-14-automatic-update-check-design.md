@@ -11,6 +11,8 @@ opens the Updates screen.
   when the Cockpit can't be reached. Changed December 29 (story 104): an app whose builds are tested first may also let
   iOS's own install question open by itself, once per build. Off by default.
 - Nothing is offered or asked while the app is busy (story 103).
+- An app that costs the person something while iOS replaces it says so first, with a choice to put it off (story 110).
+  Off by default.
 - One line to adopt, in every app, on every platform the app builds for.
 
 ## Non-goals
