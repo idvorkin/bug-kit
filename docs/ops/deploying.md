@@ -369,10 +369,14 @@ scripts/bugkit-device-update.py unschedule
 - **What it takes:** from `/builds/index.json?bundle=…&platform=ios`, the highest clean build of main that is `released`
   or a `hotfix`, when its number is higher than the installed one's. The package must have the announced checksum, app and
   number, come from the Cockpit's own address, and list the device in its profile.
+  A build placed on the builds page by hand has no announced checksum, even once it is released, so it is never installed
+  this way; one sent to the Cockpit's web address has it.
 - **When it installs:** the app is not running, or it is off screen and says that it isn't busy. The app says so in a file
   in its own folder ([what it holds](../report-format.md#running-state)), which the script reads with `devicectl`. A running app
   whose file is missing, unreadable or from another launch or build is left alone. So an app's first build with this BugKit
   arrives only while the app is closed, or by hand.
+- **An app that seldom stops** may never be found closed. Larry was running at every look of a trial on a real iPad, so it
+  gets nothing this way until its installed build writes that file.
 - **Parts of the app** that run by themselves, such as a keyboard or a share sheet, hold an install too. Widgets don't.
 - **Opened during the copy:** the script looks again every second or so while the build is copied, and stops the copy when
   the app comes on screen or becomes busy, or when the device doesn't answer (10 s for each question). The next pass tries
