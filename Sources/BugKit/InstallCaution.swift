@@ -45,11 +45,12 @@ extension BugKitUpdates {
     private weak var alert: UIAlertController?
     private var build: CockpitBuild?
 
+    /// False when it is open already or there is no window to open it in.
     func show(
       _ caution: BugKitInstallCaution, for build: CockpitBuild, later: @escaping () -> Void,
       install: @escaping () -> Void
-    ) {
-      guard alert == nil, let root = anchor?.window?.rootViewController else { return }
+    ) -> Bool {
+      guard alert == nil, let root = anchor?.window?.rootViewController else { return false }
       let alert = UIAlertController(
         title: BugKitUpdates.readyLine(build), message: caution.sentence, preferredStyle: .alert)
       // The answer lets go of the alert first, since what it changes ends in `close`.
@@ -69,16 +70,18 @@ extension BugKitUpdates {
       var top = root
       while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
       top.present(alert, animated: true)
+      return true
     }
 
     /// Closes it unanswered when `offer` is no longer the build it asks about: the app is busy, or the build was
     /// taken back or followed by a newer one. Not animated, so that a dialog about the newer one can follow at once.
     /// It stays under a screen that opened on top of it: a bug report being written there makes the app busy, and
-    /// closing the dialog would take the report with it.
-    func close(unlessFor offer: CockpitBuild?) {
-      guard let alert, build?.name != offer?.name, alert.presentedViewController == nil else { return }
+    /// closing the dialog would take the report with it. Returns whether it closed.
+    func close(unlessFor offer: CockpitBuild?) -> Bool {
+      guard let alert, build?.name != offer?.name, alert.presentedViewController == nil else { return false }
       alert.dismiss(animated: false)
       self.alert = nil
+      return true
     }
 
     /// Tells the dialog which window it belongs to, without `UIApplication.shared`, which an app extension can't use.

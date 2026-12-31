@@ -42,6 +42,7 @@ targets:
       - ../BugKitTests/ReportSaveDialogTests.swift
       - ../BugKitTests/ScreenshotPrivacyTests.swift
       - ../BugKitTests/ShakeTests.swift
+      - ../BugKitTests/UpdateQuestionTests.swift
       - ../BugKitTests/WhatsNewDismissSizeTests.swift
       - ../BugKitTests/WindowActivityTests.swift
     dependencies:

@@ -138,23 +138,33 @@
           }
         }
         .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { _ in follow() }
-        .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in follow() }
+        .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in
+          follow()
+          // An app can be busy for a moment at each opening, until it knows whether something is going on.
+          if !BugKitBusy.shared.isBusy { ask() }
+        }
     }
 
     @MainActor private func follow() {
       offer = monitor.banner
-      dialog.close(unlessFor: offer)
+      if dialog.close(unlessFor: offer) { BugKitOpening.shared.returnCaution() }
     }
 
     @MainActor private func check(_ trigger: BugKitUpdateTrigger) async {
       follow()
       await monitor.checkIfDue(trigger)
       follow()
+      ask()
+    }
+
+    /// The question of this opening, if one is due: a caution's dialog, or iOS's own (story 104).
+    @MainActor private func ask() {
       guard asksOnOpen else { return }
       if let caution {
-        guard let build = monitor.nextQuestion(openedAt: openedAt), BugKitOpening.shared.takeCaution() else { return }
+        guard let build = monitor.nextQuestion(openedAt: openedAt), BugKitOpening.shared.takeCaution(),
+          dialog.show(caution, for: build, later: { monitor.installLater(build) }, install: { install(build) })
+        else { return }
         monitor.log("ask_caution", build)
-        dialog.show(caution, for: build, later: { monitor.installLater(build) }, install: { install(build) })
       } else if let build = monitor.takeQuestion(openedAt: openedAt) {
         installs.install(build, cockpit: cockpit, running: running, openURL: openURL, automatic: true) {
           logger?("updates", $0)

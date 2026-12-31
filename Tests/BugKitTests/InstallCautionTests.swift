@@ -46,7 +46,7 @@ private func build(_ number: String, install: Bool = true) -> CockpitBuild {
       await withCheckedContinuation { shown in root.present(sheet, animated: false) { shown.resume() } }
     }
 
-    func show() { dialog.show(caution, for: build("120"), later: {}, install: {}) }
+    func show() -> Bool { dialog.show(caution, for: build("120"), later: {}, install: {}) }
 
     var alert: UIAlertController? { sheet.presentedViewController as? UIAlertController }
 
@@ -59,7 +59,7 @@ private func build(_ number: String, install: Bool = true) -> CockpitBuild {
   @MainActor @Test func theDialogOpensOverASheetWithTheLaterChoiceAsItsMainButton() async throws {
     let stage = try await Stage()
     defer { stage.window.isHidden = true }
-    stage.show()
+    #expect(stage.show())
     let alert = try #require(stage.alert)
     #expect(alert.title == "Build 120 is ready")
     #expect(alert.message == "The watch app is gone for some minutes while iOS replaces it.")
@@ -70,18 +70,17 @@ private func build(_ number: String, install: Bool = true) -> CockpitBuild {
   @MainActor @Test func theDialogClosesWhenTheOfferGoesButNotUnderAReportBeingWritten() async throws {
     let stage = try await Stage()
     defer { stage.window.isHidden = true }
-    stage.show()
+    #expect(stage.show())
     let alert = try #require(stage.alert)
     #expect(try await stage.settles { !alert.isBeingPresented })
     // The same build is still offered.
-    stage.dialog.close(unlessFor: build("120"))
-    #expect(!alert.isBeingDismissed)
+    #expect(!stage.dialog.close(unlessFor: build("120")))
     let report = UIViewController()
     await withCheckedContinuation { shown in alert.present(report, animated: false) { shown.resume() } }
-    stage.dialog.close(unlessFor: nil)
+    #expect(!stage.dialog.close(unlessFor: nil))
     #expect(alert.presentedViewController === report)
     await withCheckedContinuation { gone in report.dismiss(animated: false) { gone.resume() } }
-    stage.dialog.close(unlessFor: nil)
+    #expect(stage.dialog.close(unlessFor: nil))
     #expect(try await stage.settles { stage.sheet.presentedViewController == nil })
     #expect(stage.window.rootViewController?.presentedViewController === stage.sheet)
   }

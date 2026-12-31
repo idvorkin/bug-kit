@@ -1248,7 +1248,9 @@ install link, so iOS asks "… would like to install …" without a tap on *Inst
 
 - **Once per build.** After Cancel the banner stays and the question doesn't come back for that build. A tap on
   *Install* counts as asked, and a closed banner is never asked about.
-- **Only when idle.** A busy app isn't asked, not even when it stops being busy: the next time it is opened it is.
+- **Only when idle.** A busy app isn't asked. When its last mark clears within 10 seconds of opening, the question opens
+  then, so an app may mark itself busy for a moment at each opening, until it knows whether something is going on. A
+  mark that lasts longer puts the question off to the next opening.
 - **Opened means the whole app.** On an iPad, a second window that opens or comes back while another is in use doesn't
   ask; the first window in front after the whole app was in the background does.
 - **Only right after opening, about a build just confirmed.** The Cockpit has to have named the build in the last 30
@@ -1277,7 +1279,7 @@ BugKitUpdates.endInstallWait(logger: log.logger)
 - **When the app is opened** (with `asksOnOpen`), BugKit's own dialog comes before iOS's question: "Build N is ready",
   the sentence, the later choice as the main button and *Install now*, which opens iOS's question. The rules are those of
   [the question](#ioss-install-question-by-itself-once-per-build), except that a dialog that closes without an answer
-  comes back at the next opening.
+  isn't settled: it comes back when the app is idle again within those 10 seconds, or at the next opening.
 - **The banner** shows the same sentence and the same two choices in place of *Install*. *What's new* and the close
   button stay.
 - **The later choice** hides the banner, the dialog and the notification, for newer builds too, until the app calls

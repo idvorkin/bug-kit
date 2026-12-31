@@ -111,12 +111,15 @@ final class BugKitOpening {
   private var cautioned: Date?
 
   /// Whether this window may show a caution's dialog: once per opening, so two windows that come back together don't
-  /// both ask, and one that closed because the app got busy doesn't return until the app is opened again.
+  /// both ask.
   func takeCaution() -> Bool {
     guard let opened, cautioned != opened else { return false }
     cautioned = opened
     return true
   }
+
+  /// The dialog closed without an answer, so it may open again in this opening.
+  func returnCaution() { cautioned = nil }
 }
 
 /// The automatic check's state and steps, shared by every window of the app through `defaults` (stories 036, 037).
@@ -230,7 +233,8 @@ public final class BugKitUpdateMonitor {
 
   /// Story 104: the build to open iOS's install question for now, or nil. At most once per build, only within
   /// `questionWindow` of `openedAt`, never while the app is busy, and only for an offer a check confirmed in the last
-  /// `interval`: a remembered one may have been taken back since. Marks it asked.
+  /// `interval`: a remembered one may have been taken back since. Marks it asked. A busy app is refused for
+  /// now: call it again when `BugKitBusy.changed` comes and nothing is busy.
   public func takeQuestion(openedAt: Date?) -> CockpitBuild? {
     guard let build = nextQuestion(openedAt: openedAt) else { return nil }
     markAsked(build)

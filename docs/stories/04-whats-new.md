@@ -519,6 +519,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **From:** apps that install their own updates; bead bug-4wqy
 - **Status:**
   - `BugKitUpdateMonitor.takeQuestion`, `BugKitOpening` and `.bugKitUpdates(asksOnOpen:)`, off by default. The rules are verified on the host by `UpdateMonitorTests`. On an iPhone simulator (iOS 27.3, 2026-12-29) a sample app opened the install link by itself once, not again after a relaunch, and not while a draft was written; brought back from the background once the draft was gone, it did. iOS took the link, but the simulator shows no install question. Still to do: iOS's own question on a real device, with the first app that turns it on.
+  - A question held back because the app was busy for a moment comes in the same opening (bug-sked): `UpdateQuestionTests`, with the real modifier in a window on a simulator.
 
 #### Use Case:
 - **As someone** whose builds are tested before I am offered them
@@ -543,7 +544,11 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** Busy when opened
 - **Given:** the app is busy (story 103) when I open it
-- **Then:** no question, also not when it stops being busy; the next time I open it idle, it asks
+- **Then:** no question while it is busy
+- **And when:** it is idle again within 10 seconds of the opening, such as an app that first has to find out whether something is going on
+- **Then:** the question opens then
+- **And when:** it is busy for longer
+- **Then:** no question in this opening; the next time I open it idle, it asks
 
 - **Scenario:** Another window (iPad)
 - **Given:** one window is in use
@@ -580,7 +585,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:**
   - a dialog says "Build N is ready" and the app's sentence, with the later choice as the main button and *Install now*;
   - *Install now* opens iOS's question; the dialog doesn't come back for that build unless I put it off later;
-  - a dialog that closed unanswered comes back at the next opening; with several windows only one shows it
+  - a dialog that closed unanswered comes back, within 10 seconds of the opening at once and otherwise at the next one; with several windows only one shows it
 
 - **Scenario:** The banner
 - **Then:** it shows the same sentence and the same two choices, next to What's new and the close button

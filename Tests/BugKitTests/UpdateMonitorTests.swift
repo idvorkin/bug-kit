@@ -526,7 +526,7 @@ private let new = listed("app-cccc3333", sha: "cccc3333", number: "120", at: "20
   #expect(opening.takeCaution())
   // A second window that came back with the first.
   #expect(!opening.takeCaution())
-  // The app got busy and the dialog closed unanswered; the app is opened again.
+  // The app left the screen before anyone answered, and is opened again.
   opening.leave()
   clock.now += 60
   #expect(check.nextQuestion(openedAt: opening.window(inFront: true, now: clock.now))?.name == new.name)
