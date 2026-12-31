@@ -1049,7 +1049,7 @@ def test_a_mac_too_busy_to_build_is_reported_and_its_wait_counts(kitchen):
 
 
 # bug-el4b: rounds start under 85 percent, or the limit that is set; a build may start where a round still waits.
-@pytest.mark.parametrize("used, setting, starts", [(84, {}, True), (85, {}, False), (89, {}, False),
+@pytest.mark.parametrize("used, setting, starts", [(0, {}, True), (84, {}, True), (85, {}, False), (89, {}, False),
                                                    (50, {"OTA_ROUND_MAX_CPU": "50"}, False)])
 def test_a_round_starts_only_under_its_own_lower_limit(kitchen, used, setting, starts):
     commit = git(kitchen.apps[0], "rev-parse", "HEAD")

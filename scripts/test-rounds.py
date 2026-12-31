@@ -81,10 +81,10 @@ def processor_use():
     try:
         out = subprocess.run(["iostat", "-n", "0", "-c", "2", "-w", "10"], capture_output=True, text=True, check=True,
                              timeout=30).stdout
-        # After two header lines, the first reading is the average since the Mac started. User, system and idle are
-        # three characters wide each, so they touch at 100.
+        # After two header lines, the first reading is the average since the Mac started.
         _, _, _, last = out.splitlines()
-        return 100 - int(last[6:9]), None
+        _user, _system, idle, *_load = last.split()
+        return 100 - int(idle), None
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         return None, str(e)
 

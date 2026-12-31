@@ -27,12 +27,14 @@ def git(repo: Path, *args: str) -> str:
 
 def fake_processor(bin_dir: Path, used: int):
     """An `iostat` that finds the processor that busy, or as busy as a test writes to iostat.used later. The rest is
-    what the real one printed on a Mac on December 31, 2026; its first reading is the average since the Mac started."""
+    what the real one printed on a Mac on December 31, 2026; its first reading is the average since the Mac started. The
+    idle Mac's line is whole as printed: a column is three characters wide, and four at 100."""
     (bin_dir / "iostat.used").write_text(str(used))
     (bin_dir / "iostat").write_text(
         '#!/bin/bash\nused=$(cat "$0.used")\necho "      cpu    load average"\necho " us sy id   1m   5m   15m"\n'
         'echo " 39 20 42  139.94 91.53 91.81"\n'
-        'printf "%3d%3d%3d  137.14 92.49 92.14\\n" "$used" 0 $((100 - used))\n')
+        '[ "$used" != 0 ] || { echo "  0  0 100  40.27 29.03 12.58"; exit; }\n'
+        'user=$((used * 2 / 3))\nprintf "%3d%3d%3d  137.14 92.49 92.14\\n" $user $((used - user)) $((100 - used))\n')
     (bin_dir / "iostat").chmod(0o755)
 
 
