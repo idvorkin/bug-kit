@@ -21,6 +21,9 @@ from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from local_server import LocalServer  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "mac-update.sh"
 SOURCES = [*sorted((ROOT / "Tools" / "mac-update").glob("*.swift")), ROOT / "Sources/BugKit/MacUpdateShared.swift"]
@@ -110,14 +113,16 @@ class Mac:
     """A scratch Applications and shelf, and the Cockpit it asks."""
 
     def __init__(self, tmp: Path, helper: Path):
-        self.tmp, self.helper = tmp, helper
+        # A name of its own: URLSession names its cache after the program, in a folder macOS picks whatever HOME says. A
+        # cache that tests share grows past the full disk test's file limit.
+        self.tmp, self.helper = tmp, shutil.copy(helper, tmp / f"mac-update-{os.getpid()}-{tmp.name}")
         self.web, self.rows, self.asked = tmp / "web", [], []
         self.on_package = lambda: None
         (self.web / "builds").mkdir(parents=True)
         (tmp / "Applications").mkdir()
         self.app = tmp / "Applications/Kitchen.app"
         self.shelf = tmp / "shelves" / APP
-        # A home of its own: URLSession's cache in the real one grows over runs, past the full disk test's file limit.
+        # A home of its own, for the other files URLSession keeps: in the real one they grow past that limit too.
         self.env = {**os.environ, "BUG_KIT_CONFIG": str(tmp / "apps.json"), "UPDATE_SHELVES": str(tmp / "shelves"),
                     "CFFIXED_USER_HOME": str(tmp / "home")}
         (tmp / "home").mkdir()
@@ -139,8 +144,7 @@ class Mac:
             def log_message(self, *args):
                 pass
 
-        self.server = http.server.ThreadingHTTPServer(
-            ("127.0.0.1", 0), functools.partial(Handler, directory=str(self.web)))
+        self.server = LocalServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(self.web)))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.address = f"http://127.0.0.1:{self.server.server_port}"
         self.configure(APP)
@@ -182,6 +186,8 @@ def mac(tmp_path, helper):
     mac = Mac(tmp_path, helper)
     yield mac
     mac.server.shutdown()
+    caches = subprocess.run(["getconf", "DARWIN_USER_CACHE_DIR"], check=True, capture_output=True, text=True).stdout
+    shutil.rmtree(Path(caches.strip()) / mac.helper.name, ignore_errors=True)
 
 
 def busy_signal(bundle: str, pid: int) -> str:
@@ -330,7 +336,7 @@ def test_a_fault_of_this_mac_does_not_block_a_good_build_for_later(mac, fault):
     mac.offer("5823", app=built)
     recipes = mac.app / "Contents/Resources/recipes.txt"
     if fault == "full disk":
-        # A 1 MB limit on files: the small package fits, its unpacked photos do not.
+        # A 2 MB limit on files: the small package fits, its unpacked photos do not.
         failed = subprocess.run(["/bin/sh", "-c", 'ulimit -f 2048; exec "$0" run', str(mac.helper)], env=mac.env,
                                 capture_output=True, text=True, timeout=60)
         assert "can't be unpacked" in failed.stdout + failed.stderr
