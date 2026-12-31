@@ -45,6 +45,10 @@ extension BugKitUpdates {
     private weak var alert: UIAlertController?
     private var build: CockpitBuild?
 
+    /// False until SwiftUI has put the anchor into a window, which is later than the first `.task` of a view that
+    /// appears in an app already in front. `Anchor.onWindow` tells when.
+    var hasWindow: Bool { anchor?.window?.rootViewController != nil }
+
     /// False when it is open already or there is no window to open it in.
     func show(
       _ caution: BugKitInstallCaution, for build: CockpitBuild, later: @escaping () -> Void,
@@ -94,15 +98,30 @@ extension BugKitUpdates {
     /// Tells the dialog which window it belongs to, without `UIApplication.shared`, which an app extension can't use.
     struct Anchor: UIViewRepresentable {
       let dialog: BugKitCautionDialog
+      /// The dialog can open now.
+      var onWindow: @MainActor () -> Void = {}
 
-      func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+      final class Mark: UIView {
+        var onWindow: @MainActor () -> Void = {}
+
+        override func didMoveToWindow() {
+          super.didMoveToWindow()
+          // Not at once: SwiftUI is still putting its views into the window, and may not change state meanwhile.
+          if window != nil { Task { onWindow() } }
+        }
+      }
+
+      func makeUIView(context: Context) -> Mark {
+        let view = Mark()
         view.isUserInteractionEnabled = false
-        dialog.anchor = view
+        updateUIView(view, context: context)
         return view
       }
 
-      func updateUIView(_ view: UIView, context: Context) { dialog.anchor = view }
+      func updateUIView(_ view: Mark, context: Context) {
+        dialog.anchor = view
+        view.onWindow = onWindow
+      }
     }
   }
 #endif

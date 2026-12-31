@@ -571,7 +571,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Summary:** An app can say what an install costs before it is offered, and I can put it off until I'm done
 - **From:** an update that took Exercise Analyzer's watch app away for some minutes at the gym; bead bug-sked
 - **Status:**
-  - `BugKitInstallCaution`, `caution:` on `.bugKitUpdates(…)`, `BugKitUpdatesLink` and `BugKitUpdatesView`, and `BugKitUpdates.endInstallWait`, off by default. The wait and the once-per-opening rule are verified on the host by `UpdateMonitorTests`, the line in Updates by `InstallCautionTests`. Still to do: the dialog on a simulator (`InstallCautionTests`, iOS), and a real device with iOS's own question, with the first app that passes a caution.
+  - `BugKitInstallCaution`, `caution:` on `.bugKitUpdates(…)`, `BugKitUpdatesLink` and `BugKitUpdatesView`, and `BugKitUpdates.endInstallWait`, off by default. The wait, the once-per-opening rule and the move from one window to another are verified on the host by `UpdateMonitorTests`, the line in Updates by `InstallCautionTests`. On an iPhone simulator (iOS 27.3, 2026-12-31) `InstallCautionTests` and `UpdateQuestionTests` cover the dialog and the banner's place, and a sample app went through the flow: put off, nothing offered after a relaunch, asked again once the wait was over, and *Install now* opened the install link. Still to do: a real device with iOS's own question, with the first app that passes a caution.
 
 #### Use Case:
 - **As someone** whose watch app is gone for some minutes while its iPhone app is replaced

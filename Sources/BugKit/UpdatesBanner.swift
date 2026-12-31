@@ -119,7 +119,7 @@
         if let offer, caution == nil { banner(offer) }
       }
       .animation(.default, value: offer?.name)
-      .background { if caution != nil { BugKitCautionDialog.Anchor(dialog: dialog) } }
+      .background { if caution != nil { BugKitCautionDialog.Anchor(dialog: dialog, onWindow: ask) } }
       .sheet(isPresented: $showingWhatsNew) {
         NavigationStack {
           BugKitUpdatesView(
@@ -170,7 +170,7 @@
     @MainActor private func ask() {
       guard asksOnOpen else { return }
       if let caution {
-        guard let build = monitor.nextQuestion(openedAt: openedAt),
+        guard dialog.hasWindow, let build = monitor.nextQuestion(openedAt: openedAt),
           BugKitOpening.shared.takeCaution(for: dialog, close: { [dialog] in dialog.close() }),
           dialog.show(caution, for: build, later: { monitor.installLater(build) }, install: { install(build) })
         else { return }
