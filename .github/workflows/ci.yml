@@ -46,7 +46,9 @@ jobs:
           DEVELOPER_DIR=/Library/Developer/CommandLineTools swift build --package-path Tools/CLTConsumer --jobs 2
           Tools/CLTConsumer/.build/debug/CLTConsumer
       - name: Listener and deployment tests
-        run: uv run --python 3.12 --with typer --with pytest pytest --import-mode=importlib listener/ Tests/ scripts/tests/ -q
+        run: >-
+          uv run --python 3.12 --with typer --with pytest --with pytest-xdist
+          pytest --import-mode=importlib listener/ Tests/ scripts/tests/ -q -n auto --dist worksteal
       - name: iOS and watchOS compilation with the documented adoption snippets
         run: |
           set -eu

@@ -22,6 +22,9 @@ from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from local_server import LocalServer  # noqa: E402
+
 SCRIPT = Path(__file__).resolve().parents[1] / "bugkit-device-update.py"
 APP = "com.example.kitchen"
 PHONE, PAD = "00008150-000A00000000001C", "00008122-000B00000000002C"
@@ -122,8 +125,7 @@ class Home:
             def log_message(self, *args):
                 pass
 
-        self.server = http.server.ThreadingHTTPServer(
-            ("127.0.0.1", 0), functools.partial(Handler, directory=str(self.web)))
+        self.server = LocalServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(self.web)))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.address = f"http://127.0.0.1:{self.server.server_port}"
         (tmp / "apps.json").write_text(json.dumps({"cockpit": self.address, "apps": [

@@ -21,6 +21,9 @@ from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from local_server import LocalServer  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "mac-update.sh"
 SOURCES = [*sorted((ROOT / "Tools" / "mac-update").glob("*.swift")), ROOT / "Sources/BugKit/MacUpdateShared.swift"]
@@ -139,8 +142,7 @@ class Mac:
             def log_message(self, *args):
                 pass
 
-        self.server = http.server.ThreadingHTTPServer(
-            ("127.0.0.1", 0), functools.partial(Handler, directory=str(self.web)))
+        self.server = LocalServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(self.web)))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.address = f"http://127.0.0.1:{self.server.server_port}"
         self.configure(APP)

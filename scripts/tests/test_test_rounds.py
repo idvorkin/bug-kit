@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from local_server import LocalServer  # noqa: E402
 from test_ota_watch import SCRIPT, fake_transport, git  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="ota-watch.sh runs on a Mac")
@@ -146,7 +147,7 @@ class Cockpit:
             def log_message(self, *args):
                 pass
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LocalServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.address = f"http://127.0.0.1:{self.server.server_port}"
 
