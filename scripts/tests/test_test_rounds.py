@@ -21,7 +21,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_server import LocalServer  # noqa: E402
-from test_ota_watch import SCRIPT, fake_transport, git  # noqa: E402
+from test_ota_watch import SCRIPT, fake_processor, fake_transport, git  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="ota-watch.sh runs on a Mac")
 
@@ -193,11 +193,12 @@ class Kitchen:
         }.items():
             (tmp / "bin" / name).write_text(body)
             (tmp / "bin" / name).chmod(0o755)
+        self.processor(39)
         self.t0 = int(time.time()) + 601
         self.apps = [self.app("timer")]
         self.env = {**{k: v for k, v in os.environ.items() if not k.startswith("OTA_")},
                     "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}", "HOME": str(tmp / "home"), "KITCHEN": str(self.dir),
-                    "OTA_WATCH_STATE": str(tmp / "state"), "OTA_WATCH_MAX_LOAD": "100000",
+                    "OTA_WATCH_STATE": str(tmp / "state"),
                     "OTA_COCKPIT_DIR": str(tmp / "sign-in"), "OTA_WATCH_QUIET": "600"}
 
     def step(self, minutes):
@@ -214,11 +215,8 @@ class Kitchen:
             fcntl.flock(lock, fcntl.LOCK_EX)
             yield
 
-    def load(self, number):
-        """The load ota-watch.sh reads before a build; test-rounds.py asks the system itself."""
-        sysctl = self.tmp / "bin/sysctl"
-        sysctl.write_text(f"#!/bin/bash\necho '{{ 1.00 {number}.00 1.00 }}'\n")
-        sysctl.chmod(0o755)
+    def processor(self, used):
+        fake_processor(self.tmp / "bin", used)
 
     def app(self, name):
         origin, seed = self.tmp / f"{name}.git", self.tmp / f"{name}-seed"
@@ -427,11 +425,13 @@ def test_a_busy_mac_is_reported_and_refuses_nothing(kitchen):
     [text] = kitchen.notices().values()
     assert text.count("---") == 1 and "waited 3 hours" in text and "found the Mac busy" in text
     assert kitchen.cockpit.states() == {file(commit): "held"}
-    # A Mac over its load limit starts no round either.
+    # A busy Mac starts no round either.
     kitchen.tell("round-rc", "0")
     tried = len(kitchen.did("test-release"))
-    assert "the Mac is busy (load" in kitchen.at(800, OTA_WATCH_MAX_LOAD="0")
+    kitchen.processor(95)
+    assert "waits for its test round: the Mac is busy (processor 95%, limit 85%)" in kitchen.at(800)
     assert len(kitchen.did("test-release")) == tried
+    kitchen.processor(39)
     kitchen.at(801)
     # Nothing tested for 12 hours: the recipe is told, so that it can take its lanes first.
     assert (kitchen.dir / "overdue").read_text() == "1"
@@ -669,6 +669,8 @@ import os, runpy, subprocess, sys
 main = runpy.run_path(sys.argv[1])["main"]
 spawn = subprocess.Popen
 def launch(*args, **kwargs):
+    if "_round" not in args[0]:
+        return spawn(*args, **kwargs)
     if sys.argv[2] == "failed":
         raise OSError("runner unavailable")
     spawn(*args, **kwargs).wait(timeout=30)
@@ -953,24 +955,23 @@ def test_a_package_lost_before_the_next_build_is_queued_still_gets_its_verdict(k
     assert kitchen.cockpit.states() == {file(newer): "released"}
 
 
-def test_a_build_put_off_for_the_load_gets_no_round_until_it_is_built(kitchen):
+def test_a_build_put_off_for_a_busy_mac_gets_no_round_until_it_is_built(kitchen):
     commit = git(kitchen.apps[0], "rev-parse", "HEAD")
-    kitchen.load(200000)
+    kitchen.processor(95)
     with kitchen.another_watchers_round():
-        assert "load 200000 is at or over 100000" in kitchen.at(0)
+        assert "the Mac is busy (processor 95%, limit 90%)" in kitchen.at(0)
     kitchen.step(1)
     assert kitchen.did("ota") == kitchen.did("test-release") == []
-    kitchen.load(1)
+    kitchen.processor(39)
     kitchen.at(2)
     kitchen.at(3)
     assert kitchen.did("ota") == kitchen.did("test-release") == [("timer", commit)]
     assert kitchen.cockpit.states() == {file(commit): "released"}
 
 
-def test_a_build_whose_round_has_begun_is_made_whatever_the_load(kitchen):
+def test_a_build_whose_round_has_begun_is_made_on_a_busy_mac(kitchen):
     commit = git(kitchen.apps[0], "rev-parse", "HEAD")
-    kitchen.load(200000)
-    kitchen.at(0)
+    kitchen.at(0, OTA_WATCH_MAX_CPU="39")
     kitchen.at(1)
     assert kitchen.cockpit.states() == {file(commit): "released"}
 
@@ -1004,19 +1005,41 @@ def test_main_moves_while_another_app_builds(kitchen, begun):
 
 
 def test_a_mac_too_busy_to_build_is_reported_and_its_wait_counts(kitchen):
-    kitchen.at(0, OTA_WATCH_MAX_LOAD="0")
+    kitchen.processor(95)
+    kitchen.at(0)
     kitchen.merge()
-    kitchen.at(100, OTA_WATCH_MAX_LOAD="0")
-    kitchen.at(179, OTA_WATCH_MAX_LOAD="0")
+    kitchen.at(100)
+    kitchen.at(179)
     assert kitchen.notices() == {}
-    kitchen.at(181, OTA_WATCH_MAX_LOAD="0")
+    kitchen.at(181)
     kitchen.merge()
-    kitchen.at(300, OTA_WATCH_MAX_LOAD="0")
+    kitchen.at(300)
     [text] = kitchen.notices().values()
-    assert text.count("---") == 1 and "waited 3 hours" in text and "the Mac is busy (load" in text
+    assert text.count("---") == 1 and "waited 3 hours" in text and "the Mac is busy (processor 95%" in text
     assert kitchen.did("ota") == kitchen.did("test-release") == []
+    kitchen.processor(39)
     kitchen.at(721)
     assert (kitchen.dir / "overdue").read_text() == "1"
+
+
+# bug-el4b: rounds start under 85 percent, or the limit that is set; a build may start where a round still waits.
+@pytest.mark.parametrize("used, setting, starts", [(84, {}, True), (85, {}, False), (89, {}, False),
+                                                   (50, {"OTA_ROUND_MAX_CPU": "50"}, False)])
+def test_a_round_starts_only_under_its_own_lower_limit(kitchen, used, setting, starts):
+    commit = git(kitchen.apps[0], "rev-parse", "HEAD")
+    kitchen.processor(used)
+    said = kitchen.at(0, **setting)
+    assert f"processor {used}%, limit {setting.get('OTA_ROUND_MAX_CPU', 85)}%" in said
+    assert kitchen.did("ota") == [("timer", commit)]
+    assert kitchen.did("test-release") == ([("timer", commit)] if starts else [])
+
+
+def test_a_reading_that_cannot_be_taken_stops_no_round(kitchen):
+    # bug-el4b: "A reading that cannot be taken must not stop builds for ever".
+    (kitchen.tmp / "bin/iostat").write_text("#!/bin/bash\nexit 1\n")
+    said = kitchen.at(0)
+    assert "is in its full test round" in said and "processor use unknown: " in said
+    assert len(kitchen.did("test-release")) == 1
 
 
 def test_the_apps_own_round_is_not_a_wait_for_one(kitchen):

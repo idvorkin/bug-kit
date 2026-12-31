@@ -25,6 +25,17 @@ def git(repo: Path, *args: str) -> str:
         capture_output=True, text=True, check=True).stdout.strip()
 
 
+def fake_processor(bin_dir: Path, used: int):
+    """An `iostat` that finds the processor that busy, or as busy as a test writes to iostat.used later. The rest is
+    what the real one printed on a Mac on December 31, 2026; its first reading is the average since the Mac started."""
+    (bin_dir / "iostat.used").write_text(str(used))
+    (bin_dir / "iostat").write_text(
+        '#!/bin/bash\nused=$(cat "$0.used")\necho "      cpu    load average"\necho " us sy id   1m   5m   15m"\n'
+        'echo " 39 20 42  139.94 91.53 91.81"\n'
+        'printf "%3d%3d%3d  137.14 92.49 92.14\\n" "$used" 0 $((100 - used))\n')
+    (bin_dir / "iostat").chmod(0o755)
+
+
 def setup(tmp_path: Path):
     origin = tmp_path / "origin.git"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
@@ -45,11 +56,11 @@ def setup(tmp_path: Path):
         '#!/bin/bash\n[ "$1" = --summary ] && { echo ota; exit 0; }\n[ "$1" = --show ] && exit 1\n'
         'echo "$PWD $(git rev-parse HEAD) $*" >> "$JUST_LOG"\nexit "${FAKE_RC:-0}"\n')
     (bin_dir / "just").chmod(0o755)
+    fake_processor(bin_dir, 39)
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "OTA_WATCH_STATE": str(tmp_path / "state"),
-        "OTA_WATCH_MAX_LOAD": "100000",
         "OTA_WATCH_QUIET": "600",
         "JUST_LOG": str(tmp_path / "just.log"),
     }
@@ -104,19 +115,13 @@ def test_merges_that_never_pause_are_built_after_30_minutes(tmp_path):
     assert line.split(" ")[1] == git(seed, "rev-parse", "HEAD")
 
 
-def fake_load(tmp_path, number):
-    sysctl = tmp_path / "bin" / "sysctl"
-    sysctl.write_text(f"#!/bin/bash\necho '{{ 1.00 {number}.00 1.00 }}'\n")
-    sysctl.chmod(0o755)
-
-
 def test_the_30_minutes_count_only_while_main_keeps_moving(tmp_path):
     seed, app, env = setup(tmp_path)
     start = int(time.time())
-    fake_load(tmp_path, 200000)
+    fake_processor(tmp_path / "bin", 95)
     assert "quiet" in watch(app, env, now=start + 1).stdout
-    assert "load 200000" in watch(app, env, now=start + 700).stdout
-    fake_load(tmp_path, 1)
+    assert "processor 95%" in watch(app, env, now=start + 700).stdout
+    fake_processor(tmp_path / "bin", 39)
     when = start + 3600
     subprocess.run(["git", "-C", str(seed), "-c", "user.name=t", "-c", "user.email=test@localhost", "commit", "-q",
                     "--allow-empty", "-m", "two"], env={**os.environ, "GIT_COMMITTER_DATE": f"{when} +0000"}, check=True)
@@ -147,17 +152,46 @@ def built(tmp_path) -> list[tuple[str, str]]:
     return [(Path(where).parent.name, commit) for where, commit, _ in (line.rsplit(" ", 2) for line in builds(tmp_path))]
 
 
-def test_the_load_is_read_again_right_before_each_build(tmp_path):
-    seed, other, env, both = two_apps(
-        tmp_path, "echo \"echo '{ 1.00 200000.00 1.00 }'\" > \"$(command -v sysctl)\"")
+def test_the_processor_is_read_again_right_before_each_build(tmp_path):
+    seed, other, env, both = two_apps(tmp_path, 'echo 95 > "$(command -v iostat).used"')
     head = git(seed, "rev-parse", "HEAD")
-    fake_load(tmp_path, 1)
     later = int(time.time()) + 700
-    assert "other: load 200000" in both(later)
+    assert "other: the Mac is busy (processor 95%, limit 90%)" in both(later)
     assert built(tmp_path) == [("app", head)]
-    fake_load(tmp_path, 1)
+    fake_processor(tmp_path / "bin", 39)
     watch(other, env, now=later + 700)
     assert built(tmp_path) == [("app", head), ("other", head)]
+
+
+# bug-el4b: builds start under 90 percent processor use, or the limit that is set, and the log says what was read.
+@pytest.mark.parametrize("used, setting, starts", [
+    (0, {}, True), (89, {}, True), (90, {}, False), (100, {}, False),
+    (70, {"OTA_WATCH_MAX_CPU": "70"}, False), (69, {"OTA_WATCH_MAX_CPU": "70"}, True)])
+def test_a_build_starts_only_under_the_processor_limit(tmp_path, used, setting, starts):
+    _, app, env = setup(tmp_path)
+    fake_processor(tmp_path / "bin", used)
+    said = watch(app, {**env, **setting}, now=time.time() + 601).stdout
+    assert f"processor {used}%, limit {setting.get('OTA_WATCH_MAX_CPU', 90)}%" in said
+    assert ("the Mac is busy" in said) == (not starts)
+    assert len(builds(tmp_path)) == starts
+
+
+@pytest.mark.parametrize("iostat", ["exit 1", "echo ' 39 20 42  139.94 91.53 91.81'", "printf 'a\\nb\\nc\\nd\\n'"])
+def test_a_reading_that_cannot_be_taken_stops_no_build(tmp_path, iostat):
+    # bug-el4b: "A reading that cannot be taken must not stop builds for ever".
+    _, app, env = setup(tmp_path)
+    (tmp_path / "bin/iostat").write_text(f"#!/bin/bash\n{iostat}\n")
+    said = watch(app, env, now=time.time() + 601).stdout
+    assert "processor use unknown: " in said
+    assert len(builds(tmp_path)) == 1
+
+
+def test_the_old_load_limit_is_named_and_not_taken_for_percent(tmp_path):
+    # bug-el4b: a Mac whose settings still hold the load limit must not have it read as something else.
+    _, app, env = setup(tmp_path)
+    said = watch(app, {**env, "OTA_WATCH_MAX_LOAD": "5"}, now=time.time() + 601).stdout
+    assert "OTA_WATCH_MAX_LOAD is no longer read" in said and "OTA_WATCH_MAX_CPU" in said
+    assert len(builds(tmp_path)) == 1
 
 
 @pytest.mark.parametrize("nothing_to_build", [False, True])

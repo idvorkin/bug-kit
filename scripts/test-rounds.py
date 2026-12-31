@@ -19,15 +19,18 @@ ota-watch.sh calls these; only `step` is for a person, to see what waits:
   test-rounds.py built <app> <commit> <worktree> <log> <exit of just ota>
                                                 0: packages found in the log; 75: a busy lane, nothing built; 1: neither
   test-rounds.py failed <app> <commit>          its build failed
+  test-rounds.py room                           print how busy the processor is; 75: too busy for one more build
   test-rounds.py step                           send, release or refuse, start a round, post notices: whatever is due
 
-Environment: OTA_WATCH_STATE, OTA_WATCH_MAX_LOAD and OTA_WATCH_NOW as in ota-watch.sh; OTA_WATCH_THREAD (its --thread);
+Environment: OTA_WATCH_STATE, OTA_WATCH_MAX_CPU, OTA_ROUND_MAX_CPU and OTA_WATCH_NOW as in ota-watch.sh;
+OTA_WATCH_THREAD (its --thread);
 OTA_COCKPIT_DIR (~/.config/cockpit-mate: config.json with `url`, and `token`);
 OTA_ROUND_TIMEOUT (21600 s: a round that takes longer has failed).
 """
 
 import contextlib
 import fcntl
+import functools
 import hashlib
 import http.client
 import json
@@ -69,6 +72,30 @@ def now():
 
 def say(text):
     print(f"ota-watch {time.strftime('%H:%M:%S')}: {text}", flush=True)
+
+
+@functools.cache  # a step asks once for each waiting app, with rounds.lock held
+def processor_use():
+    """Percent of all cores in use over 10 seconds, or None and why there is no reading. Not the load average: on macOS
+    that counts waiting threads too, so it is high on a Mac with idle cores."""
+    try:
+        out = subprocess.run(["iostat", "-n", "0", "-c", "2", "-w", "10"], capture_output=True, text=True, check=True,
+                             timeout=30).stdout
+        # After two header lines, the first reading is the average since the Mac started. User, system and idle are
+        # three characters wide each, so they touch at 100.
+        _, _, _, last = out.splitlines()
+        return 100 - int(last[6:9]), None
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        return None, str(e)
+
+
+def room(setting, limit):
+    """Whether the Mac has room for one more, and what was read. No reading counts as room, or a broken iostat would
+    hold every build back for ever."""
+    limit, (used, problem) = seconds(setting, limit), processor_use()
+    if used is None:
+        return True, f"processor use unknown: {problem}"
+    return used < limit, f"processor {used}%, limit {limit}%"
 
 
 def write_json(path, value):
@@ -339,9 +366,9 @@ def run_round(name, repo, commit, overdue):
 
 def start(st, name, app, build):
     """None once its round runs, else why it can't."""
-    limit, load = seconds("OTA_WATCH_MAX_LOAD", 60), int(os.getloadavg()[1])
-    if load >= limit:
-        return f"the Mac is busy (load {load}, limit {limit})"
+    fits, reading = room("OTA_ROUND_MAX_CPU", 85)
+    if not fits:
+        return f"the Mac is busy ({reading})"
     everyones = free(ROUND_LOCK)
     if not everyones:
         return "another watcher's round is running"
@@ -367,7 +394,8 @@ def start(st, name, app, build):
     # A recipe that keeps finding the Mac busy is one state, however often it is tried.
     if app.get("said") != f"busy {build['commit']}":
         said(app, name, f"round {build['commit']}",
-             f"{build['commit'][:8]} is in its full test round ({STATE / name}/round-{build['commit'][:8]}.log)")
+             f"{build['commit'][:8]} is in its full test round ({STATE / name}/round-{build['commit'][:8]}.log; "
+             f"{reading})")
     return None
 
 
@@ -699,6 +727,10 @@ def main(argv):
     if verb == "ready" and not args:
         cockpit()
         return 0
+    if verb == "room" and not args:
+        fits, reading = room("OTA_WATCH_MAX_CPU", 90)
+        print(reading)
+        return 0 if fits else BUSY
     if (verb, len(args)) not in (("unfinished", 2), ("queue", 3), ("put-off", 3), ("built", 5), ("failed", 2),
                                  ("step", 0)):
         print("test-rounds: unknown command (--help)", file=sys.stderr)
