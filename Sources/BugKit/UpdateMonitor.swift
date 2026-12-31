@@ -109,12 +109,17 @@ final class BugKitOpening {
 
   /// The opening a caution's dialog was shown for (story 110).
   private var cautioned: Date?
+  /// The window that showed a caution's dialog last, and how to close it there.
+  private var dialog: (window: AnyObject, close: @MainActor () -> Bool)?
 
-  /// Whether this window may show a caution's dialog: once per opening, so two windows that come back together don't
-  /// both ask.
-  func takeCaution() -> Bool {
+  /// Whether `window` may show a caution's dialog: once per opening, so two windows that come back together don't both
+  /// ask. A dialog that another window still has open from an earlier opening is closed first, and when it can't close,
+  /// this opening shows none. `close` closes the dialog of `window` unanswered and returns whether none is left open.
+  func takeCaution(for window: AnyObject, close: @escaping @MainActor () -> Bool) -> Bool {
     guard let opened, cautioned != opened else { return false }
     cautioned = opened
+    if let dialog, dialog.window !== window, !dialog.close() { return false }
+    dialog = (window, close)
     return true
   }
 

@@ -74,11 +74,18 @@ extension BugKitUpdates {
     }
 
     /// Closes it unanswered when `offer` is no longer the build it asks about: the app is busy, or the build was
-    /// taken back or followed by a newer one. Not animated, so that a dialog about the newer one can follow at once.
-    /// It stays under a screen that opened on top of it: a bug report being written there makes the app busy, and
-    /// closing the dialog would take the report with it. Returns whether it closed.
+    /// taken back or followed by a newer one. Returns whether it closed.
     func close(unlessFor offer: CockpitBuild?) -> Bool {
-      guard let alert, build?.name != offer?.name, alert.presentedViewController == nil else { return false }
+      guard alert != nil, build?.name != offer?.name else { return false }
+      return close()
+    }
+
+    /// Closes it unanswered. Not animated, so that a dialog about a newer build can follow at once. It stays under a
+    /// screen that opened on top of it: a bug report being written there makes the app busy, and closing the dialog
+    /// would take the report with it. Returns whether no dialog is left open.
+    func close() -> Bool {
+      guard let alert else { return true }
+      guard alert.presentedViewController == nil else { return false }
       alert.dismiss(animated: false)
       self.alert = nil
       return true

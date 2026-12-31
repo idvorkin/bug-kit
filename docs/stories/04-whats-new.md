@@ -589,7 +589,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:**
   - a dialog says "Build N is ready" and the app's sentence, with the later choice as the main button and *Install now*;
   - *Install now* opens iOS's question; the dialog doesn't come back for that build unless I put it off later;
-  - a dialog that closed unanswered comes back, within 10 seconds of the opening at once and otherwise at the next one; with several windows only one shows it
+  - a dialog that closed unanswered comes back, within 10 seconds of the opening at once and otherwise at the next one; with several windows only one shows it, and a dialog left open in another window moves to the one in front
 
 - **Scenario:** The banner
 - **Then:** it shows the same sentence and the same two choices, next to What's new and the close button

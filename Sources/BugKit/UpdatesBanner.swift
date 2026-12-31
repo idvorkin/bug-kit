@@ -170,7 +170,8 @@
     @MainActor private func ask() {
       guard asksOnOpen else { return }
       if let caution {
-        guard let build = monitor.nextQuestion(openedAt: openedAt), BugKitOpening.shared.takeCaution(),
+        guard let build = monitor.nextQuestion(openedAt: openedAt),
+          BugKitOpening.shared.takeCaution(for: dialog, close: { [dialog] in dialog.close() }),
           dialog.show(caution, for: build, later: { monitor.installLater(build) }, install: { install(build) })
         else { return }
         monitor.log("ask_caution", build)
