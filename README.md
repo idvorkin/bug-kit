@@ -330,7 +330,7 @@ On a Mac with Swift 6+, uv and `jq` (used by the shell scripts):
 
 ```sh
 swift test
-uv run --python 3.12 --with typer --with pytest pytest --import-mode=importlib listener/ Tests/ scripts/tests/
+uv run --python 3.12 --with typer --with pytest --with pytest-xdist pytest --import-mode=importlib listener/ Tests/ scripts/tests/ -n auto --dist worksteal
 for script in scripts/*.sh; do bash -n "$script"; done
 ```
 
