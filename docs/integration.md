@@ -1286,7 +1286,8 @@ BugKitUpdates.endInstallWait(logger: log.logger)
 - **The later choice** hides the banner, the dialog and the notification, for newer builds too, until the app calls
   `endInstallWait` or the next calendar day begins, whichever comes first. The next opening then asks again, also about a
   build that was asked about before. The wait is kept across launches.
-- **Updates** shows the sentence above its Install buttons. They work during the wait too.
+- **Updates** shows the sentence above its Install buttons. They work during the wait too, and a tap there then doesn't
+  count as asked: the opening after the wait still asks.
 - **While the app is busy** nothing is offered, as without a caution; a dialog that is open closes.
 - **Logged** as `updates` events: `ask_caution` when the dialog opens, `install_later`, `install_update` for *Install
   now* and `install_wait_over`.
