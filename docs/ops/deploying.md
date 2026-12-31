@@ -109,9 +109,9 @@ stale. In `~/tmp/agent/locks`, unless named otherwise:
 It needs a `build` object in the app's entry in `~/.config/bug-kit/apps.json` (see `listener/apps.example.json`).
 
 What happens on each device:
-- **Locked device:** a launch refused while the device is locked (CoreDeviceError 10002, "could not be, unlocked") is a soft success. The app is installed and opens when unlocked. Report it that way and don't rebuild.
+- **Locked device:** don't wait for an unlock: [what a locked Mac, iPhone or iPad can do](https://github.com/idvorkin/chop-conventions/blob/main/skills/ios-codev/locked-mac.md). The script counts a launch refused by the lock (CoreDeviceError 10002) as a soft success and says the app is installed and opens when unlocked.
 - **Mac locked at build time, without the key:** the signing guard waits up to 2 minutes for the Mac to be unlocked, then exits 80 with "Mac locked, gave up the build turn"; the script passes 80 through, not as a build failure. Nothing was built and the signing lock is released: unlock the Mac and requeue.
-- **Device locked at build time:** this need not stop the build. On 2026-12-30 a build made for a locked iPhone, with that phone as its destination, succeeded and installed; only opening the app waited for the unlock (10002, above). So don't wait for an unlock before you start. If `xcodebuild` does time out with "The device needs to be unlocked to continue" (seen on an iPad on 2026-10-12, #51), the script exits 79 with "<device> is locked: unlock it and deploy again" instead of reporting a build failure. Nothing was built; unlock the device and run it again.
+- **Device locked at build time:** if `xcodebuild` times out with "The device needs to be unlocked to continue" (seen on an iPad on 2026-10-12, #51), the script exits 79 with "<device> is locked: unlock it and deploy again" instead of reporting a build failure. Nothing was built; unlock the device and run it again.
 - **New device:** a device not yet in the provisioning profile fails to install a build made for another device. Run one build with that device as the destination: `deploy-all.sh <app> --register <device>`. It signs with the App Store Connect key; if the key's role can't register a device, sign the Xcode account in and turn the key off for that build: `BUGKIT_ASC_KEY=0 deploy-all.sh <app> --register <device>`. After that the cached profile lists it. CG registered an iPad this way on 2026-10-07. See [signing.md](signing.md).
 - **The watch:** the watch app is embedded in the phone build (`App.app/Watch/AppWatch.app`), so `--watch` installs it from the same product. The watch takes an install only when it is on the wrist and awake. Errors 1011 or 4000, a "usage assertion" failure, or a timeout mean it is asleep, not that the build is bad. Say so instead of retrying.
 - **Stalled device:** every devicectl call runs inside the app's lock, so each has a time limit (`scripts/bounded.sh`): the device list and each launch `BUG_KIT_DEVICECTL_TIMEOUT` (default 120 s), each phone or watch install `BUG_KIT_INSTALL_TIMEOUT` (default 900 s). A stalled device list stops the run (1); a stalled install counts as that device's failure and the loop goes on; a stalled launch reports the app installed but not opened. The output says which call did not finish within how long, and the lock is let go.
@@ -262,7 +262,7 @@ recipe decides that and exits 0. It tells the watcher about tests by name, one l
 
 - `failed: <test>`: named in the failure's notice.
 - `flaky: <test>`: passed only when tried again. Named once in a notice, also when the round failed, to be repaired.
-- `skipped: <test> (<why>)`: not run, such as a microphone test on a locked Mac. Named once, to be run later.
+- `skipped: <test> (<why>)`: not run, such as a test whose permission window needs a person. Named once, to be run later.
 
 `TEST_RELEASE_OVERDUE=1` says that new builds have waited 12 hours without one that passed, so a recipe that shares
 lanes with branch work can take them first. Only a release ends those 12 hours: a failed round, or a build that failed
