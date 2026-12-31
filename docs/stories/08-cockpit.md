@@ -155,3 +155,41 @@ Scenario: Without a key
   When it sends A
   Then the request carries Origin and A's idempotency key, and no Authorization
 ```
+
+## 065: A file goes from disk, not through the outbox
+
+**Summary**: a send can name a file on this device. The outbox keeps only the file's path, and the file is uploaded from
+disk.
+
+**From**: Private Mic's marked moments, whose sound is several megabytes: too large for an outbox that is one JSON file,
+written again at every change.
+
+**Status**:
+- `CockpitClient.enqueue(path:file:contentType:)` (bead bug-nj25). Host: `CockpitClientTests` (the outbox holds the path
+  and no content; order and key are kept across a quit; a missing file is dropped and reported; a file that can't be
+  opened yet waits; a file is found after its app's folder moved) and `CockpitClientURLSessionTests` (URLSession uploads
+  from the file). A check against a real Cockpit is still to do, with the first app that sends a file.
+
+**Use Case**: as the person, I want a recording I chose to share to reach the Cockpit as surely as a small send does,
+without slowing or filling the app's outbox.
+
+**Acceptance Criteria**:
+```gherkin
+Scenario: A file waits and goes
+  Given the Cockpit is busy
+  When the app sends a file and then A
+  Then the outbox holds the file's path and none of its content
+  When the Cockpit answers again
+  Then the file's content is sent before A, under the same idempotency key as before
+  And the file is still on the device
+
+Scenario: The file is gone
+  Given a file and then A wait in the outbox
+  When the file is deleted and the outbox is flushed
+  Then the file's send is dropped and reported as missing its file, and A is sent
+
+Scenario: The file can't be opened yet
+  Given a file waits in the outbox and the device does not let the app open it now
+  When the outbox is flushed
+  Then the send stays in the outbox and goes on a later flush
+```
