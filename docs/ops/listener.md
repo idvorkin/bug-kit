@@ -75,7 +75,7 @@ without filing. A readable Mac store counts as reachable even when no device is 
 When a store the listener has read before can't be read for 24 hours, it says so once: an event through
 [`event_command`](#tell-an-agent-about-each-new-report), a Herdr notification and a `mac_store_unreadable` log line. The
 24 hours start at the first poll that could not read it, and a poll that can read it ends the spell, so a later spell is
-told again. A store never read is not told; `doctor` names it. `doctor` runs with the rights of the terminal it is started
+told again. Without `event_command` only the notification and the log line say it. A store never read is not told; `doctor` names it. `doctor` runs with the rights of the terminal it is started
 from, so it can read a folder that macOS keeps from the installed listener. Compare with the listener's own `mac_store`
 lines.
 
@@ -115,7 +115,8 @@ and retries on later polls, even after a restart. Each poll stops sending at the
 with the events tried least, oldest first among ties, so one refused event does not hold up the others.
 Filing continues and the poll records no error for a failed send. See [status](#doctor-and-status-for-agents) for the waiting count.
 The listener saves the queue before appending the inbox line because that line counts as delivery after a restart.
-The ID comes from the app bundle and report key. Record each ID once and return 0 on repeats to avoid duplicate work
+The ID comes from the app bundle and report key. A [Mac folder that can't be read](#local-mac-apps) also queues an event,
+with its own text and an ID from the app bundle and the time the spell began. Record each ID once and return 0 on repeats to avoid duplicate work
 if the listener retries after a timeout.
 
 Reports made before the first poll with `event_command` are filed as usual and not sent. The same cutoff applies each
@@ -258,7 +259,7 @@ Each filed crash also has a local `<diagnostic-name>.report.json` sidecar contai
 A MetricKit payload from a Mac app can have no frames for the crashed thread, but macOS writes its own file about the
 same crash. For each new payload in a `mac_dir` store, the listener looks in `~/Library/Logs/DiagnosticReports` and its
 `Retired` folder for the crash file with the same process number, the app's bundle ID and a time within the payload's, give
-or take a minute.
+or take a minute. A file without a bundle ID also matches, as a process that dies early has none.
 
 - **Found:** it keeps two files beside the payload, named `<payload>.mac-<process number>`: `.ips` is macOS's file and
   `.txt` has the cause and the crashed thread's call stack. The issue names both paths and the event names the `.txt`.
