@@ -8,12 +8,14 @@ import Testing
     "CFBundleDisplayName": "Voice Keyboard", "CFBundleName": "Host",
     "CFBundleShortVersionString": "2.1", "CFBundleVersion": "42",
     "BugKitCommit": sha, "BugKitRepositoryURL": "https://github.com/example/voice-keyboard.git/",
+    "BugKitBuilt": "2026-12-26T14:20:05Z",
   ])
   #expect(info.appName == "Voice Keyboard")
   #expect(info.versionAndBuild == "2.1 (42)")
   #expect(info.shortCommit == "0123456")
   #expect(info.repositoryURL?.absoluteString == "https://github.com/example/voice-keyboard")
   #expect(info.commitURL?.absoluteString == "https://github.com/example/voice-keyboard/commit/\(sha)")
+  #expect(info.built == Date(timeIntervalSince1970: 1_798_294_805))
 }
 
 @Test func aboutMissingMetadataUsesHonestFallbacks() {
@@ -23,6 +25,7 @@ import Testing
   #expect(info.shortCommit == nil)
   #expect(info.commitURL == nil)
   #expect(info.repositoryURL == nil)
+  #expect(info.built == nil)
   let named = BugKitAboutInfo(infoDictionary: ["CFBundleDisplayName": "  ", "CFBundleName": "Fixture"])
   #expect(named.appName == "Fixture")
 }

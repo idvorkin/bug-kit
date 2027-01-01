@@ -14,11 +14,28 @@ enum BugKitUpdatesPage {
   #if canImport(SwiftUI)
     /// The title as SwiftUI looks it up, so an app that translates it keeps its translation.
     static func titleKey(withAbout: Bool) -> LocalizedStringKey { LocalizedStringKey(title(withAbout: withAbout)) }
+
+    static func upToDateLine(
+      _ listing: CockpitBuild, running: BugKitRunningBuild, index: CockpitBuildIndex
+    ) -> LocalizedStringResource {
+      let thisBuild = "\(running.version) (\(running.build))"
+      // The same commit can be listed again under another number, which isn't the build that is running.
+      if listing.versionAndBuild == thisBuild, BugKitUpdates.builds(for: running, in: index).first == listing {
+        return "The newest build on the Cockpit, \(listing.versionAndBuild), is this one."
+      }
+      return "The Cockpit has nothing newer to install than \(thisBuild)."
+    }
   #endif
 
   /// With About, the update waiting comes first and About's rows, which say what "This build" does and more, last.
   static func parts(withAbout: Bool) -> [Part] {
     withAbout ? [.installProblem, .status, .about] : [.thisBuild, .installProblem, .status]
+  }
+
+  static func newestToInstall(
+    _ builds: [BugKitNewerBuild], running: BugKitRunningBuild, index: CockpitBuildIndex
+  ) -> CockpitBuild? {
+    BugKitUpdates.newer(than: running, in: index).first ?? builds.first?.build
   }
 
   /// What an app wants said above the Install buttons (story 110): nothing when none of these builds has one.

@@ -338,6 +338,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - Lists main's builds only, ordered by build number (bug-e2b): see story 036's "Only main's builds".
   - Still to do: a device check (one app behind, one up to date) once an app adopts it.
   - About merged into the page, opt-in: `BugKitUpdatesPage` (its title, order and row) verified on the host by `UpdatesWithAboutTests`; the page and its row looked at in the simulator (behind, offline, with and without About), the banner by typecheck.
+  - The facts for one Build entry per app (no screen uses them yet): one rule for which build is newer, the newest build remembered after the banner is closed, the entry's words, and the built date. Host: `UpdateMonitorTests` (`closingTheBannerKeepsTheRowSaying415IsReady`, `rowBannerAndPageNameTheSameBuild`), `BugKitAboutTests`, `test_release_scripts.py`.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -346,9 +347,10 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 #### Acceptance Criteria:
 - **Scenario:** Up to date
-- **Given:** the Cockpit lists builds of this app, and the newest one's commit is this build's commit
+- **Given:** the Cockpit lists this build's commit, and no build newer than this one by story 036's rule
 - **When:** I open Updates (from the app's settings, next to About)
 - **Then:** it says "Up to date", with this build's version, build number and commit
+- **And:** it calls this build the newest on the Cockpit only when it is; otherwise (a newer one has no install link, or this commit is listed again under another number) it says the Cockpit has nothing newer to install than this build
 
 - **Scenario:** Behind
 - **Given:** the Cockpit lists N builds of this app newer than this one
@@ -364,7 +366,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** No commit to compare
 - **Given:** this build's Info.plist names no commit, or a listed build has no `sha` (its ipa named none)
 - **Then:**
-  - a build with no commit is never counted as newer: it is left out of the newer builds (and of "up to date"'s comparison), and where every build is listed (this build not on the Cockpit, or no commit to compare) it shows "Commit unknown";
+  - a build with no commit is never counted as newer: it is left out of the newer builds, and where every build is listed (this build not on the Cockpit, or no commit to compare) it shows "Commit unknown";
   - when this build names no commit, Updates says it can't tell which builds are newer, and lists them all with Install
 
 - **Scenario:** The app names its Cockpit by a setting
@@ -432,6 +434,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** I closed the banner for build N
 - **When:** a later check finds build N again, or the app relaunches
 - **Then:** no banner; once a build with another commit and a higher number is listed, the banner offers it
+- **And:** the app still knows that build N waits, until it is installed
 
 - **Scenario:** Only a truly newer build
 - **Given:** the newest-sorting build on the Cockpit is an older build re-published later, or this build was installed by cable and is ahead of every listed build

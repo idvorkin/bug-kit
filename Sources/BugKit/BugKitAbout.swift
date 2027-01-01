@@ -7,6 +7,8 @@ public struct BugKitAboutInfo: Equatable, Sendable {
   public let build: String
   public let commit: String?
   public let repositoryURL: URL?
+  /// When the build was made: `BugKitBuilt`, which `scripts/stamp-build-number.sh` writes. Nil when the app stamps none.
+  public let built: Date?
 
   public init(bundle: Bundle = .main) {
     self.init(infoDictionary: bundle.infoDictionary ?? [:])
@@ -27,6 +29,7 @@ public struct BugKitAboutInfo: Equatable, Sendable {
       return text
     }
     repositoryURL = value("BugKitRepositoryURL").flatMap(Self.repository)
+    built = value("BugKitBuilt").flatMap(BugKitUpdates.date)
   }
 
   public var versionAndBuild: String { "\(version) (\(build))" }

@@ -1084,7 +1084,9 @@ The metadata comes from the **built app's Info.plist**, not the BugKit package o
 `BugKitCommit` from report setup above, and add `BugKitRepositoryURL` containing the app's HTTPS GitHub
 repository URL. The name uses `CFBundleDisplayName`, falling back to `CFBundleName`; version and build
 use `CFBundleShortVersionString` and `CFBundleVersion`. Missing values display “Unknown”; missing or
-invalid links stay unavailable. A short existing commit is supported; a full SHA makes the commit link
+invalid links stay unavailable. `scripts/stamp-build-number.sh` also writes `BugKitBuilt`, the time of the build, which
+`BugKitAboutInfo.built` reads; an app that doesn't run that script sets the key itself (ISO 8601, such as
+`2026-12-31T18:20:05Z`). No screen shows it yet. A short existing commit is supported; a full SHA makes the commit link
 unambiguous. Dirty builds show `-dirty` and explicitly link only the base commit.
 
 For a generated Info.plist, add these settings to the app target's xcconfig (the empty `$()` keeps the
@@ -1118,10 +1120,12 @@ pass, verify the actual built Info.plist and open both links in each adopting ap
 
 Story 035 (#151). By default, `BugKitUpdatesLink` opens `BugKitUpdatesView` (iOS) from a separate Settings row
 alongside `BugKitAboutLink()`. Updates compares this build against the Cockpit's over-the-air
-builds. It says "Up to date", or "N newer builds are on the Cockpit" (kept builds: the Cockpit keeps one a day for a
+builds. It says "Up to date" when this build is listed and none is newer (the **Newer** rule under
+[the automatic check](#the-automatic-check-a-banner-when-a-newer-build-is-served)), or "N newer builds are on the Cockpit" (kept builds: the Cockpit keeps one a day for a
 week, so not a count of commits) with an Install button for the newest build (its `itms-services://` link) and, for
-each newer build, the stories it added. A build the Cockpit doesn't list (a local build, or one older than the page keeps) sees every listed build.
-A listed build with no `sha` is never counted as newer; when this build names no commit, it says it can't compare and lists
+each newer build, the stories it added. A build the Cockpit doesn't list (a local build, or one older than the page keeps) sees every listed build;
+*Install the newest* then takes the newest build by that rule, or the first one listed when none is newer (no button if that one has no install link).
+A listed build with no `sha` or no install link is never counted as newer; when this build names no commit, it says it can't compare and lists
 every build with Install. A failed read or an unreadable answer shows "Can't reach the Cockpit" as a copyable
 `BugProblem` (not filed automatically: offline is expected) with Retry. With no Cockpit address, the `cockpit:` form
 shows that same error. The settings-only form hides Updates.
@@ -1205,10 +1209,13 @@ hides that build (by commit) for good; a later build shows again.
   both order main's builds by build number, never by file date. The uploaders name a build not on main `-branch`.
   A remembered offer must be main's too (bug-0fb): one an older BugKit saved isn't read, and the next check finds the
   offer again. When the Cockpit has only branch builds of this app, or this build is one, Updates says so.
-- **Newer** means a higher build number when both are whole numbers (the highest is offered), so a re-published older
-  build that sorts first, or a cable build ahead of the Cockpit, gets no banner, and a build too old to be listed is
-  offered the newest. Without whole numbers, only a build Updates lists as newer than this one. This is why every
-  target should stamp its build number (`scripts/stamp-build-number.sh`).
+- **Newer** is one rule, `BugKitUpdates.newer(than:in:)`, for the banner and Updates: an installable build with a
+  higher build number when both are whole numbers (the highest is offered), so a re-published older build that sorts
+  first, or a cable build ahead of the Cockpit, gets no banner, and a build too old to be listed is offered the newest.
+  Without whole numbers, only a build listed before this one's commit. This is why every target should stamp its build
+  number (`scripts/stamp-build-number.sh`).
+- **Remembered** after the banner is closed: `BugKitUpdateMonitor.newest` still names the build until it is installed,
+  and `BugKitUpdates.entryLine(running:newest:)` puts it in words, "Build 412 · 415 is ready". Nothing shows them yet.
 - **Logged** as `updates` events: `auto_check` with `trigger` (launch, foreground, background), `status`
   (`up_to_date`, `behind` and `behind: N`, `not_listed`, `cant_compare`, `no_builds`, `unreachable`) and `offer`;
   a failure carries `error: "Can't reach the Cockpit"`, `context`, `reason` and `url` (the copyable error Updates

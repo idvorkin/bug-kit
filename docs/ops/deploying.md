@@ -189,7 +189,7 @@ the untracked check explicitly. It runs beside other builds, signing builds and 
 - `scripts/stamp-build-number.sh "$TARGET_BUILD_DIR/$INFOPLIST_PATH"`, a run-script build phase on **every** target
   (app, watch app, extensions): stamps the commit count as `CFBundleVersion` when `CURRENT_PROJECT_VERSION` is unset,
   empty or `1`, the Xcode template's placeholder. Any other value is left alone. The script fills `GitSha` where
-  the plist has the key and no SHA was provided. It **fails the build** when it can't count (a shallow clone, no git):
+  the plist has the key and no SHA was provided, and always writes `BugKitBuilt`, the time of this build (UTC). It **fails the build** when it can't count (a shallow clone, no git):
   a build that quietly stays "1" can't be told from another, and an over-the-air install of an equal number can do
   nothing. `STAMP_BUILD_NUMBER_OPTIONAL=1` warns and keeps the built version when history is unavailable.
 - `scripts/check-build-numbers.sh <.app|.ipa> [expected]`: every bundle has a build number, they agree, it isn't "1".
