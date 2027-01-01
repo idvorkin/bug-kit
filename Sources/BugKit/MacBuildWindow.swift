@@ -22,7 +22,7 @@
         #endif
         updater.openBuild()
       } label: {
-        if updater.menuTitle == nil {
+        if updater.newerBuild == nil {
           Text(updater.entryLine)
         } else {
           Label(updater.entryLine, systemImage: "arrow.down.app.fill").labelStyle(.titleAndIcon)
@@ -78,7 +78,6 @@
           guard let scene = window?.windowScene else { return }
           MacBuildWindow.scene = scene
           scene.title = title  // SwiftUI leaves the app's name there, which the app's own window has too.
-          scene.sizeRestrictions?.maximumSize = CGSize(width: 720, height: 1200)
         }
       }
 
@@ -145,7 +144,7 @@
           MainActor.assumeIsolated {
             guard let updater, let item else { return }
             item.title = updater.entryLine
-            item.image = updater.menuTitle.flatMap { _ in
+            item.image = updater.newerBuild.flatMap { _ in
               NSImage(systemSymbolName: "arrow.down.app.fill", accessibilityDescription: nil)
             }
           }

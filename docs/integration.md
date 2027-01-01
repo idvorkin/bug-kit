@@ -1436,11 +1436,11 @@ Stories 105 to 107, for native and Mac Catalyst apps. Two halves:
 also with Command-U before the menu was ever opened. Put it in every menu the app has, such as a menu bar extra's.
 
 - **The window** has [the iPhone's page](#one-build-entry-on-iphone-and-ipad): this build's version and built date; the build in Applications with
-  *Restart to update* and what a restart waits for, or "You have the newest"; then what's new; then *Details*, closed, with the
-  `rows` and `licences` of `build:`. It doesn't ask the Cockpit, since the helper does. The banner's *What's new* opens it
+  *Restart to update* for a newer build, *Go back to N* for an older one, or "You have the newest"; then what's new;
+  then *Details*, closed, with the `rows` and `licences` of `build:`. It doesn't ask the Cockpit, since the helper does.
+  The banner's *What's new* opens it
   too. It never holds a restart, and a restart doesn't bring it back.
-- **Plain AppKit menus** add `updater.buildMenuItem()`, an `NSMenuItem` that keeps its own words up to date. A button of
-  the app's own calls `updater.openBuild()` and shows `updater.entryLine`.
+- **Plain AppKit menus** add `updater.buildMenuItem()`, an `NSMenuItem` that keeps its own words up to date.
 - **Mac Catalyst** needs the `BugKitBuildWindow(updater)` scene and `UIApplicationSupportsMultipleScenes`. Without the
   scene the menu item opens nothing, and the banner's *What's new* stays a sheet.
 - `BugKitMacUpdateMenuItem` still works, but SwiftUI adds an item that comes and goes only when its menu opens, so a

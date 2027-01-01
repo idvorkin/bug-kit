@@ -90,10 +90,17 @@ public enum BugKitMacUpdate {
     return words(running: running, inPlace: inPlace)
   }
 
-  /// The words of the app's Build entry: "Build 412", or "Build 412 · 415 is ready" while another build is in place.
+  static func newer(running: Build?, inPlace: Build?) -> Build? {
+    guard let running, let inPlace, compare(running: running, inPlace: inPlace) == .newer else { return nil }
+    return inPlace
+  }
+
+  /// The words of the app's Build entry: "Build 412", or "Build 412 · 415 is ready" while a newer build is in place.
   static func entry(running: BugKitRunningBuild, inPlace: Build?) -> String {
     let own = BugKitUpdates.entryLine(running: running, newest: nil)
-    guard let inPlace, let words = Build(running).flatMap({ words(running: $0, inPlace: inPlace) }) else { return own }
+    guard let current = Build(running), let ready = newer(running: current, inPlace: inPlace),
+      let words = words(running: current, inPlace: ready)
+    else { return own }
     return "\(own) · \(words.title.dropFirst("Build ".count))"
   }
 

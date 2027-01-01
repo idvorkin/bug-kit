@@ -63,7 +63,8 @@ private func quiet(_ change: (inout Rules.Now) -> Void = { _ in }) -> Rules.Now 
     #expect(Rules.entry(running: running, inPlace: hotfix) == "Build 5805 · 5823, not fully tested, is ready")
     #expect(
       Rules.entry(running: running, inPlace: .init(number: 5800, commit: "0000000"))
-        == "Build 5805 · 5800, an older one, is in place")
+        == "Build 5805")
+    #expect(Rules.entry(running: running, inPlace: .init(number: 5805, commit: "0000000")) == "Build 5805")
   }
 
   @Test func goingBackIsSaidPlainly() {
@@ -398,6 +399,56 @@ final class PretendApp {
   import AppKit
   import SwiftUI
 
+  @MainActor @Suite struct MacUpdateEligibility {
+    private let running = BugKitRunningBuild(bundleID: "app", build: "412", commit: nil)
+
+    @Test func openingBuildOutsideApplicationsNeverChecksOrRestarts() {
+      var reads = 0
+      let updater = BugKitMacUpdater(running: running, isWatching: false) {
+        reads += 1
+        return Rules.Build(number: 415, commit: "")
+      }
+      updater.look()
+      updater.press(from: .build)
+      #expect(reads == 0)
+      #expect(updater.inPlace == nil)
+      #expect(updater.banner == nil)
+      #expect(updater.menuTitle == nil)
+      #expect(updater.entryLine == "Build 412")
+      #expect(!updater.restarting)
+      #expect(updater.status == .fixed("Only the copy in Applications updates itself."))
+    }
+
+    @Test func suppliedDisplayBuildCannotOfferTheRunningExecutable() {
+      let executable = BugKitRunningBuild(bundleID: "app", version: "1.0", build: "415", commit: nil)
+      let updater = BugKitMacUpdater(
+        build: BugKitBuildEntry(cockpit: nil, running: running), running: executable, isWatching: true
+      ) { Rules.Build(number: 415, commit: "") }
+      updater.look()
+      #expect(updater.status == .upToDate)
+      #expect(updater.banner == nil)
+      #expect(updater.menuTitle == nil)
+      #expect(!updater.restarting)
+      #expect(updater.entryLine == "Build 415")
+      #expect(updater.page.title == "Build 415")
+      #expect(updater.page.version == "1.0 (415)")
+    }
+
+    @Test func rollbackIsOfferedOnThePageAndBannerButNotInTheBuildTitle() {
+      let updater = BugKitMacUpdater(running: running, isWatching: true) {
+        Rules.Build(number: 408, commit: "")
+      }
+      updater.look()
+      let words = Rules.Words(
+        title: "Build 408, an older one, is in place", button: "Go back to 408", menu: "Restart into Build 408…")
+      #expect(updater.status == .ready(words))
+      #expect(updater.banner == words)
+      #expect(updater.menuTitle == "Restart into Build 408…")
+      #expect(updater.entryLine == "Build 412")
+      #expect(updater.newerBuild == nil)
+    }
+  }
+
   /// The menus as they are before anyone opened them: SwiftUI adds an item that comes and goes only then.
   @MainActor @Suite struct MacBuildMenu {
     private func commandU() throws -> NSEvent {
@@ -410,7 +461,8 @@ final class PretendApp {
     @Test(arguments: [true, false]) func commandUWorksBeforeTheMenuWasEverOpened(swiftUI: Bool) throws {
       _ = NSApplication.shared  // It sends the item's action; without it nothing does.
       var opened = 0
-      let updater = BugKitMacUpdater()
+      let running = BugKitRunningBuild(bundleID: "app", build: "412", commit: nil)
+      let updater = BugKitMacUpdater(running: running, isWatching: false) { nil }
       updater.showBuild = { _ in opened += 1 }
       let menu: NSMenu
       if swiftUI {
@@ -420,7 +472,7 @@ final class PretendApp {
         menu = NSMenu()
         menu.addItem(updater.buildMenuItem())
       }
-      #expect(menu.items.map(\.title) == [updater.entryLine], "there with no build waiting")
+      #expect(menu.items.map(\.title) == ["Build 412"], "there with no build waiting")
       #expect(menu.performKeyEquivalent(with: try commandU()))
       #expect(opened == 1)
     }

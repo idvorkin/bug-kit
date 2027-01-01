@@ -683,7 +683,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** An older build is in place
 - **Given:** the last version was put back
-- **Then:** the banner says "Build N, an older one, is in place" with *Go back to N*
+- **Then:** the banner and Build window say "Build N, an older one, is in place" with *Go back to N*
+- **And:** the Build item shows just the running build, "Build 412"
 
 - **Scenario:** A press
 - **When:** I press *Restart to update*

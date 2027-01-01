@@ -60,7 +60,8 @@
     let build: BugKitBuildEntry
     private let running: BugKitMacUpdate.Build?
     /// Whether this copy is the one the helper replaces.
-    private(set) var isWatching = false
+    let isWatching: Bool
+    private let readInPlace: () -> BugKitMacUpdate.Build?
     #if targetEnvironment(macCatalyst)
       /// How SwiftUI opens the Build window, from a view of the app's.
       var openWindow: OpenWindowAction?
@@ -80,15 +81,29 @@
     /// One per app, kept as long as it runs. `build`: the app's own rows and licences for the Build window, the same
     /// value an iPhone app gives its Build row. Make both at launch: the helper may replace the app's files later, and
     /// this build's What's new with them.
-    public init(
-      logger: BugLogger? = nil, options: BugKitMacUpdateOptions? = nil, build: BugKitBuildEntry = BugKitBuildEntry()
+    public convenience init(
+      logger: BugLogger? = nil, options: BugKitMacUpdateOptions? = nil, build: BugKitBuildEntry? = nil
+    ) {
+      let watches = Bundle.main.bundleURL.deletingLastPathComponent().path == Self.home || options?.hook != nil
+      self.init(
+        logger: logger, options: options, build: build, running: BugKitRunningBuild(),
+        isWatching: watches, readInPlace: Self.readBundle)
+      closed = defaults.string(forKey: Self.closedKey)
+      if isWatching { start() }
+    }
+
+    init(
+      logger: BugLogger? = nil, options: BugKitMacUpdateOptions? = nil, build: BugKitBuildEntry? = nil,
+      running: BugKitRunningBuild, isWatching: Bool, readInPlace: @escaping () -> BugKitMacUpdate.Build?
     ) {
       self.logger = logger
       self.options = options ?? BugKitMacUpdateOptions()
-      self.build = build
-      running = BugKitMacUpdate.Build(build.running)
-      closed = defaults.string(forKey: Self.closedKey)
-      start()
+      self.build = BugKitBuildEntry(
+        cockpit: nil, running: running, about: build?.about ?? BugKitAboutInfo(),
+        rows: build?.rows ?? [], licences: build?.licences ?? [], whatsNew: build?.whatsNew)
+      self.running = BugKitMacUpdate.Build(running)
+      self.isWatching = isWatching && self.running != nil
+      self.readInPlace = readInPlace
     }
 
     private var idleSeconds: Double { options.hook?.idleSeconds ?? BugKitMacUpdate.idleSeconds }
@@ -96,10 +111,6 @@
     /// Looks once a minute, and when the app comes to the front. Only the app in Applications has a home the helper
     /// replaces; a hook has a test launch look at its own bundle, wherever it is, every 5 s when it may restart.
     private func start() {
-      guard running != nil,
-        Bundle.main.bundleURL.deletingLastPathComponent().path == Self.home || options.hook != nil
-      else { return }
-      isWatching = true
       busyState = Bundle.main.bundleIdentifier.flatMap { MacBusyState(bundleID: $0) }
       tellHelper()
       NotificationCenter.default.publisher(for: BugKitBusy.changed)
@@ -123,7 +134,7 @@
 
     private func log(_ fields: [String: JSONValue]) { logger?("mac_update", fields) }
 
-    private func readInPlace() -> BugKitMacUpdate.Build? {
+    private static func readBundle() -> BugKitMacUpdate.Build? {
       let app = Bundle.main.bundleURL
       // Read from the disk each time: `Bundle` keeps what it read at launch.
       return (try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")))
@@ -131,6 +142,7 @@
     }
 
     private func refresh(_ running: BugKitMacUpdate.Build) -> BugKitMacUpdate.Build? {
+      guard isWatching else { return nil }
       let found = readInPlace()
       if found != inPlace {
         inPlace = found
@@ -174,10 +186,12 @@
     }
 
     /// "Build 412", or "Build 412 · 415 is ready": the words of the app's Build entry.
-    public var entryLine: String { BugKitMacUpdate.entry(running: build.running, inPlace: inPlace) }
+    var entryLine: String { BugKitMacUpdate.entry(running: build.running, inPlace: inPlace) }
 
-    /// Opens the Build window, or brings it to the front: for a menu or a button of the app's own.
-    public func openBuild() {
+    var newerBuild: BugKitMacUpdate.Build? { BugKitMacUpdate.newer(running: running, inPlace: inPlace) }
+
+    /// Opens the Build window, or brings it to the front.
+    func openBuild() {
       log(["action": "open_build", "entry": .string(entryLine)])
       showBuild(self)
     }
@@ -185,7 +199,7 @@
     /// The Build window's words, by the iPhone page's rules: what the build in place adds while it is newer.
     var page: BugKitBuildPage {
       var waiting: CockpitBuild?
-      if let running, let inPlace, BugKitMacUpdate.compare(running: running, inPlace: inPlace) == .newer {
+      if let inPlace = newerBuild {
         waiting = CockpitBuild(
           name: inPlace.label, build: inPlace.number.map(String.init), sha: inPlace.commit, changes: feedInPlace())
       }
@@ -364,7 +378,7 @@
     private func failed(_ error: NSError, build: BugKitMacUpdate.Build, source: Source, tries: Int) {
       let problem = BugProblem(
         message: "\(build.label) would not open, so this one stays open.", context: "BugKitMacUpdater.restart",
-        build: BugKitRunningBuild().buildLine,
+        build: self.build.running.buildLine,
         extra: [
           "into": .string(build.label), "sha": .string(build.commit), "from": .string(source.rawValue),
           "error": .string("\(error)"), "tries": .int(tries),
