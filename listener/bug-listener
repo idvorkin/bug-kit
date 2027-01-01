@@ -82,9 +82,9 @@ def log(event: str, **fields: Any) -> None:
     print(f"{rec['t'][11:19]} {event} {short}", flush=True)
 
 
-def run(cmd: list[str], timeout: int = 120, cwd: Optional[Path] = None, stdin: Optional[str] = None) -> tuple[int, str, str]:
+def run(cmd: list[str], timeout: int = 120, cwd: Optional[Path] = None) -> tuple[int, str, str]:
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, cwd=cwd, input=stdin)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         return 124, "", f"timed out after {timeout} s"
@@ -963,6 +963,12 @@ def event_text(a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Option
     return "\n".join(line for line in lines if line).encode("utf-8", "replace").decode()
 
 
+def events_cover(seen: dict, rec: dict) -> bool:
+    """Whether the report was made after events were set up. Crash files hold whole seconds, so that second counts."""
+    since, made = parse_time(seen.get("_events", {}).get("since")), parse_time(rec.get("reported_at"))
+    return bool(since and made and made >= since.replace(microsecond=0))
+
+
 def queue_event(seen: dict, a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Optional[str], extra: dict,
                 prior: Optional[dict]) -> dict:
     """Keeps the report's event in `seen` for `send_events`, and returns the receipt's `event` field: set once the
@@ -973,9 +979,8 @@ def queue_event(seen: dict, a: dict, rec: dict, dev: dict, local: Path, key: str
         return {}
     if prior and prior.get("event"):
         return {"event": True}
-    made, skipped = parse_time(rec.get("reported_at")), None
-    fresh = set()
-    if made and made < parse_time(events["since"]):
+    skipped, fresh = None, set()
+    if parse_time(rec.get("reported_at")) and not events_cover(seen, rec):
         skipped = "made before events were set up"
     elif is_auto(rec) or rec.get("kind") == "crash":
         current = dt.datetime.now(dt.timezone.utc)
@@ -996,10 +1001,10 @@ def queue_event(seen: dict, a: dict, rec: dict, dev: dict, local: Path, key: str
             skipped = f"this fault is waiting or was sent in the last {FAULT_HOURS} hours"
         elif crash in crashes and len(crash_faults) == 1 and fresh <= crash_faults:
             skipped = "this crash was already reported"
-        at = now()
-        sent.update({fault: at for fault in fresh})
+        if not skipped:
+            sent.update(dict.fromkeys(fresh, now()))
         if crash:
-            crashes.setdefault(crash, at)
+            crashes.setdefault(crash, now())
     if skipped:
         log("event_skipped", key=key, app=a["name"], device=dev["dir"], reason=skipped)
     else:
@@ -1020,9 +1025,12 @@ def send_events(cfg: dict, seen: dict, summary: dict) -> None:
         return
     for event, item in sorted(queue.items(), key=lambda kept: (kept[1]["tries"], kept[1]["queued"])):
         try:
-            rc, _, _ = run([part.replace("{id}", event) for part in command], timeout=EVENT_TIMEOUT, stdin=item["text"])
-        except OSError:
-            rc = 126
+            rc = subprocess.run([part.replace("{id}", event) for part in command], input=item["text"].encode(),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=EVENT_TIMEOUT).returncode
+        except subprocess.TimeoutExpired:
+            rc = 124
+        except OSError as error:
+            rc = 127 if isinstance(error, FileNotFoundError) else 126
         item["tries"] += 1
         if rc != 0:
             log("event_kept", id=event, rc=rc, tries=item["tries"])
@@ -1262,6 +1270,8 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
                 app_refs[key] = (rec, ref)
                 continue
             if a["tracker"].get("kind") != "github":
+                if events_cover(seen, rec):
+                    unfiled.add(key)
                 continue
             stop = filer.check(a, rec)
             if stop is not None and stop[0] == "error":
@@ -1346,11 +1356,10 @@ def poll_crashes(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
         first = "crash_keys" not in entry
         known = set(entry.setdefault("crash_keys", []))
         if first and not backfill:
-            entry["crash_keys"] = sorted(records)
-            summary["baselined"] += len(records)
-            log("crash_baseline", marked_seen=len(records), **ctx)
-            save_seen(seen)
-            return
+            known = {key for key, rec in records.items() if not events_cover(seen, rec)}
+            entry["crash_keys"] = sorted(known)
+            summary["baselined"] += len(known)
+            log("crash_baseline", marked_seen=len(known), **ctx)
         save_seen(seen)
         fresh = [r for key, r in records.items() if key not in known]
         logs_ready = None
@@ -1852,10 +1861,6 @@ def doctor_checks(config: Path) -> dict:
                 continue
             rc, _, err = run(["bd", "status", "--json"], timeout=20, cwd=repo)
             record(name, "error" if rc else "ok", tail(err) if rc else "beads repository readable")
-    if cfg.get("event_command"):
-        program = cfg["event_command"][0]
-        found = shutil.which(program)
-        record("event_command", "ok" if found else "error", f"{program} available" if found else f"{program} missing; events wait until it is back")
     record("notifications", "ok" if shutil.which("herdr") else "warning",
            "herdr available" if shutil.which("herdr") else "herdr missing; reports still reach the inbox")
     return {"schema_version": 1, "ok": not any(c["state"] == "error" for c in checks), "checks": checks}
@@ -1884,12 +1889,13 @@ def status(ctx: typer.Context, config: Optional[Path] = typer.Option(None, "--co
         result = read_status()
         seen = load_seen()
         result["pending"] = [item for entry in seen.values() for item in entry.get("pending", {}).values()]
-        result["unsent"] = len(seen.get("_events", {}).get("queue", {})) if cfg.get("event_command") else 0
+        result["unsent"] = len(seen.get("_events", {}).get("queue", {}))
         completed = parse_time(result.get("last_poll_completed"))
         age = (dt.datetime.now(dt.timezone.utc) - completed).total_seconds() if completed else None
         stale = age is None or age > 2 * result.get("poll_seconds", cfg["poll_seconds"])
         result.update(schema_version=1, stale=stale, seconds_since_poll=round(age) if age is not None else None)
-        result["ok"] = not (stale or result.get("last_error") or result["pending"] or result["unsent"]
+        result["ok"] = not (stale or result.get("last_error") or result["pending"]
+                            or (result["unsent"] and cfg.get("event_command"))
                             or result.get("summary", {}).get("errors") or not result.get("summary", {}).get("reachable"))
     except (OSError, ValueError, TypeError, AttributeError) as e:
         result = {"schema_version": 1, "ok": False, "error": str(e)}

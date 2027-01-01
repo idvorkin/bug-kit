@@ -245,7 +245,7 @@ Part of the [BugKit stories](README.md).
 #### Acceptance Criteria:
 - A signal, exception or MetricKit diagnostic is discovered independently of `bugs.jsonl`.
 - Each diagnostic file is delivered once through the configured tracker/inbox; `.reported.txt` renames keep its identity.
-- Initial snapshots are baselined unless `--backfill` is passed; absent folders establish an empty baseline, failed copies do not.
+- Initial snapshots are baselined unless `--backfill` is passed, except for what was reported after the cutoff of `event_command`; absent folders establish an empty baseline, failed copies do not.
 - Preceding session selection is explicitly marked as inferred; an unknown session is never presented as certain.
 - Failed evidence or tracker operations remain pending for later polls.
 
@@ -635,6 +635,10 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Scenario:** Old reports
 - **Given:** a report made before the first poll with `event_command`
 - **Then:** it is filed as usual and not sent.
+
+- **Scenario:** A phone that was away
+- **Given:** the listener reaches a phone or an app for the first time after the first poll with `event_command`
+- **Then:** the reports and crashes made since that poll are filed and sent; older ones are treated as at any first contact.
 
 - **Scenario:** Sending is turned off and back on
 - **Given:** an event is waiting for the program to take it

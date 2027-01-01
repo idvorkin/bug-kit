@@ -2382,7 +2382,11 @@ def test_turning_events_off_keeps_only_the_events_already_waiting(taker, monkeyp
     assert bl.SEEN.read_bytes() == before
     second = new_report(root, note="while off")
     assert bl.poll(disabled, False)["filed"] == 1
-    assert not taken(folder) and len(json.loads(bl.SEEN.read_text())["_events"]["queue"]) == 1
+    assert not taken(folder)
+    (folder / "off.json").write_text(json.dumps({key: value for key, value in json.loads(
+        (folder / "apps.json").read_text()).items() if key != "event_command"}))
+    status = json.loads(invoke(["status", "--config", str(folder / "off.json"), "--json"]).output)
+    assert status["unsent"] == 1 and status["ok"]
     new_report(root, note="still off")
     resumed = bl.dt.datetime.now(bl.dt.timezone.utc) + bl.dt.timedelta(minutes=5)
     monkeypatch.setattr(bl, "now", resumed.isoformat)
@@ -2392,6 +2396,29 @@ def test_turning_events_off_keeps_only_the_events_already_waiting(taker, monkeyp
     assert bl.poll(cfg, False)["filed"] == 1
     assert [third["note"] in text for _, text in taken(folder)] == [False, True]
     assert second["id"] in [line["key"] for line in inbox()]
+
+
+@pytest.mark.parametrize("tracker", ["none", "github"])
+def test_first_contact_after_the_setting_sends_only_what_was_made_since(taker, tmp_path, monkeypatch, tracker):
+    cfg, _, folder = taker
+    store = tmp_path / "reached-later"
+    cfg["apps"].append({**cfg["apps"][0], "name": "later", "bundle": "local.later", "mac_dir": str(store),
+                        "tracker": {"kind": tracker, "repo": "owner/app"}})
+    assert bl.poll(cfg, False)["new"] == 0
+    (store / "crashes").mkdir(parents=True)
+    since = int(bl.parse_time(json.loads(bl.SEEN.read_text())["_events"]["since"]).timestamp())
+    write_mac_report(store, note="made before")
+    write_mac_report(store, note="made since", reported_at=bl.now())
+    (store / "crashes" / f"signal-{since - 1}.txt").write_text("signal 5\n" + HANDLER + MERGE)
+    (store / "crashes" / f"signal-{since}.txt").write_text("signal 5\n" + HANDLER + INK)
+    bl.poll(cfg, False)
+    bl.poll(cfg, False)
+    sent = [text for _, text in taken(folder)]
+    assert len(sent) == 2 and "made since" in sent[0] and f"signal-{since}.txt" in sent[1]
+    # An app with an issue list has its older reports filed at first contact; its older crashes never are.
+    assert [line["note"] for line in inbox() if line["kind"] == "report"] == (
+        ["made before", "made since"] if tracker == "github" else ["made since"])
+    assert [line["note"] for line in inbox() if line["kind"] == "crash"] == [f"Automatic signal crash: signal-{since}.txt"]
 
 
 def test_a_refused_event_does_not_hold_up_the_others(taker):
@@ -2623,6 +2650,10 @@ def test_a_late_metrickit_payload_is_filed_without_sending_the_crash_again(taker
     monkeypatch.setattr(bl.dt, "datetime", Sunday)
     assert bl.poll(cfg, False)["filed"] == 1
     assert len(inbox()) == 2 and len(taken(folder)) == 1
+    again = bl.dt.datetime.fromtimestamp(at + 2 * 86400 + 3600, bl.dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    bl.shutil.copy(crashes / f"{stamp}.json", crashes / f"{again}.json")
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert len(taken(folder)) == 2  # the payload that was not sent did not start the day for this one
 
 
 def test_a_crash_is_sent_once_although_ios_hands_it_over_twice(taker):

@@ -106,19 +106,21 @@ Exit code 0 means the program took the event. If the program fails to start, exi
 after 60 seconds, the listener keeps the event in [the queue in `seen.json`](../report-format.md#listener-evidence-and-delivery-state)
 and retries on later polls, even after a restart. Each poll stops sending at the first failure. The next poll starts
 with the events tried least, oldest first among ties, so one refused event does not hold up the others.
-Filing continues and the poll records no error for a failed send. With delivery enabled, `status` counts waiting
-events in `unsent` and reports an unhealthy state until the queue clears.
+Filing continues and the poll records no error for a failed send. `status` counts waiting events in `unsent` and, while
+`event_command` is set, is not `ok` until the queue clears.
 The listener saves the queue before appending the inbox line because that line counts as delivery after a restart.
 The ID comes from the app bundle and report key. Record each ID once and return 0 on repeats to avoid duplicate work
 if the listener retries after a timeout.
 
 Reports made before the first poll with `event_command` are filed as usual and not sent. The same cutoff applies each
-time the listener starts sending again. A report somebody else filed is
+time the listener starts sending again. A report made in the same second as that poll is sent, because a crash file holds
+whole seconds only. A phone or app reached for the first time later keeps its [baseline](#automatic-crash-discovery), but
+what it reported after the cutoff is filed and sent. A report somebody else filed is
 not sent either, just as it gets no inbox line. Weekly usage and the line that [completes](#what-one-poll-does) a report are
 not reports.
 
 A report that no person wrote (a crash, a hang, or a report the app saved itself) starts with "Automatic", and the same fault
-is sent at most once in 24 hours. The clock starts when the program takes the event. While it waits, further reports
+is sent at most once in 24 hours. The clock starts when the program takes the event; a report that was not sent does not start it. While it waits, further reports
 of the same fault are filed without queuing another event. A fault is the app plus the report's `reason`, or for a crash
 its signal or exception and the first three frames that are not system plumbing. iOS hands one crash over twice, as BugKit's
 own file and as a MetricKit payload with the same second in its name. The listener remembers that second for 30 days
@@ -172,7 +174,8 @@ A CloudKit copy can come without its biggest files (bug-b1lc). The issue then ha
 
 The first time the listener meets an (app, device) pair, it marks reports already there as seen without
 filing them, because the apps' own `just file-bugs` filed those; for a GitHub tracker, only reports that already
-have an issue are marked seen and the rest are filed ([first contact](#automatic-crash-discovery) details). `--backfill` files
+have an issue are marked seen and the rest are filed ([first contact](#automatic-crash-discovery) details). With
+[`event_command`](#tell-an-agent-about-each-new-report), reports made after its cutoff are filed too. `--backfill` files
 them all instead, and still skips any that already have an issue.
 
 Every step is a JSON line in `~/tmp/agent/bugs/listener.log`:
@@ -238,7 +241,7 @@ Crash polling runs independently for every reachable app/device pair, even if `b
 
 Each diagnostic file gets a stable `crash:<sha256>` identity from its app bundle, device ID and canonical filename. The on-device `.reported.txt` rename does not create a second issue. A MetricKit payload containing several diagnostics becomes one issue; it is not automatically merged with an earlier signal report. Crash deduplication uses its ID, never a manual report's timestamp or note.
 
-Manual reports use `keys` in `seen.json`; crashes use `crash_keys`. Each stream establishes its own baseline on its first successful snapshot. For an app with a GitHub tracker, the manual-report baseline holds only reports that already have an issue (the `<!-- bug-id: -->` / `<!-- bug: -->` marker lookup `pull-reports.sh --check` uses); reports with no issue are filed on that first poll, so the listener and `--check` agree (#65). If the issue list cannot be read, no baseline is set (`baseline_deferred`, counted as an error) and the next poll tries again. Other trackers baseline the whole snapshot. Pass `--backfill` to file that initial snapshot. With any tracker, a report still owed files from an incomplete CloudKit copy is left out of the baseline and completed on that poll ([what one poll does](#what-one-poll-does)). A confirmed missing crash directory counts as an empty baseline, so the first crash appearing later is filed. An unreachable device or failed copy does not establish a baseline. On upgrade, pass `--backfill` before the first crash snapshot if historical crash files should be filed.
+Manual reports use `keys` in `seen.json`; crashes use `crash_keys`. Each stream establishes its own baseline on its first successful snapshot. For an app with a GitHub tracker, the manual-report baseline holds only reports that already have an issue (the `<!-- bug-id: -->` / `<!-- bug: -->` marker lookup `pull-reports.sh --check` uses); reports with no issue are filed on that first poll, so the listener and `--check` agree (#65). If the issue list cannot be read, no baseline is set (`baseline_deferred`, counted as an error) and the next poll tries again. Other trackers baseline the whole snapshot. With `event_command` set, neither baseline holds what was reported after [its cutoff](#tell-an-agent-about-each-new-report): that is filed on the first poll, crashes too. Pass `--backfill` to file that initial snapshot. With any tracker, a report still owed files from an incomplete CloudKit copy is left out of the baseline and completed on that poll ([what one poll does](#what-one-poll-does)). A confirmed missing crash directory counts as an empty baseline, so the first crash appearing later is filed. An unreachable device or failed copy does not establish a baseline. On upgrade, pass `--backfill` before the first crash snapshot if historical crash files should be filed.
 
 For a new crash, the listener also pulls the configured log directory. Signal and exception timestamps select the latest `session_start.started` at or before the crash and include `session_t_ms`, with `session_match` explicitly marked as inferred. Logs without that metadata and MetricKit payloads have `session_match: unknown`; their available logs remain on the Mac. A failed log copy leaves the crash pending; a confirmed absent log directory allows filing with evidence marked unavailable.
 
@@ -267,11 +270,11 @@ listener/bug-listener --config /path/to/apps.json doctor --json
 
 Both commands return one JSON object with `schema_version: 1` and `ok`. Omit `--json` for readable terminal output. `--config` also works after the command name.
 
-`doctor` checks configuration, a writable state directory, readable state files, availability of `devicectl`, device reachability/pairing, GitHub authentication and issue-read access, or the local beads repository, and that the `event_command` program is there, without sending anything. Missing devices and optional Herdr notifications produce warnings. It probes devices and reads trackers, but does not file issues, copy report evidence or send notifications. GitHub read access does not prove issue-create permission. Exit codes: 0 for no errors (warnings may remain), 1 for a failed check.
+`doctor` checks configuration, a writable state directory, readable state files, availability of `devicectl`, device reachability/pairing, GitHub authentication and issue-read access, or the local beads repository. Missing devices and optional Herdr notifications produce warnings. It probes devices and reads trackers, but does not file issues, copy report evidence or send notifications. GitHub read access does not prove issue-create permission. Exit codes: 0 for no errors (warnings may remain), 1 for a failed check.
 
 `status` reads local state without contacting devices or trackers. Its output includes `last_poll_started`, `last_poll_completed`, `last_successful_poll`, `in_progress`, device results, the poll summary, `unsent` (events `event_command` has not taken yet) and `pending`. Pending items name the app, device, report key, first/last attempt and reason (`evidence`, `crash_logs`, `tracker_lookup`, `tracker`, `inbox` for a filed report whose inbox line is not yet written, or `cloudkit_evidence` for a CloudKit download whose files do not match its manifest). A report clears from pending after successful delivery or a matching existing issue.
 
-A status becomes stale after two polling intervals without a completed poll. The last actual interval is persisted, including `--interval` overrides. Exit codes: 0 for a recent healthy poll with a reachable device, no pending delivery and no unsent event, 1 for stale/never-run/failed/pending/unsent status, 2 for unreadable or invalid configuration/state. `in_progress` records an unfinished poll, including if a process dies mid-poll; it does not prove a process is still alive.
+A status becomes stale after two polling intervals without a completed poll. The last actual interval is persisted, including `--interval` overrides. Exit codes: 0 for a recent healthy poll with a reachable device, no pending delivery and, while `event_command` is set, no unsent event, 1 for stale/never-run/failed/pending/unsent status, 2 for unreadable or invalid configuration/state. `in_progress` records an unfinished poll, including if a process dies mid-poll; it does not prove a process is still alive.
 
 ## CloudKit intake without reachable devices
 
