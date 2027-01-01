@@ -195,6 +195,7 @@ public final class BugKitUpdateMonitor {
   static let cacheKey = "bugkit.updates.cache"
   private final class Reads {
     var next = 0
+    var lastWriter = 0
     var latest: [Source: (order: Int, index: CockpitBuildIndex)] = [:]
     var automatic: [Source: Int] = [:]
   }
@@ -310,6 +311,7 @@ public final class BugKitUpdateMonitor {
     let order = reads.next
     if automatic {
       reads.automatic[source] = order
+      reads.lastWriter = order
       var current = cache
       current.lastCheck = now()
       save(current)
@@ -327,11 +329,14 @@ public final class BugKitUpdateMonitor {
     }
     if case .success(let index) = outcome {
       reads.latest[source] = (order, index)
-      var current = cache
-      current.answer = Cache.Answer(
-        confirmed: now(), commit: running.commit, number: running.build,
-        offer: BugKitUpdates.offer(running: running, index: index))
-      save(current)
+      if order >= reads.lastWriter || stored?.source == source {
+        reads.lastWriter = max(reads.lastWriter, order)
+        var current = cache
+        current.answer = Cache.Answer(
+          confirmed: now(), commit: running.commit, number: running.build,
+          offer: BugKitUpdates.offer(running: running, index: index))
+        save(current)
+      }
       NotificationCenter.default.post(name: Self.changed, object: self)
     }
     return outcome

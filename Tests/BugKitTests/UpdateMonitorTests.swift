@@ -430,22 +430,45 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
   let store = defaults()
   let build = running("aaaa1111", number: "100")
   let other = monitor(Server([old, new]), running: build, defaults: defaults(), clock: Clock())
+  let clock = Clock()
   let address = monitor(
-    Server([old, new]), running: build, defaults: store, clock: Clock(), cockpit: URL(string: "https://other.example"))
+    Server([old, new]), running: build, defaults: store, clock: clock, cockpit: URL(string: "https://other.example"))
   let page = BugKitUpdateMonitor(
     cockpit: cockpit, running: build, load: { _ in
       _ = await other.check()
-      _ = await address.check()
+      await address.checkIfDue(.foreground)
       return json([old, mid])
     }, defaults: store)
   let fetched = await page.check()
   #expect(try fetched?.get().builds == [old, mid])
+  #expect(page.index(from: Notification(name: BugKitUpdateMonitor.changed, object: page))?.builds == [old, mid])
+  #expect(address.banner == new)
+  #expect(address.nextQuestion(openedAt: clock.now) == new)
+  #expect(!address.isDue)
   #expect(page.index(from: Notification(name: BugKitUpdateMonitor.changed, object: other)) == nil)
   #expect(page.index(from: Notification(name: BugKitUpdateMonitor.changed, object: address)) == nil)
   let data = try #require(store.data(forKey: BugKitUpdateMonitor.cacheKey))
   let record = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
   #expect(record["order"] == nil)
   #expect(record["answer"] != nil)
+}
+
+@MainActor @Test func aFailedAutomaticCheckProtectsItsThrottleAndAllowsItsOwnPagesAnswer() async {
+  let build = running("aaaa1111", number: "100")
+  let server = Server([])
+  server.fail()
+  for url in [cockpit, URL(string: "https://other.example")!] {
+    let store = defaults()
+    let automatic = monitor(server, running: build, defaults: store, clock: Clock(), cockpit: url)
+    let page = BugKitUpdateMonitor(
+      cockpit: cockpit, running: build, load: { _ in
+        await automatic.checkIfDue(.foreground)
+        return json([old, mid])
+      }, defaults: store)
+    _ = await page.check()
+    #expect(!automatic.isDue)
+    #expect(automatic.newest == (url == cockpit ? mid : nil))
+  }
 }
 
 @Test func listedUpdatesQualifiesOnlyAnUnavailableHigherBuild() {
