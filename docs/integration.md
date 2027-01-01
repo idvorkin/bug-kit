@@ -1273,8 +1273,8 @@ let caution = BugKitInstallCaution(
 ContentView().bugKitUpdates(logger: log.logger, asksOnOpen: true, caution: caution)
 BugKitUpdatesLink(logger: log.logger, caution: caution)
 
-// Wherever the app learns that the workout is over. Any thread, also in the background.
-BugKitUpdates.endInstallWait(logger: log.logger)
+// Wherever the app learns that the workout is over. Any thread, also in the background. `at:` is now unless given.
+BugKitUpdates.endInstallWait(at: workout.end, logger: log.logger)
 ```
 
 - **When the app is opened** (with `asksOnOpen`), BugKit's own dialog comes before iOS's question: "Build N is ready",
@@ -1285,7 +1285,8 @@ BugKitUpdates.endInstallWait(logger: log.logger)
   button stay. The app moves down below it, navigation bar included.
 - **The later choice** hides the banner, the dialog and the notification, for newer builds too, until the app calls
   `endInstallWait` or the next calendar day begins, whichever comes first. The next opening then asks again, also about a
-  build that was asked about before. The wait is kept across launches.
+  build that was asked about before. The wait is kept across launches. A moment (`at:`) of an earlier day than the choice
+  doesn't end it.
 - **Updates** shows the sentence above its Install buttons. They work during the wait too, and a tap there then doesn't
   count as asked: the opening after the wait still asks.
 - **While the app is busy** nothing is offered, as without a caution; a dialog that is open closes.
@@ -1293,7 +1294,39 @@ BugKitUpdates.endInstallWait(logger: log.logger)
   now* and `install_wait_over`.
 
 A Mac that [installs tested builds](ops/deploying.md#iphone-and-ipad-with-no-tap-bugkit-device-updatepy) by itself doesn't
-know about the caution or the wait: it asks nobody, and goes by the busy state alone.
+know about the caution or the wait: it asks nobody, and goes by the busy state, and by the good moment below when the app
+asks for that.
+
+#### Let a Mac install only at a good moment
+
+Story 111, off by default. For an app on the list of a Mac that
+[installs tested builds](ops/deploying.md#iphone-and-ipad-with-no-tap-bugkit-device-updatepy) by itself, when an install costs
+something that only the app can time, such as a watch app needed for that day's workout. Two parts:
+
+```xml
+<key>BugKitInstallAtGoodMoment</key><true/>   <!-- or BugKitInstallAtGoodMoment~iphone, to ask on the iPhone only -->
+```
+
+```swift
+// Each time one has come, such as the end of a workout; also when nobody chose a caution's later choice.
+BugKitUpdates.endInstallWait(at: workout.end, logger: log.logger)
+```
+
+- **The Mac installs** only from that moment until the calendar day it lies in ends on the device, and then only while the app
+  is closed, or off screen and not busy. The next day it waits again.
+- **No moment, no install.** A day on which the app names none brings no update by itself, and nothing lifts that after a
+  while. The banner and Updates offer the build as always.
+- **On each kind of device that asks, the app must name moments.** On one where it never does, such as an iPad that records no
+  workouts, the Mac never installs. Ask there with the `~iphone` or `~ipad` suffix only, or call `endInstallWait` for another
+  moment.
+- **Learned late:** pass the time it happened as `at:`. Yesterday's workout, told today, doesn't count for today.
+- **Started again:** nothing takes a moment back. A second workout that day is held off by its
+  [busy mark](#say-when-the-app-is-busy) while it runs.
+- **The build on offer decides** whether the app asks, but the moment comes from what the installed build wrote. So a build
+  that calls `endInstallWait` with this BugKit must be installed before one with the key is offered. When both come in the
+  same build, install that first one by hand or from the banner.
+- Call it from the app itself; an extension has a folder of its own. When the moment can't be saved, the log gets an `updates`
+  event `install_moment_unsaved`. [What the file holds](report-format.md#install-moment).
 
 **Optional: a notification when a build lands while the app is in the background** (story 037, off by default). It
 needs background refresh, so three pieces rather than one line:
@@ -1315,8 +1348,8 @@ The first time the app goes to the background it asks to notify and asks iOS for
 [caution's wait](#say-something-before-an-install).
 
 `BugKitUpdateMonitor` and `BugKitUpdates.offer(running:index:)` are the same logic without the view. Host tests:
-`UpdateMonitorTests`, and `InstallCautionTests` for a caution; its dialog in a real window: the simulator run of
-`scripts/test-ios-diagnostics.sh`.
+`UpdateMonitorTests`, `InstallCautionTests` for a caution and `InstallMomentTests` for a good moment; the caution's dialog
+in a real window: the simulator run of `scripts/test-ios-diagnostics.sh`.
 
 ### Mac apps that update themselves
 
