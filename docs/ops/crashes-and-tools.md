@@ -7,7 +7,6 @@
 - **The app's own files:** `signal-<epoch>.txt` holds the crashing thread's raw backtrace, and `exception-<epoch>.txt` holds the Objective-C exception's name, reason and symbolized stack. MetricKit can take days on a development build, so these are often first.
 - **A log that just stops, with no crash file, means a kill from outside the process,** most often the memory limit (SIGKILL cannot be caught). Read the memory footprint in the periodic status lines, and confirm with Instruments' Allocations.
 - **A log that stops with the app in the background,** with no crash file, is iOS suspending it. This is why the scene phase is logged.
-
 - **A Mac app's payload may be a simulator's crash.** MetricKit can hand the Mac app a crash of the simulator's copy, as both
   have the same bundle ID. macOS's own `.ips` tells: `platform` 7 in its first line is the iOS simulator. The listener
   [checks this and keeps the call stack](listener.md#mac-crashes).

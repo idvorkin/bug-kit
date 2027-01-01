@@ -255,7 +255,7 @@ Each filed crash also has a local `<diagnostic-name>.report.json` sidecar contai
 
 ### Mac crashes
 
-A MetricKit payload from a Mac app often has no frames for the crashed thread, but macOS writes its own file about the
+A MetricKit payload from a Mac app can have no frames for the crashed thread, but macOS writes its own file about the
 same crash. For each new payload in a `mac_dir` store, the listener looks in `~/Library/Logs/DiagnosticReports` and its
 `Retired` folder for the crash file with the same process number, the app's bundle ID and a time within the payload's, give
 or take a minute.
@@ -264,7 +264,8 @@ or take a minute.
   `.txt` has the cause and the crashed thread's call stack. The issue names both paths and the event names the `.txt`.
 - **The program ran in a simulator:** it files nothing, sends nothing and writes one `simulator_crash` log line. A
   simulator's app is a Mac process, and MetricKit can hand its crash to the Mac app with the same bundle ID. A payload that
-  also holds a hang or another crash is filed, with `simulator_crashes` in its context.
+  also holds a hang or another crash is filed, with `simulator_crashes` in its context, and the simulator crash's `.txt`
+  says that it ran in a simulator.
 - **Not found:** the crash is filed as before, and `mac_crash_files` in its context says how many were found. If macOS does
   not let the listener read the folder, the log has `mac_crashes_unreadable`.
 

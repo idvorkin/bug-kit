@@ -911,6 +911,7 @@ def mac_crash_text(head: dict, body: dict) -> str:
     thread = body["threads"][index]
     lines = [f"{head.get('name') or body.get('procName')} {head.get('app_version', '')} ({head.get('build_version', '')}), "
              f"process {body['pid']}, crashed {body['captureTime']}",
+             *(["The program ran in a simulator, not in the Mac app."] if head.get("platform") in SIMULATORS else []),
              "Exception: " + ", ".join(str(exception[key]) for key in ("type", "signal", "subtype", "message") if exception.get(key)),
              "Termination: " + ", ".join(str(termination[key]) for key in ("namespace", "indicator") if termination.get(key))]
     lines += [f"{image}: {said}" for image, messages in body.get("asi", {}).items() for said in messages]

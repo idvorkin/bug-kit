@@ -2831,6 +2831,9 @@ def test_a_simulator_crash_does_not_hide_what_came_with_it(taker, others):
     write_mac_crash(4243, at)
     write_payload(root, at, 4242, *others.get("pids", ()), hang=others.get("hang", False))
     assert bl.poll(cfg, False)["filed"] == 1 and not logged("simulator_crash")
+    stacks = {path.name.split(".mac-")[1]: path.read_text() for path in (Path(inbox()[-1]["dir"]) / "crashes").glob("*.mac-*.txt")}
+    assert {name: "ran in a simulator" in text for name, text in stacks.items()} == {
+        "4242.txt": True, **{f"{pid}.txt": False for pid in others.get("pids", ())}}
 
 
 @pytest.mark.parametrize("folder", ["missing", "refused", "another day's"])
