@@ -1249,8 +1249,9 @@ ContentView()
 ```
 
 On launch and each return to the foreground, at most every 30 minutes (shared by every window, kept across launches
-in UserDefaults), it reads the same `/builds/index.json` as Updates. When a newer build of this bundle id is served,
-a small banner at the top says "Build N is ready" with *What's new* (opens `BugKitUpdatesView` in a sheet),
+in UserDefaults; a check cancelled before its answer doesn't count), it reads the same `/builds/index.json` as Updates. When a newer build of this bundle id is served,
+a small banner at the top says "Build N is ready" with *What's new* (opens `BugKitUpdatesView` in a sheet, or the
+[Build page](#one-build-entry-on-iphone-and-ipad) with `.bugKitUpdates(build)`),
 *Install* (the build's `itms-services://` link: iOS asks, then installs over the web) and a close button. Closing it
 hides that build (by commit) for good; a later build shows again.
 

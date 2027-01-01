@@ -170,8 +170,8 @@ public final class BugKitUpdateMonitor {
   private let interval: TimeInterval
   private let busy: BugKitBusy
 
-  /// Posted (on the main actor) when the offer, its dismissal or a caution's wait changes, so every
-  /// window's banner follows.
+  /// Posted (on the main actor) when the Cockpit answers, a banner is closed or a caution's wait changes, so every
+  /// window's banner, Build row and open page follow.
   public static let changed = Notification.Name("BugKitUpdateMonitorChanged")
 
   struct Source: Codable, Hashable {
@@ -276,7 +276,7 @@ public final class BugKitUpdateMonitor {
   }
 
   /// Check the Cockpit if due; otherwise do nothing. Returns the offer to show afterwards. A failed check counts
-  /// toward the interval and leaves the remembered offer alone.
+  /// toward the interval and leaves the remembered offer alone; a cancelled one doesn't count.
   @discardableResult
   public func checkIfDue(_ trigger: BugKitUpdateTrigger) async -> CockpitBuild? {
     guard isDue else { return offer }

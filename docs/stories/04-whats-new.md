@@ -350,7 +350,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** Up to date
 - **Given:** the Cockpit lists this build's commit, and no build newer than this one by story 036's rule
 - **When:** I open Updates (from the app's settings, next to About)
-- **Then:** it says "Up to date", with this build's version, build number and commit
+- **Then:** it says "Up to date", or "There is nothing newer to install" when a higher main build lacks a link or commit, with this build's version, build number and commit
 - **And:** it calls this build the newest on the Cockpit only when it is; otherwise (a newer one has no install link, or this commit is listed again under another number) it says the Cockpit has nothing newer to install than this build
 
 - **Scenario:** Behind
@@ -454,7 +454,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **And:** every tap logs `install_open` with the link and whether iOS took it, then `install_prompt` with whether the app left the foreground (a tap that supersedes another's wait logs the earlier one first)
 
 - **Scenario:** Checked at most every 30 minutes
-- **Given:** a check for this Cockpit and bundle ID ran, whatever its outcome, less than 30 minutes ago
+- **Given:** a check for this Cockpit and bundle ID ran, whatever its outcome (one cancelled before its answer doesn't count), less than 30 minutes ago
 - **When:** the app comes back to the foreground, or another window opens
 - **Then:** it doesn't check again, and the banner it last found (if any) still shows, across a relaunch too
 - **And:** another Cockpit or bundle ID starts without that offer, confirmation or throttle. An earlier request finishing after a later answer leaves the page and the remembered answer alone.
