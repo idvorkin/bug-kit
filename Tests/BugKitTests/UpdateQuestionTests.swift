@@ -23,35 +23,42 @@
   /// nothing is read.
   @MainActor private final class OpenedApp {
     private let window: UIWindow
+    private let offer: Data
     private(set) var links: [URL] = []
     let log = Log()
 
-    init(asksOnOpen: Bool = true, caution: BugKitInstallCaution? = nil) throws {
+    /// With a `page`, that page is open over the first view, and no build is offered until `offerBuild()`.
+    init(asksOnOpen: Bool = true, caution: BugKitInstallCaution? = nil, page: String? = nil) throws {
       let store = UserDefaults.standard
       Self.forget()
-      let offer = CockpitBuild(
-        name: "app-cccc3333", bundleID: "com.example.app", version: "1.0", build: "120", sha: "cccc3333",
-        builtAt: "2026-12-03T00:00:00Z", install: link)
-      store.set(try JSONEncoder().encode(offer), forKey: BugKitUpdateMonitor.offerKey)
+      offer = try JSONEncoder().encode(
+        CockpitBuild(
+          name: "app-cccc3333", bundleID: "com.example.app", version: "1.0", build: "120", sha: "cccc3333",
+          builtAt: "2026-12-03T00:00:00Z", install: link))
+      if page == nil { store.set(offer, forKey: BugKitUpdateMonitor.offerKey) }
       store.set(Date(), forKey: BugKitUpdateMonitor.lastCheckKey)
       store.set(Date(), forKey: BugKitUpdateMonitor.confirmedKey)
       BugKitOpening.shared.leave()
       window = UIWindow(
         windowScene: try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
       window.rootViewController = UIHostingController(
-        rootView: NavigationStack { Text("App").navigationTitle("Training") }
-          .bugKitUpdates(
-            cockpit: URL(string: "https://cockpit.example"),
-            running: BugKitRunningBuild(bundleID: "com.example.app", version: "1.0", build: "100", commit: "aaaa1111"),
-            logger: { [log] in log.record($1) }, asksOnOpen: asksOnOpen, caution: caution
-          )
-          .environment(\.scenePhase, .active)
-          .environment(
-            \.openURL,
-            OpenURLAction { [weak self] url in
-              self?.links.append(url)
-              return .handled
-            }))
+        rootView: NavigationStack(path: .constant(page.map { [$0] } ?? [])) {
+          Text("App").navigationTitle("Training").navigationDestination(for: String.self) { name in
+            ScrollView { Color.clear.frame(height: 2_000) }.navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+          }
+        }
+        .bugKitUpdates(
+          cockpit: URL(string: "https://cockpit.example"),
+          running: BugKitRunningBuild(bundleID: "com.example.app", version: "1.0", build: "100", commit: "aaaa1111"),
+          logger: { [log] in log.record($1) }, asksOnOpen: asksOnOpen, caution: caution
+        )
+        .environment(\.scenePhase, .active)
+        .environment(
+          \.openURL,
+          OpenURLAction { [weak self] url in
+            self?.links.append(url)
+            return .handled
+          }))
       window.isHidden = false
     }
 
@@ -60,12 +67,24 @@
       return shown?.isBeingDismissed == true ? nil : shown
     }
 
+    func offerBuild() {
+      UserDefaults.standard.set(offer, forKey: BugKitUpdateMonitor.offerKey)
+      NotificationCenter.default.post(name: BugKitUpdateMonitor.changed, object: nil)
+    }
+
+    private func first<V: UIView>(_ type: V.Type, in view: UIView) -> V? {
+      view as? V ?? view.subviews.lazy.compactMap { self.first(type, in: $0) }.first
+    }
+
+    private var bar: CGRect? { first(UINavigationBar.self, in: window).map { $0.convert($0.bounds, to: window) } }
+
     /// How far the app's navigation bar is below the status bar.
-    var barOffset: CGFloat? {
-      func bar(in view: UIView) -> UINavigationBar? {
-        view as? UINavigationBar ?? view.subviews.lazy.compactMap { bar(in: $0) }.first
-      }
-      return bar(in: window).map { $0.convert($0.bounds, to: window).minY - window.safeAreaInsets.top }
+    var barOffset: CGFloat? { bar.map { $0.minY - window.safeAreaInsets.top } }
+
+    /// How far the open page's first line is below the navigation bar.
+    var gapBelowBar: CGFloat? {
+      guard let bar, let page = first(UIScrollView.self, in: window) else { return nil }
+      return page.convert(CGPoint.zero, to: window).y - bar.maxY
     }
 
     func close() {
@@ -103,6 +122,18 @@
       defer { app.close() }
       // The banner's first row, the sentence and the choices take more than two rows of 44 points.
       #expect(try await app.settles { (app.barOffset ?? 0) > 88 })
+    }
+
+    // Found on a simulator: the page moved down without an animation and kept its old top inset, 52 points too much.
+    @Test func aPageAlreadyOpenStaysRightBelowItsBarWhenACautionsBannerComes() async throws {
+      let app = try OpenedApp(
+        asksOnOpen: false, caution: BugKitInstallCaution("The watch app is gone for some minutes.", later: "Later"),
+        page: "Workout")
+      defer { app.close() }
+      #expect(try await app.settles { app.gapBelowBar.map { abs($0) < 1 } ?? false })
+      app.offerBuild()
+      #expect(try await app.settles { (app.barOffset ?? 0) > 88 })
+      #expect(try await app.settles { app.gapBelowBar.map { abs($0) < 1 } ?? false })
     }
 
     @Test func aQuestionHeldBackForAMomentOpensInTheSameOpening() async throws {

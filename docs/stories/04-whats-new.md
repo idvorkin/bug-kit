@@ -576,6 +576,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
     in 0 of 7 launches with the stack, in 10 of 10 without, on an iPhone simulator. The app now moves down by padding as
     high as the banner, which lies on top; `theAppMovesDownBelowACautionsBanner` still covers the banner's place. A
     small app with one `NavigationStack` showed its page either way (8 of 8), so BugKit's own tests may not catch this.
+    The padding moves with an animation: without one, 52 points stayed empty under the bar of a page already open
+    (`aPageAlreadyOpenStaysRightBelowItsBarWhenACautionsBannerComes`, simulator).
 - **Issues:** bead bug-heks
 
 #### Use Case:

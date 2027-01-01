@@ -116,6 +116,9 @@
       // and the page it opened there never showed.
       content
         .padding(.top, offer != nil && caution != nil ? cautionHeight : 0)
+        // The height comes after the offer's own animation. Moved at once, a page already open keeps its old top inset,
+        // and 52 points stay empty under its navigation bar until someone scrolls.
+        .animation(.default, value: cautionHeight)
         .overlay(alignment: .top) {
           if let offer, caution != nil {
             banner(offer).onGeometryChange(for: CGFloat.self) {
