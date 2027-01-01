@@ -197,7 +197,7 @@ def comment_field(receipt: Optional[dict]) -> dict:
 
 
 def left_out(rec: dict) -> dict:
-    """The files the device left out of the upload (path -> bytes), which BugKit names in the uploaded context."""
+    """The files the device left out of the upload (path -> size details), which BugKit names in the uploaded context."""
     return owed_field((rec.get("context") or {}).get("not_uploaded")).get("not_uploaded", {})
 
 
@@ -502,7 +502,7 @@ def issue_body(rec: dict, key: str, dev: dict, a: dict, local: Path) -> str:
         if not not_copied(rec, f):
             rows.append(("File", f"`{tilde(local / f)}` on the Mac"))
     for path in rec.get("not_copied") or []:
-        rows.append(("Not copied", f"`{path}`: every copy failed in {EVIDENCE_TRIES} looks. If it is still on the device, pull the device"))
+        rows.append(("Not copied", f"`{path}`: at least {EVIDENCE_TRIES} copies failed. If it is still on the device, pull the device"))
     for path, was in left_out(rec).items():
         was = was if isinstance(was, dict) else {}
         end = f"; the last {file_size(was['kept_end_bytes'])} came" if "kept_end_bytes" in was else ""
@@ -701,7 +701,7 @@ class Filer:
             said.append(f"The {dev['type']} was pulled: the files missing from the iCloud copy are now on the Mac.\n\n"
                         + "\n".join(f"- `{tilde(local / path)}`" for path in came))
         if lost:
-            said.append(f"These files never came from the {dev['type']}: every copy failed in {EVIDENCE_TRIES} looks, and "
+            said.append(f"These files never came from the {dev['type']}: at least {EVIDENCE_TRIES} copies failed, and "
                         "the listener stops trying.\n\n" + "\n".join(f"- `{path}`" for path in lost))
         body = "\n\n".join(said)
         if kind == "github" and (ref or "").startswith("http"):
@@ -805,6 +805,7 @@ def crash_record(path: Path, a: dict, dev: dict) -> Optional[dict]:
     name = path.name.replace(".reported.txt", ".txt")
     match = re.fullmatch(r"(signal|exception)-(\d+)\.txt", name)
     context = {}
+    builds = []
     if match:
         kind = match[1]
         occurred = dt.datetime.fromtimestamp(int(match[2]), dt.timezone.utc)
@@ -822,11 +823,17 @@ def crash_record(path: Path, a: dict, dev: dict) -> Optional[dict]:
         kind = "metrickit"
         occurred = dt.datetime.strptime(path.stem, "%Y%m%d-%H%M%S").replace(tzinfo=dt.timezone.utc)
         context = {"crash_count": len(crashes), "hang_count": len(hangs), "time_basis": "payload interval end"}
+        for diagnostic in crashes + hangs:
+            meta = diagnostic.get("diagnosticMetaData") or {}
+            version, build = meta.get("appVersion"), meta.get("appBuildVersion")
+            if version and build:
+                builds.append(f"{version} ({build})")
         note = f"Automatic MetricKit diagnostics: {len(crashes)} crash(es), {len(hangs)} hang(s), {name}"
     else:
         return None
     identity = hashlib.sha256(f"{a['bundle']}|{dev['id']}|{name}".encode()).hexdigest()
     return {"id": f"crash:{identity}", "kind": "crash", "app": a["name"], "bundle": a["bundle"],
+            **({"build": ", ".join(dict.fromkeys(builds))} if builds else {}),
             "reported_at": occurred.isoformat().replace("+00:00", "Z"), "note": note,
             "files": [f"crashes/{name}"], "context": {"diagnostic_kind": kind, **context}}
 
@@ -857,8 +864,8 @@ def attach_crash_session(rec: dict, logs: Path) -> None:
                 rec[field] = start[field]
 
 
-def pending(entry: dict, rec: dict, reason: str, a: dict, dev: dict, tries: Optional[int] = None) -> None:
-    """`tries` counts the looks that could not copy the evidence; another reason keeps the count."""
+def pending(entry: dict, rec: dict, reason: str, a: dict, dev: dict, tries: Optional[dict[str, int]] = None) -> None:
+    """`tries` counts failed copies by path; another reason keeps the counts."""
     items = entry.setdefault("pending", {})
     before = items.get(rec["id"], {})
     first, tries = before.get("first_seen", now()), tries or before.get("tries")
@@ -945,8 +952,13 @@ def event_text(a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Option
     else:
         shot = rec.get("screenshot")
         copied = shot and not not_copied(rec, shot) and (local / shot).is_file()
+        omitted = not shot and any(Path(path).name == "screen.png" and isinstance(size, dict)
+                                   and "bytes" in size and "kept_end_bytes" not in size
+                                   for path, size in left_out(rec).items())
         lines.append(f"Picture: {local / shot} on {mac}" if copied else
-                     "Picture: the report has one, but it is not on the Mac." if shot else "Picture: none.")
+                     "Picture: the report has one, but it is not on the Mac." if shot else
+                     "Picture: the app left it out of the upload. The listener copies it when it next reaches the device."
+                     if omitted else "Picture: none.")
     # A note may hold half of a surrogate pair, which no program's input can carry.
     return "\n".join(line for line in lines if line).encode("utf-8", "replace").decode()
 
@@ -962,22 +974,27 @@ def queue_event(seen: dict, a: dict, rec: dict, dev: dict, local: Path, key: str
     if prior and prior.get("event"):
         return {"event": True}
     made, skipped = parse_time(rec.get("reported_at")), None
+    fresh = set()
     if made and made < parse_time(events["since"]):
         skipped = "made before events were set up"
     elif is_auto(rec) or rec.get("kind") == "crash":
         current = dt.datetime.now(dt.timezone.utc)
         started = current - dt.timedelta(hours=FAULT_HOURS)
-        sent = events["faults"] = {fault: at for fault, at in events["faults"].items() if parse_time(at) > started}
+        waiting = {fault for item in events["queue"].values() for fault in item["faults"]}
+        sent = events["faults"] = {fault: at for fault, at in events["faults"].items()
+                                   if fault in waiting or parse_time(at) > started}
         retained = current - dt.timedelta(days=LOG_RETENTION_DAYS)
         crashes = events["crashes"] = {stamp: at for stamp, at in events.get("crashes", {}).items()
                                        if parse_time(at) > retained}
-        faults = {f"{a['bundle']} {fault}" for fault in faults_of(rec, local)}
+        names = faults_of(rec, local)
+        faults = {f"{a['bundle']} {name}" for name in names}
+        crash_faults = {f"{a['bundle']} {name}" for name in names if not name.startswith("hang ")}
         # iOS hands one crash over twice: BugKit's own file, and a MetricKit payload stamped with the same second.
-        crash = f"{a['bundle']} {dev['id']} {rec['reported_at']}" if rec.get("kind") == "crash" else None
+        crash = f"{a['bundle']} {dev['id']} {rec['reported_at']}" if rec.get("kind") == "crash" and crash_faults else None
         fresh = faults.difference(sent)
         if not fresh:
-            skipped = f"this fault was sent in the last {FAULT_HOURS} hours"
-        elif crash in crashes and len(fresh) == 1:
+            skipped = f"this fault is waiting or was sent in the last {FAULT_HOURS} hours"
+        elif crash in crashes and len(crash_faults) == 1 and fresh <= crash_faults:
             skipped = "this crash was already reported"
         at = now()
         sent.update({fault: at for fault in fresh})
@@ -988,7 +1005,8 @@ def queue_event(seen: dict, a: dict, rec: dict, dev: dict, local: Path, key: str
     else:
         # Derived from the report, so an event sent twice has the same id and its taker can tell.
         event = "bug-" + hashlib.sha256(f"{a['bundle']}:{key}".encode()).hexdigest()[:32]
-        events["queue"][event] = {"text": event_text(a, rec, dev, local, key, ref, extra), "queued": now(), "tries": 0}
+        events["queue"][event] = {"text": event_text(a, rec, dev, local, key, ref, extra), "queued": now(), "tries": 0,
+                                  "faults": sorted(fresh)}
         log("event_queued", key=key, app=a["name"], device=dev["dir"], id=event)
     return {"event": True}
 
@@ -1002,17 +1020,19 @@ def send_events(cfg: dict, seen: dict, summary: dict) -> None:
         return
     for event, item in sorted(queue.items(), key=lambda kept: (kept[1]["tries"], kept[1]["queued"])):
         try:
-            rc, out, err = run([part.replace("{id}", event) for part in command], timeout=EVENT_TIMEOUT, stdin=item["text"])
-        except OSError as error:
-            rc, out, err = 126, "", str(error)
+            rc, _, _ = run([part.replace("{id}", event) for part in command], timeout=EVENT_TIMEOUT, stdin=item["text"])
+        except OSError:
+            rc = 126
+        item["tries"] += 1
         if rc != 0:
-            item["tries"] += 1
-            log("event_kept", id=event, rc=rc, tries=item["tries"], stderr=tail(err or out))
+            log("event_kept", id=event, rc=rc, tries=item["tries"])
             save_seen(seen)
             break
+        for fault in item["faults"]:
+            seen["_events"]["faults"][fault] = now()
         del queue[event]
         save_seen(seen)
-        log("event_sent", id=event, answer=" ".join(out.split())[:160])
+        log("event_sent", id=event, rc=rc, tries=item["tries"])
     summary["unsent"] = len(queue)
 
 
@@ -1279,8 +1299,10 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
         if src and not copy(dev, a, src, local / "logs" / Path(src).name, locked):
             lost.append(rec["log"])
         if lost:
-            tries = entry.get("pending", {}).get(key, {}).get("tries", 0) + 1
-            if tries < EVIDENCE_TRIES:
+            tries = entry.get("pending", {}).get(key, {}).get("tries", {})
+            for path in lost:
+                tries[path] = tries.get(path, 0) + 1
+            if any(tries[path] < EVIDENCE_TRIES for path in lost):
                 summary["errors"] += 1
                 pending(entry, {**rec, "id": key}, "evidence", a, dev, tries)
                 log("evidence_pending", key=key, tries=tries, **ctx)

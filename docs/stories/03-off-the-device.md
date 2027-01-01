@@ -577,8 +577,8 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
   - when the report's ordinary inbox line was never written (the create timed out, or the inbox or the iCloud copy
     failed), that line and its notification come instead;
   - no second issue is filed, and later polls do nothing more;
-  - when a file can't be copied, the comment fails or the inbox can't be written, the next poll tries again; a copy
-    is tried at six polls, and then the comment says which files never came; a comment is tried at most 10 times, and one that was posted is not posted again because the inbox failed.
+  - when a file can't be copied, the comment fails or the inbox can't be written, the next poll tries again; after six failed copies
+    for each missing path the comment says which files never came; a comment is tried at most 10 times, and one that was posted is not posted again because the inbox failed.
 
 - **Scenario:** What can't be left out is too big
 - **Given:** a report whose state files alone are over the limit
@@ -613,18 +613,22 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Given:** `event_command` is set and the listener has polled once since
 - **When:** a report made after that is filed
 - **Then:** the program gets one event with the app, its version, the whole words, the issue's address and the picture's
-  path on the Mac; later polls send nothing more.
+  path on the Mac. If the app left the picture out of a CloudKit upload, the event says the listener will copy it
+  when it next reaches the device. Later polls send nothing more.
 
 - **Scenario:** Nobody takes the event
 - **When:** the program fails or does not answer
 - **Then:** the report is filed all the same, `status` shows one unsent event, and a later poll sends it, also after a
-  restart; an event that is always refused does not hold up the others.
+  restart; an event that is always refused does not hold up the others. The listener logs the event ID, exit code
+  and attempt count. The program's answer stays out of the log and the pane.
 
 - **Scenario:** The app reports by itself
 - **Given:** a crash, a hang or a report the app saved without a person
-- **Then:** its event says it is automatic, and the same fault is sent at most once in 24 hours; each one is still filed,
-  and a crash that iOS hands over twice is sent once. The listener remembers the crash for 30 days so a late
-  MetricKit payload still counts as the same crash.
+- **Then:** its event says it is automatic. Each report is filed. While an event waits, the same fault queues no
+  second event. Once the program takes it, the listener waits 24 hours before sending the same fault again.
+  The listener remembers a crash for 30 days so a late MetricKit payload still counts as the same crash.
+  A new hang in that payload still triggers an event. The event names each distinct version and build in the
+  diagnostics.
 
 - **Scenario:** Old reports
 - **Given:** a report made before the first poll with `event_command`
@@ -650,8 +654,9 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 
 #### Acceptance Criteria:
 - A report that names no screenshot or file, and whose folder the device says is empty, is filed at the first poll.
-- Other evidence that fails to copy is tried at six polls. Then the report is filed with its words, and the issue and the
-  inbox line name what was not copied.
+- The listener counts failed copies separately for the folder and the log, even when they fail in turn.
+  Once each path missing at this poll has failed six times, the report is filed with its words. The issue
+  and the inbox line name what was not copied.
 - No issue says a file is on the Mac when it is not.
 
 ---

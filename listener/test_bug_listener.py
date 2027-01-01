@@ -2321,6 +2321,40 @@ def test_an_event_nobody_takes_never_stops_the_filing_and_is_sent_later(taker):
     assert status["unsent"] == 0 and status["ok"]
 
 
+def test_the_takers_answer_stays_out_of_the_log_and_pane(taker, capsys):
+    cfg, root, folder = taker
+    program = folder / "take"
+    program.write_text(program.read_text().replace('cd "$(dirname "$0")" || exit 9',
+                       'cd "$(dirname "$0")" || exit 9\necho synthetic-private-output\necho synthetic-private-error >&2'))
+    (folder / "down").touch()
+    new_report(root)
+    assert bl.poll(cfg, False)["unsent"] == 1
+    (folder / "down").unlink()
+    assert bl.poll(cfg, False)["unsent"] == 0
+    output = capsys.readouterr()
+    log = bl.LOG.read_text()
+    assert "synthetic-private-" not in log + output.out + output.err
+    [(event, _)] = taken(folder)
+    attempts = [json.loads(line) for line in log.splitlines()]
+    assert [(row["event"], row["rc"], row["tries"]) for row in attempts if row.get("id") == event
+            and row["event"] in ("event_kept", "event_sent")] == [("event_kept", 1, 1), ("event_sent", 0, 2)]
+
+
+def test_a_cloudkit_event_names_the_picture_left_on_the_device(taker, listener_state, monkeypatch):
+    cfg, _, folder = taker
+    cloud, rec, picture = cloud_fixture(listener_state)
+    cfg["cloudkit"] = cloud["cloudkit"]
+    monkeypatch.setattr(bl, "sync_cloudkit", lambda cfg, summary, health: None)
+    rec.update(reported_at=bl.now(), context={"not_uploaded": {rec.pop("screenshot"): {"bytes": 31_000_000}}})
+    picture.unlink()
+    download = Path(cfg["cloudkit"]["inbox"]) / rec["id"]
+    (download / "report.json").write_text(json.dumps(rec))
+    (download / "files.json").write_text("{}")
+    assert bl.poll(cfg, False)["filed"] == 1
+    [(_, text)] = taken(folder)
+    assert "Picture: the app left it out of the upload" in text and "next reaches the device" in text
+
+
 def test_a_taker_that_prints_invalid_utf8_still_takes_the_event_once(taker):
     cfg, root, folder = taker
     with (folder / "take").open("a") as program:
@@ -2408,6 +2442,31 @@ def test_an_inbox_line_tried_again_sends_no_second_event(taker, monkeypatch):
     assert len(taken(folder)) == 1 and len(inbox()) == 1
 
 
+def test_the_day_starts_when_the_taker_recovers(taker, monkeypatch):
+    cfg, root, folder = taker
+    elapsed = bl.dt.timedelta()
+
+    class Clock(bl.dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return super().now(tz) + elapsed
+
+    monkeypatch.setattr(bl.dt, "datetime", Clock)
+    (folder / "down").touch()
+    new_report(root, source="auto", reason="Cards.read")
+    assert bl.poll(cfg, False)["unsent"] == 1
+    elapsed += bl.dt.timedelta(hours=25)
+    new_report(root, source="auto", reason="Cards.read")
+    assert bl.poll(cfg, False)["filed"] == 1
+    (folder / "down").unlink()
+    assert bl.poll(cfg, False)["unsent"] == 0
+    assert len(taken(folder)) == 1
+    elapsed += bl.dt.timedelta(hours=6)
+    new_report(root, source="auto", reason="Cards.read")
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert len(taken(folder)) == 1
+
+
 def test_the_same_automatic_error_is_sent_at_most_once_a_day(taker):
     cfg, root, folder = taker
 
@@ -2490,6 +2549,59 @@ def test_crashes_count_as_one_fault_only_when_the_same_place_failed(listener_sta
         faults.append(bl.faults_of({"id": text, "files": [name], "context": {"diagnostic_kind": kind}}, listener_state))
     assert (faults[0] == faults[1]) is same
     assert not any("unreadable" in fault for fault in faults[0] | faults[1])
+
+
+@pytest.mark.parametrize("known_crash", [False, True])
+def test_a_paired_crash_does_not_hide_a_new_hang(taker, known_crash):
+    cfg, root, folder = taker
+    crashes = root / "crashes"
+    crashes.mkdir()
+    at = int(bl.time.time()) + 60
+    payload = json.loads(metrickit("crash", *RAISED, *ASKED, exceptionType=10, signal=6))
+
+    def write(seconds):
+        stamp = bl.dt.datetime.fromtimestamp(at + seconds, bl.dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+        (crashes / f"{stamp}.json").write_text(json.dumps(payload))
+        assert bl.poll(cfg, False)["filed"] == 1
+
+    if known_crash:
+        write(-30)
+    (crashes / f"signal-{at}.txt").write_text("signal 5\n" + HANDLER + INK)
+    assert bl.poll(cfg, False)["filed"] == 1
+    before = len(taken(folder))
+    payload.update(json.loads(metrickit("hang", *STARTED, "Cards+5211660")))
+    write(0)
+    assert len(taken(folder)) == before + 1
+    write(30)
+    assert len(taken(folder)) == before + 1
+
+
+def test_a_hang_alone_does_not_pair_with_a_signal(taker):
+    cfg, root, folder = taker
+    crashes = root / "crashes"
+    crashes.mkdir()
+    at = int(bl.time.time()) + 60
+    stamp = bl.dt.datetime.fromtimestamp(at, bl.dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    (crashes / f"{stamp}.json").write_text(metrickit("hang", *STARTED, "Cards+5211660"))
+    assert bl.poll(cfg, False)["filed"] == 1
+    (crashes / f"signal-{at}.txt").write_text("signal 5\n" + HANDLER + INK)
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert len(taken(folder)) == 2
+
+
+def test_a_metrickit_event_names_each_diagnostic_build_once(taker):
+    cfg, root, folder = taker
+    crashes = root / "crashes"
+    crashes.mkdir()
+    at = int(bl.time.time()) + 60
+    stamp = bl.dt.datetime.fromtimestamp(at, bl.dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    payload = json.loads(metrickit("crash", *RAISED, *ASKED, appVersion="2.0.0", appBuildVersion="8515"))
+    payload["crashDiagnostics"] *= 2
+    payload.update(json.loads(metrickit("hang", *STARTED, "Cards+5211660", appVersion="2.1.0", appBuildVersion="8600")))
+    (crashes / f"{stamp}.json").write_text(json.dumps(payload))
+    assert bl.poll(cfg, False)["filed"] == 1
+    [(_, text)] = taken(folder)
+    assert "2.0.0 (8515), 2.1.0 (8600)" in text and text.count("8515") == 1
 
 
 def test_a_late_metrickit_payload_is_filed_without_sending_the_crash_again(taker, monkeypatch):
@@ -2585,6 +2697,25 @@ def test_a_report_folder_that_is_empty_on_the_device_is_not_a_failed_copy(
     cfg = {"apps": [{"name": "app", "bundle": "app.bundle", "tracker": {"kind": "none"}}]}
     assert bl.poll(cfg, True)["errors"] == (0 if filed else 1)
     assert [line["key"] for line in inbox()] == ([rec["id"]] if filed else [])
+
+
+@pytest.mark.parametrize("first", ["bugs/sample", "logs/session.jsonl"])
+def test_failed_copies_count_separately_for_the_folder_and_log(mac_fixture, first):
+    cfg, root, _ = mac_fixture
+    bl.poll(cfg, False)
+    rec = write_mac_report(root)
+    other = rec["log"] if first == rec["folder"] else rec["folder"]
+    (root / first).rename(root / "away")
+    for _ in range(5):
+        assert bl.poll(cfg, False)["errors"] == 1 and not inbox()
+    (root / "away").rename(root / first)
+    (root / other).rename(root / "away")
+    assert bl.poll(cfg, False)["errors"] == 1 and not inbox()
+    (root / "away").rename(root / other)
+    assert bl.poll(cfg, False)["filed"] == 1
+    [line] = inbox()
+    assert "not_copied" not in line and line["key"] == rec["id"]
+    assert (Path(line["dir"]) / rec["log"]).is_file() and (Path(line["dir"]) / rec["screenshot"]).is_file()
 
 
 def test_a_report_whose_evidence_never_copies_is_filed_at_the_sixth_look(mac_fixture, monkeypatch):

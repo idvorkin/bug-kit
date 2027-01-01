@@ -100,7 +100,7 @@ to its standard input as plain text:
 - the app, its version and commit, the device and the time the report was made;
 - the reporter's own words, whole;
 - the issue's address, or the bead and its repo;
-- where the screenshot is, with the Mac's name. A crash names its diagnostic file instead.
+- where the screenshot is, with the Mac's name. If the app left the picture out of a CloudKit upload, the event says the listener will copy it when it next reaches the device. A crash names its diagnostic file instead.
 
 Exit code 0 means the event was taken, even if the listener can't read the program's output. After any other exit code
 or 60 seconds, the listener keeps the event in `seen.json`
@@ -116,10 +116,14 @@ not sent either, just as it gets no inbox line. Weekly usage and the line that [
 not reports.
 
 A report that no person wrote (a crash, a hang, or a report the app saved itself) starts with "Automatic", and the same fault
-is sent at most once in 24 hours; all of them are still filed. A fault is the app plus the report's `reason`, or for a crash
+is sent at most once in 24 hours. The clock starts when the program takes the event. While it waits, further reports
+of the same fault are filed without queuing another event. A fault is the app plus the report's `reason`, or for a crash
 its signal or exception and the first three frames that are not system plumbing. iOS hands one crash over twice, as BugKit's
 own file and as a MetricKit payload with the same second in its name. The listener remembers that second for 30 days
-after the first report, so only the first is sent even if the other arrives days later. Two different faults that fail
+after the first report, so only the first is sent even if the other arrives days later. The match applies only to a
+single crash fault. A new hang still triggers an event, even in the same payload. A payload with only hangs never
+marks a crash. MetricKit events list each distinct app version and build in the diagnostics, such as `2.0.0 (8515)`.
+Two different faults that fail
 in the same three places count as one.
 
 Keep keys out of the command: every program on the Mac can read another's arguments. A poll without `event_command`
@@ -142,7 +146,7 @@ files reports without queuing events. Events already kept wait for the next poll
       `herdr notification show`, and at the end of the poll hands the report to
       [`event_command`](#tell-an-agent-about-each-new-report), if one is set.
 5. Independently of the manual index, it copies the crash folder and files newly discovered diagnostic files with their session evidence.
-6. If the named report folder or session log fails to copy, or filing fails, the report stays unseen and the next poll tries again. Evidence that has failed to copy at six polls is given up (`evidence_given_up`): the report is filed without it, its issue has a "Not copied" row for each folder or log, and its inbox line lists them in `not_copied`. A report that names no screenshot or file can have an empty folder, because BugKit makes the folder first; `devicectl` fails to copy an empty folder (NSCocoaErrorDomain 260, naming the path on the Mac), so the listener then asks the device what the folder holds, and "nothing" is a good copy (`empty: true`). A missing crash directory is optional: an app may never have crashed. Repeated index lines are handled once per poll.
+6. If the named report folder or session log fails to copy, or filing fails, the report stays unseen and the next poll tries again. The listener counts failures separately for each folder and log, even if a copy succeeds in between. Once every path that failed this poll has failed at least six times, the listener gives up on those paths (`evidence_given_up`): the report is filed without it, its issue has a "Not copied" row for each folder or log, and its inbox line lists them in `not_copied`. A report that names no screenshot or file can have an empty folder, because BugKit makes the folder first; `devicectl` fails to copy an empty folder (NSCocoaErrorDomain 260, naming the path on the Mac), so the listener then asks the device what the folder holds, and "nothing" is a good copy (`empty: true`). A missing crash directory is optional: an app may never have crashed. Repeated index lines are handled once per poll.
    Expected misses on the index and crash folder are not errors: a file the app never made (devicectl's "Failed to retrieve the file node", CoreDeviceError 7000) logs `copy` with `absent: path`, and an app not installed on that device (`ContainerLookupErrorDomain`, confirmed by `devicectl device info apps` not listing the app's bundle) logs `absent: app_not_installed` and sets no first-contact baseline, so reports already in the app when it is installed later are baselined, not filed. If the app list shows the app, or the listing itself fails, the container or App Group lookup really failed: the `copy` logs `error: container_lookup_failed` and counts as an error. Real failures, such as a device that drops the connection (CoreDeviceError 4000), still count.
 
 GitHub deduplication prefers UUID markers. Timestamp markers match legacy reports or issues that have no UUID; two UUID reports at the same timestamp remain distinct. The note-prefix fallback applies only to marker-free issues, and it does not drop the report: the evidence is pulled and the report is commented on the matched issue as "Seen again" (reopening one closed as completed), with `seen_again: true` on its inbox line. A report older than the matched issue is the report that issue was filed from by hand, and counts as already filed. The lookup reads at most 10,000 issues per repository; a list that reaches that limit counts as a failed read, since a marker could sit on an issue it did not read, so nothing is filed (or baselined) for that repo until the list fits.
@@ -151,7 +155,7 @@ Beads deduplication looks up the `<!-- bug-id:ID -->` marker with `bd list --all
 
 A create that fails or times out, or a listener stopped while it files, may still have made the issue. The listener notes each create in `seen.json` (`_creating`) before it starts, so when the report's own `bug-id:` marker turns up on a later look it writes the report's inbox line and notification then, once. The rule: an issue somebody else filed wakes nobody, except after our own failed create of the same report. The listener cannot tell who made that issue, so the inbox line carries `"filing": "filed, possibly by someone else"` and the notification says the same; other inbox lines have no `filing` field. The note is dropped when the attempt cannot have made an issue (`gh` or `bd` is missing, the tracker config is wrong, or the report only went to "Seen again"), unless an earlier attempt may have. A timestamp marker or a pasted note never counts as our create.
 
-A CloudKit copy can come without its biggest files (bug-b1lc). The issue then has a "Not uploaded" row for each, and the inbox line and the receipt carry `not_uploaded` (path → `bytes`). The next pull of the device that has the report copies all of it, comments on the same issue which files came, and appends one inbox line with the same key and ref and `completes: true`; it files nothing and sends no notification. If the report's ordinary inbox line was never written (the create timed out, the append failed, or the CloudKit evidence does not validate), the device pull writes that line instead, with its notification and `filing` if any, and without `not_uploaded`, because its copy is whole. The `_creating` note keeps the missing files too (`t` and `not_uploaded`; an older note is a plain time), so a late create is completed as well. A failed copy is retried on the next poll; at the sixth the comment says which files never came. A failed comment is retried too, at most 10 tries in all; then the inbox line is written without it (`tracker_error`). The receipt's `comment` counts the tries, saved before each one, and is `done` once the comment is posted or timed out (it may be posted), so an inbox that can't be written does not repeat it: the report stays pending and only the inbox line is tried again (`complete_error`). This works on the Mac that filed the CloudKit copy: another Mac finds the marker and marks the report seen without pulling it.
+A CloudKit copy can come without its biggest files (bug-b1lc). The issue then has a "Not uploaded" row for each, and the inbox line and the receipt carry `not_uploaded` (path → an object with `bytes` and, for a partial upload, `kept_end_bytes`). The next pull of the device that has the report copies all of it, comments on the same issue which files came, and appends one inbox line with the same key and ref and `completes: true`; it files nothing and sends no notification. If the report's ordinary inbox line was never written (the create timed out, the append failed, or the CloudKit evidence does not validate), the device pull writes that line instead, with its notification and `filing` if any, and without `not_uploaded`, because its copy is whole. The `_creating` note keeps the missing files too (`t` and `not_uploaded`; an older note is a plain time), so a late create is completed as well. A failed copy is retried on the next poll; after six failures for each missing path the comment says which files never came. A failed comment is retried too, at most 10 tries in all; then the inbox line is written without it (`tracker_error`). The receipt's `comment` counts the tries, saved before each one, and is `done` once the comment is posted or timed out (it may be posted), so an inbox that can't be written does not repeat it: the report stays pending and only the inbox line is tried again (`complete_error`). This works on the Mac that filed the CloudKit copy: another Mac finds the marker and marks the report seen without pulling it.
 
 The first time the listener meets an (app, device) pair, it marks reports already there as seen without
 filing them, because the apps' own `just file-bugs` filed those; for a GitHub tracker, only reports that already
@@ -170,13 +174,14 @@ Every step is a JSON line in `~/tmp/agent/bugs/listener.log`:
 - `baseline` (marked_seen, unfiled), `baseline_deferred` (the GitHub issue list could not be read; no baseline yet)
 - `report`
 - `crash`, `crash_baseline`, `crash_unreadable`
-- `evidence_pending` (named evidence failed to copy, `tries` so far; retries next poll), `evidence_given_up` (`not_copied`)
+- `evidence_pending` (named evidence failed to copy; retries next poll), `evidence_given_up` (`not_copied`). For report evidence, `tries` gives the number of failures per path
 - `file` (outcome: `filed`, `seen_again`, `already_filed`, `would_file`, `filed_by_app`, `none` or `error`)
 - `completed` (key, ref, files: a device pull brought what a CloudKit copy came without)
 - `complete_error` (the inbox or `seen.json` could not be written; retries next poll)
 - `tracker_error`
 - `notify`
-- `event_queued`, `event_skipped` (reason), `event_sent` (the start of the program's answer), `event_kept` (rc, tries, stderr; sent at a later poll), `fault_unreadable` (a crash file whose fault has no name counts as new)
+- `event_queued`, `event_skipped` (reason), `event_sent` and `event_kept` (event ID, exit code and attempt count). Run the command by hand to see its answer.
+- `fault_unreadable` (a crash file whose fault has no name counts as new)
 - `poll_end`, with counts
 - `listener_busy` (`--once` waited for another poll and gave up), `poll_skipped` (the always-on loop's tick met another poll)
 
