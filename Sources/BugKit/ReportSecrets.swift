@@ -15,9 +15,8 @@ enum ReportSecrets {
     if !codes.contains(code) { codes.append(code) }
   }
 
-  /// A run of 32 or more letters and digits counts as a key whoever issued it. A UUID does not: reports and logs are
-  /// found by theirs. Its digit and its letter must be within 64 characters: a look to the end of the run from every
-  /// hyphen cost the square of its length.
+  /// For the general key pattern, look for a digit and a letter only in the first 64 characters of each candidate.
+  /// Looking to the end from every hyphen cost the square of the run's length. Keep UUIDs for report and log lookups.
   private static let keys = try! NSRegularExpression(
     pattern: [
       #"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)"#,
@@ -38,8 +37,8 @@ enum ReportSecrets {
   /// How far past the cut a key is looked for, so that one lying across the cut is recognised whole.
   private static let margin = 1_024
 
-  /// The first `limit` characters of `text`, without its keys and codes. The cut comes first because reports are
-  /// written on the main thread, and 930,000 characters held it for about a second.
+  /// Bound the text before searching for keys and codes. Reports are written on the main thread, and searching
+  /// 930,000 characters held it for about a second.
   static func scrub(_ text: String, cutTo limit: Int) -> String {
     let read = text.prefix(limit + margin)
     guard read.endIndex < text.endIndex else { return String(leaveOutSecrets(of: text).prefix(limit)) }

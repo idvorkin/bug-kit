@@ -344,7 +344,18 @@ reporter.recordInteraction("open_settings", fields: ["source": "keyboard"])
 
 Add stable `.accessibilityIdentifier("settings-button")` values to views wherever possible. Automatic interaction events record identifiers and view classes, not entered text or accessibility labels. App-supplied semantic fields go through the app's logger as provided.
 
-`accessibility.json` is a bounded traversal of UIKit subviews and [public accessibility containers](https://developer.apple.com/documentation/uikit/uiaccessibilitycontainer), with parent IDs, classes, frames, identifiers, labels, hints, values and traits, and the `text` of text fields and text views. It marks truncation after 500 nodes or depth 30. These stay out: a secure field, a password or one-time-code field, and a field whose identifier, label or placeholder names a secret (password, PIN, key, token, pairing code; also in the plural, or joined to other words as in `PINField`), which has only `redacted: true`; and in any other text, whatever looks like a key or sign-in token, and the codes BugKit's own pairing uses, each replaced by `[left out]`. A code the app shows some other way is not recognised: [keep that screen out](#keep-one-screen-out). This is not the private VoiceOver/XCTest AX tree; some virtual SwiftUI elements may be absent. The file describes its scope and what is left out. A window with a screen that [keeps itself out](#keep-one-screen-out) gives no nodes.
+`accessibility.json` is a bounded traversal of UIKit subviews and [public accessibility containers](https://developer.apple.com/documentation/uikit/uiaccessibilitycontainer), with parent IDs, classes, frames, identifiers, labels, hints, values and traits, and the `text` of text fields and text views. It marks truncation after 500 nodes or depth 30. This is not the private VoiceOver/XCTest AX tree; some virtual SwiftUI elements may be absent. The file describes its scope and what is left out. A window with a screen that [keeps itself out](#keep-one-screen-out) gives no nodes.
+
+BugKit omits the contents of secure, password and one-time-code fields. For text fields and text views it also checks
+the full identifier, label and any placeholder for secret names. It recognises password, passcode, passphrase, PIN,
+OTP, secret, token, credential, key, API key, code and pairing, including plurals and words joined to acronyms
+such as `PINField`, `openAIKey` and `APIkeyField`. For other accessibility elements, a matching label or identifier
+hides the value.
+
+BugKit also looks for key and sign-in token patterns and its own pairing codes in the captured text. The general
+pattern for runs of 32 or more word characters or hyphens requires both a digit and a letter in the first 64 characters
+of a candidate. If the app displays a secret that these checks can miss, [keep that screen out](#keep-one-screen-out).
+See the [report format](report-format.md) for the saved fields and limits.
 
 For a custom UIKit flow, `AccessibilitySnapshot.capture(view)` exposes the same JSON snapshot. The lower-level writer accepts `BugDiagnosticsSnapshot` to attach pre-captured data.
 

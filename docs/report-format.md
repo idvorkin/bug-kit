@@ -66,12 +66,18 @@ See [listener operations](ops/listener.md#tell-an-agent-about-each-new-report) f
 UI diagnostics, on by default (`richDiagnostics = false` turns them off), add `interactions.jsonl` and `accessibility.json` to the report folder and `files` array. When a screen keeps itself out, `accessibility.json` has an empty `nodes` array and `kept_out: "this screen keeps itself out"`, in automatic reports too.
 
 `accessibility.json` has `schema_version` 2. A node can have `text` (what a text field or text view holds) and `value`
-(its accessibility value), each cut at 4,096 characters. A password field, or a field named for a secret, has only
-`redacted: true`. A key or pairing code in any other text is replaced by `[left out]`, and `left_out` at the top says
-what is missing. Only the first 5,120 characters of a longer `text` or `value` are searched for keys. Whatever reaches
-the end of those and may be half a key is dropped from its own start: a key, a sign-in token, or any run of letters,
-digits, `+` and `/`. So a longer one can be kept with fewer than 4,096 characters, and nothing marks that. Version 1 had
-neither `text` nor `value`, and said `values_redacted: true`.
+(its accessibility value), each cut at 4,096 characters. Labels and hints are limited to 512 characters each.
+A redacted field keeps its node metadata and `redacted: true` but omits its text, label, hint, value and descendants.
+Other elements [named for a secret](integration.md#interaction-and-accessibility-diagnostics) have `[left out]` in
+place of their value. The same marker replaces recognised keys and pairing codes in text, values, labels and hints.
+The top-level `left_out` describes the omissions.
+
+For each of these strings BugKit reads up to 1,024 characters past the limit before redaction. If the string continues
+beyond that point, BugKit discards a possible partial key or sign-in token at the boundary from its start, including
+any trailing run of ASCII letters, digits, `+` and `/`. The saved string can be shorter than its limit without a
+truncation marker.
+
+Version 1 had neither `text` nor `value` and said `values_redacted: true`.
 
 Each `ui_scene` event in `interactions.jsonl` records whether the app is in front. Its Boolean `active` is true while any window is active. A window going to the background can therefore produce another `active: true` event when a second window stays active.
 

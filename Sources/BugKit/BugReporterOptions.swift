@@ -32,7 +32,7 @@ public struct BugReporterOptions: Equatable, Sendable {
   /// Rich diagnostics, on in every app by default (VISION): log touch/gesture, UIKit control and scene breadcrumbs and
   /// attach the most recent ones to reports (`interactions.jsonl`), and attach the app's public UIKit
   /// view/accessibility metadata captured before the report dialog opens (`accessibility.json`), with typed text and
-  /// values but no password field, key or pairing code; SwiftUI's virtual AX tree may be incomplete. Off turns both off.
+  /// values subject to redaction. SwiftUI's virtual AX tree may be incomplete. Off turns both off.
   public var richDiagnostics = true
   /// Maximum recent interaction events per report (clamped to 1...1,000).
   public var interactionLimit = 200

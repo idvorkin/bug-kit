@@ -3,7 +3,7 @@
   import UIKit.UIGestureRecognizerSubclass
 
   /// Public UIKit metadata, not the system's private VoiceOver/XCTest tree: what was on screen, with the text typed in
-  /// it and the values shown. Password fields, keys and pairing codes are left out, and a window with a screen that
+  /// it and the values shown. See `ReportSecrets` for redaction rules. A window with a screen that
   /// keeps itself out (`keptOutOfBugReports`) gives no nodes.
   @MainActor
   public enum AccessibilitySnapshot {
