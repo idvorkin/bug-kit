@@ -68,7 +68,10 @@ UI diagnostics, on by default (`richDiagnostics = false` turns them off), add `i
 `accessibility.json` has `schema_version` 2. A node can have `text` (what a text field or text view holds) and `value`
 (its accessibility value), each cut at 4,096 characters. A password field, or a field named for a secret, has only
 `redacted: true`. A key or pairing code in any other text is replaced by `[left out]`, and `left_out` at the top says
-what is missing. Version 1 had neither `text` nor `value`, and said `values_redacted: true`.
+what is missing. Only the first 5,120 characters of a longer `text` or `value` are searched for keys, and a run of
+letters, digits, `+` and `/` that reaches the end of those is dropped, since it may be half a key. So a longer one can
+be kept with fewer than 4,096 characters, and nothing marks that. Version 1 had neither `text` nor `value`,
+and said `values_redacted: true`.
 
 Each `ui_scene` event in `interactions.jsonl` records whether the app is in front. Its Boolean `active` is true while any window is active. A window going to the background can therefore produce another `active: true` event when a second window stays active.
 
