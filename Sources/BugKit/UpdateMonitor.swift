@@ -21,28 +21,25 @@ extension BugKitUpdates {
   /// longer waits for the next time the app is opened, so the question never lands on someone already at work.
   public static let questionWindow: TimeInterval = 10
 
-  /// The build the banner may offer (story 036), or nil. A listed build of this app with an install link and a commit
-  /// that isn't this build's:
-  /// - when its build number and this build's are both whole numbers, only one whose number is higher (the highest);
-  /// - otherwise, the newest one Updates lists as newer than this build (`status` reads `.behind`).
-  /// A build with the same or a lower number is never offered, so a re-published older build (which sorts first) or a
-  /// build installed by cable ahead of the Cockpit gets no offer.
+  /// The builds newer than `running`, newest first: the one rule for the banner, Updates and the app's Build entry
+  /// (stories 035, 036). A listed build of this app with an install link and a commit that isn't this build's:
+  /// - when its build number and this build's are both whole numbers, only one whose number is higher;
+  /// - otherwise, only one listed before this build's own commit.
+  /// A build with the same or a lower number never counts, so a re-published older build (which sorts first) or a
+  /// build installed by cable ahead of the Cockpit has nothing newer.
+  public static func newer(than running: BugKitRunningBuild, in index: CockpitBuildIndex) -> [CockpitBuild] {
+    let listed = builds(for: running, in: index)
+    let position = listed.firstIndex { sameCommit(commit(of: $0), running.commit) }
+    return listed.enumerated().filter { offset, build in
+      guard isOfferable(build, running: running) else { return false }
+      if buildNumber(running.build) != nil, buildNumber(build.build) != nil { return true }
+      return position.map { offset < $0 } ?? false
+    }.map(\.element)
+  }
+
+  /// The build the banner may offer (story 036): the newest of `newer(than:in:)`, or nil.
   public static func offer(running: BugKitRunningBuild, index: CockpitBuildIndex) -> CockpitBuild? {
-    let candidates = builds(for: running, in: index).filter { isOfferable($0, running: running) }
-    let mine = buildNumber(running.build)
-    let numbered = candidates.compactMap { build -> (CockpitBuild, Int)? in
-      guard mine != nil, let number = buildNumber(build.build) else { return nil }
-      return (build, number)
-    }
-    // The highest number; of equal numbers the first, and `candidates` is newest first.
-    var best: (CockpitBuild, Int)?
-    for entry in numbered where entry.1 > (best?.1 ?? Int.min) { best = entry }
-    if let best { return best.0 }
-    guard case .behind(let newer) = status(running: running, index: index) else { return nil }
-    // Builds whose numbers compare were decided above; the rest go by the commit order.
-    return newer.map(\.build).first { build in
-      isOfferable(build, running: running) && (mine == nil || buildNumber(build.build) == nil)
-    }
+    newer(than: running, in: index).first
   }
 
   /// A build may be offered to `running` at all: it installs over the air, names a commit that isn't this build's,
@@ -78,10 +75,19 @@ extension BugKitUpdates {
   }
 
   /// "Build 5204" — the banner's and the notification's name for a build.
-  public static func label(_ build: CockpitBuild) -> String {
-    if let number = build.build, !number.isEmpty { return "Build \(number)" }
-    if let version = build.version, !version.isEmpty { return "Build \(version)" }
-    return "Build \(build.name)"
+  public static func label(_ build: CockpitBuild) -> String { "Build \(shortName(build))" }
+
+  private static func shortName(_ build: CockpitBuild) -> String {
+    if let number = build.build, !number.isEmpty { return number }
+    if let version = build.version, !version.isEmpty { return version }
+    return build.name
+  }
+
+  /// The words of an app's Build entry (story 035): "Build 412", or "Build 412 · 415 is ready" while `newest` waits
+  /// (`BugKitUpdateMonitor.newest`). A build that names no number goes by its commit.
+  public static func entryLine(running: BugKitRunningBuild, newest: CockpitBuild?) -> String {
+    let number = running.build == "?" || running.build.isEmpty ? running.shortCommit ?? "unknown" : running.build
+    return "Build \(number)" + (newest.map { " · \(shortName($0)) is ready" } ?? "")
   }
 
   /// "Build 5204 is ready": the banner's first line and the title of a caution's dialog.
@@ -174,14 +180,18 @@ public final class BugKitUpdateMonitor {
     return Calendar.current.isDate(since, inSameDayAs: now())
   }
 
-  /// The remembered offer, while it is still newer than this build and not dismissed.
-  public var offer: CockpitBuild? {
+  /// The newest build the last answered check found, while it is still newer than this build. Closing the banner, a
+  /// busy app and a caution's later choice leave it: they hold back the offer, not the fact.
+  public var newest: CockpitBuild? {
     guard cockpit != nil, let data = defaults.data(forKey: Self.offerKey),
       let build = try? JSONDecoder().decode(CockpitBuild.self, from: data),
-      BugKitUpdates.isOfferable(build, running: running), !isDismissed(build)
+      BugKitUpdates.isOfferable(build, running: running)
     else { return nil }
     return build
   }
+
+  /// The build to offer: `newest`, unless its banner was closed.
+  public var offer: CockpitBuild? { newest.flatMap { isDismissed($0) ? nil : $0 } }
 
   /// Whether a check is due: the app names a Cockpit and none ran in the last `interval` (or the clock went back).
   public var isDue: Bool {

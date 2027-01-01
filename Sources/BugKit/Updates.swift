@@ -71,14 +71,7 @@ public struct CockpitBuild: Codable, Equatable, Sendable, Identifiable {
     return url
   }
 
-  public var builtDate: Date? {
-    guard let builtAt else { return nil }
-    let plain = ISO8601DateFormatter()
-    if let date = plain.date(from: builtAt) { return date }
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return fractional.date(from: builtAt)
-  }
+  public var builtDate: Date? { builtAt.flatMap(BugKitUpdates.date) }
 }
 
 /// `/builds/index.json`.
@@ -138,10 +131,10 @@ public struct BugKitRunningBuild: Equatable, Sendable {
 
 /// What Updates shows.
 public enum BugKitUpdateStatus: Equatable, Sendable {
-  /// The newest listed build is this one.
+  /// This build is listed (the one given) and none is newer.
   case upToDate(CockpitBuild)
-  /// `newer` are the listed builds after this one that carry a commit, newest first. The Cockpit keeps one build per
-  /// app per day (plus the newest), so this counts kept builds, not commits.
+  /// `newer` are the listed builds `BugKitUpdates.newer(than:in:)` finds, newest first. The Cockpit keeps one build
+  /// per app per day (plus the newest), so this counts kept builds, not commits.
   case behind(newer: [BugKitNewerBuild])
   /// No listed build has this build's commit: every listed build, newest first.
   case notListed(builds: [BugKitNewerBuild])
@@ -172,6 +165,15 @@ public enum BugKitUpdates {
     let sha = (dirty ? String(text.dropLast(6)) : text).lowercased()
     guard (4...40).contains(sha.count), sha.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
     return (sha, dirty)
+  }
+
+  /// An ISO 8601 time, with or without fractions of a second.
+  static func date(_ text: String) -> Date? {
+    let plain = ISO8601DateFormatter()
+    if let date = plain.date(from: text) { return date }
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return fractional.date(from: text)
   }
 
   /// Two commits are the same when one is a prefix of the other (a build may carry a short sha).
@@ -213,10 +215,9 @@ public enum BugKitUpdates {
       return sameCommit(sha, running.commit)
     }
     guard let position else { return .notListed(builds: annotate(listed, running: running)) }
-    // A build with no commit can't be compared, so it is never counted as newer, wherever it sorts.
-    let newer = listed[..<position].filter { commit(of: $0) != nil }
+    let newer = newer(than: running, in: index)
     if newer.isEmpty { return .upToDate(listed[position]) }
-    return .behind(newer: annotate(Array(newer), running: running))
+    return .behind(newer: annotate(newer, running: running))
   }
 
   /// A listed build's commit: its `sha` when that is 4–40 hex digits (the Cockpit strips "-dirty" into `dirty`, and

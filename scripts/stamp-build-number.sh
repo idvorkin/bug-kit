@@ -14,6 +14,7 @@
 # A passed-in CURRENT_PROJECT_VERSION is left alone; unset, empty or 1 (the Xcode template's placeholder, which
 # check-build-numbers.sh refuses) selects the commit count. GitSha is filled with the short
 # commit only where the plist already has the key and nobody passed GIT_SHA.
+# BugKitBuilt is always set to the time of this build (ISO 8601, UTC), which About reads as the built date.
 # When the commits can't be counted (a shallow clone, no git, not a checkout) the build FAILS and says why: a build that
 # quietly stays "1" is the bug this exists to prevent. STAMP_BUILD_NUMBER_OPTIONAL=1 makes that a warning (a build
 # outside any checkout, e.g. from an exported source tree).
@@ -47,6 +48,12 @@ if [ "${CURRENT_PROJECT_VERSION:-1}" = 1 ]; then
     fail "$count (STAMP_BUILD_NUMBER_OPTIONAL=1 keeps the built version)"
   fi
 fi
+
+# An incremental build can keep the last build's plist, so a time already there is replaced.
+built=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+"$buddy" -c "Set :BugKitBuilt $built" "$plist" >/dev/null 2>&1 \
+  || "$buddy" -c "Add :BugKitBuilt string $built" "$plist" || fail "can't write BugKitBuilt into $plist"
+echo "stamp-build-number: BugKitBuilt $built"
 
 if [ "${GIT_SHA:-dev}" = dev ] && "$buddy" -c "Print :GitSha" "$plist" >/dev/null 2>&1; then
   if sha=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null) && [ -n "$sha" ]; then

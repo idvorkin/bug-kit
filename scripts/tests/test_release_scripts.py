@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import time
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -150,6 +151,21 @@ def test_stamp_sets_the_commit_count_and_fills_a_gitsha_placeholder(tmp_path):
     data = plistlib.loads(plist.read_bytes())
     assert data["CFBundleVersion"] == "4"
     assert data["GitSha"] == git(repo, "rev-parse", "--short", "HEAD")
+
+
+@needs_mac
+def test_stamp_writes_when_this_build_was_made_over_an_earlier_builds_time(tmp_path):
+    # The built date on the Build page (story 035), in the form BugKitAboutInfo reads.
+    repo = make_repo(tmp_path / "app")
+    fresh = write_plist(tmp_path / "fresh" / "Info.plist")
+    again = write_plist(tmp_path / "again" / "Info.plist", BugKitBuilt="2026-12-01T08:00:00Z")
+    for plist in (fresh, again):
+        before = datetime.now(timezone.utc).replace(microsecond=0)
+        out = stamp(tmp_path, repo, plist)
+        assert out.returncode == 0, out.stderr
+        built = plistlib.loads(plist.read_bytes())["BugKitBuilt"]
+        at = datetime.strptime(built, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        assert before <= at <= datetime.now(timezone.utc)
 
 
 @needs_mac

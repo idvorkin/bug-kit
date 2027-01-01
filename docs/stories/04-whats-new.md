@@ -338,6 +338,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - Lists main's builds only, ordered by build number (bug-e2b): see story 036's "Only main's builds".
   - Still to do: a device check (one app behind, one up to date) once an app adopts it.
   - About merged into the page, opt-in: `BugKitUpdatesPage` (its title, order and row) verified on the host by `UpdatesWithAboutTests`; the page and its row looked at in the simulator (behind, offline, with and without About), the banner by typecheck.
+  - The facts for one Build entry per app (no screen uses them yet): one rule for which build is newer, the newest build remembered after the banner is closed, the entry's words, and the built date. Host: `UpdateMonitorTests` (`closingTheBannerKeepsTheRowSaying415IsReady`, `rowBannerAndPageNameTheSameBuild`), `BugKitAboutTests`, `test_release_scripts.py`.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -432,6 +433,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** I closed the banner for build N
 - **When:** a later check finds build N again, or the app relaunches
 - **Then:** no banner; once a build with another commit and a higher number is listed, the banner offers it
+- **And:** the app still knows that build N waits, until it is installed
 
 - **Scenario:** Only a truly newer build
 - **Given:** the newest-sorting build on the Cockpit is an older build re-published later, or this build was installed by cable and is ahead of every listed build

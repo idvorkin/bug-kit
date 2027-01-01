@@ -242,6 +242,66 @@ private let new = listed("app-cccc3333", sha: "cccc3333", number: "120", at: "20
   #expect(await check.checkIfDue(.foreground)?.name == new.name)
 }
 
+// MARK: The Build entry (stories 035, 036): the newest build is remembered, and named alike everywhere
+
+/// The page's own answer for the same list: the build its *Install the newest* names, nil when it says up to date.
+private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild]) -> String? {
+  switch BugKitUpdates.status(running: running, index: CockpitBuildIndex(builds: builds)) {
+  case .behind(let newer): return newer.first?.build.name
+  case .upToDate: return nil
+  case let other:
+    Issue.record("expected this build to be listed, got \(other)")
+    return nil
+  }
+}
+
+@MainActor @Test func closingTheBannerKeepsTheRowSaying415IsReady() async {
+  let mine = listed("app-aaaa1111", sha: "aaaa1111", number: "412", at: "2026-12-30T00:00:00Z")
+  let ready = listed("app-bbbb2222", sha: "bbbb2222", number: "415", at: "2026-12-31T00:00:00Z")
+  let server = Server([mine, ready])
+  let clock = Clock()
+  let store = defaults()
+  let build = running("aaaa1111", number: "412")
+  func line(_ check: BugKitUpdateMonitor) -> String {
+    BugKitUpdates.entryLine(running: check.running, newest: check.newest)
+  }
+  let check = monitor(server, running: build, defaults: store, clock: clock)
+  #expect(line(check) == "Build 412")
+  await check.checkIfDue(.launch)
+  check.dismiss()
+  #expect(check.banner == nil)
+  #expect(line(check) == "Build 412 · 415 is ready")
+  // After a relaunch, and a check that finds the same build again.
+  let relaunched = monitor(server, running: build, defaults: store, clock: clock)
+  #expect(line(relaunched) == "Build 412 · 415 is ready")
+  clock.now += 31 * 60
+  await relaunched.checkIfDue(.foreground)
+  #expect(relaunched.banner == nil)
+  #expect(line(relaunched) == "Build 412 · 415 is ready")
+  // Once it is installed, nothing waits.
+  let updated = monitor(server, running: running("bbbb2222", number: "415"), defaults: store, clock: clock)
+  #expect(line(updated) == "Build 415")
+}
+
+@MainActor @Test func rowBannerAndPageNameTheSameBuild() async {
+  let sameNumber = listed("app-eeee5555", sha: "eeee5555", number: "100", at: "2026-12-09T00:00:00Z")
+  let noLink = listed("app-ffff6666", sha: "ffff6666", number: "130", at: "2026-12-09T00:00:00Z", install: false)
+  let cases: [(String, [CockpitBuild], String?)] = [
+    ("behind", [old, mid, new], new.name),
+    ("up to date", [old], nil),
+    ("another build with this one's number, written later", [sameNumber, old], nil),
+    ("the highest has no install link", [old, mid, noLink], mid.name),
+  ]
+  for (what, builds, expected) in cases {
+    let build = running("aaaa1111", number: "100")
+    let check = monitor(Server(builds), running: build, defaults: defaults(), clock: Clock())
+    await check.checkIfDue(.launch)
+    #expect(check.newest?.name == expected, "row: \(what)")
+    #expect(check.banner?.name == expected, "banner: \(what)")
+    #expect(pageNewest(build, builds) == expected, "page: \(what)")
+  }
+}
+
 // MARK: Story 037: announced once
 
 @MainActor @Test func aBackgroundCheckAnnouncesEachBuildOnceAndNeverADismissedOne() async {
