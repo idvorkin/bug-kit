@@ -68,6 +68,7 @@ def test_the_build_watcher_is_installed_by_name_with_what_it_was_given(mac):
     assert job["ProgramArguments"] == [str(mac.kit / "scripts/ota-watch.sh"), "--thread", "builds",
                                        "--send-thread", "packages", str(mac.app)]
     assert job["KeepAlive"] and job["RunAtLoad"]
+    assert "ProcessType" not in job  # Background would starve its builds and rounds on a busy Mac
     assert Path(job["StandardOutPath"]).parent.is_dir()  # launchd makes the file, not its folder
 
     # Only the launch environment is available when the watcher starts again.

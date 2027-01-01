@@ -87,11 +87,12 @@ for key in ("OTA_WATCH_POLL", "OTA_WATCH_QUIET", "OTA_WATCH_MAX_CPU", "OTA_WATCH
             "OTA_DIR", "OTA_COCKPIT_DIR", "OTA_REMOTE_TIMEOUT", "OTA_LARRY_TIMEOUT"):
     if key in os.environ:
         settings[key] = os.environ[key]
+# No ProcessType: as a Background job its builds and rounds get next to no processor time on a busy Mac.
 sys.stdout.buffer.write(plistlib.dumps({
     "Label": label,
     "ProgramArguments": command,
     "EnvironmentVariables": settings,
-    "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 60, "ProcessType": "Background",
+    "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 60,
     "StandardOutPath": log, "StandardErrorPath": log}))
 ' "$label" "$launchd_log" "$launch_path" "$kit/ota-watch.sh" ${thread:+--thread "$thread"} \
     ${send_thread:+--send-thread "$send_thread"} "${repos[@]}" |

@@ -423,5 +423,6 @@ def test_the_schedule_runs_the_script_as_bugkit_device_updater_and_not_from_a_wo
     assert run("schedule", "10").returncode == 0
     made = items.job("BugKit Device Updater")
     assert made["ProgramArguments"] == [str(script), "run"] and made["StartInterval"] == 600
+    assert "ProcessType" not in made  # Background would make devicectl too slow for the looks during a copy
     assert run("unschedule").returncode == 0
     assert items.removed() == ["com.bugkit.device-update"]
