@@ -460,9 +460,10 @@ def schedule(minutes):
     if subprocess.run([str(BACKGROUND_ITEM), "check"]).returncode != 0:
         raise Stop("the schedule wasn't set up", 74)
     LOG.parent.mkdir(parents=True, exist_ok=True)
+    # No ProcessType: as a Background job on a busy Mac one devicectl call takes about WATCH_LIMIT, which stops a copy.
     job = plistlib.dumps({
         "Label": LABEL, "ProgramArguments": [str(script), "run"], "StartInterval": int(minutes) * 60, "RunAtLoad": True,
-        "ProcessType": "Background", "StandardOutPath": str(LOG), "StandardErrorPath": str(LOG)})
+        "StandardOutPath": str(LOG), "StandardErrorPath": str(LOG)})
     if subprocess.run([str(BACKGROUND_ITEM), "install", "BugKit Device Updater"], input=job).returncode != 0:
         raise Stop("the schedule wasn't set up", 74)
     print(f"bugkit-device-update: every {minutes} minutes from now on; its log is {LOG}")

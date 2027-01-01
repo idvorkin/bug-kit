@@ -242,6 +242,11 @@ A 75 means one of two things, told apart by the line `ota-build.sh` prints once 
 This needs nothing from the apps: `ota-build.sh` has printed that line since story 048, so an app's pinned BugKit can
 stay where it is. The log has one line per change of state, not one per pass.
 
+Once started, a build or round runs at normal priority. Only the processor limits checked before a start,
+`OTA_WATCH_MAX_CPU` and [`OTA_ROUND_MAX_CPU`](#tested-before-it-is-offered-test-release), hold the watcher back on a busy
+Mac. A watcher whose launch job still says `ProcessType` `Background` was installed by an older BugKit, and its work gets
+next to no processor time there: run `install` again.
+
 The watcher logs processor use and the limit when a build or round starts or waits for the Mac to be less busy.
 After a busy lane, it logs the retry's reading when the build or round finishes without another busy result.
 If `iostat` fails or gives no usable reading within 30 seconds, the watcher logs why and lets the build or round proceed.
@@ -417,7 +422,8 @@ scripts/bugkit-device-update.py unschedule
 - **Log:** `~/Library/Logs/bugkit-device-update.log`, one line when what it says about an app or a device changes. Its
   memory and the package being installed are in `~/Library/Application Support/BugKit device updates`.
 - **Schedule it from the main checkout.** launchd runs the script where it lies, so an update of that checkout is in use at
-  the next pass.
+  the next pass. The job itself changes only when `schedule` runs again. Do that when it still says `ProcessType`
+  `Background`: at that priority on a busy Mac, `devicectl` can take longer than the 10 s above.
 
 ## Destination errors
 
