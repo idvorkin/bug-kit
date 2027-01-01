@@ -339,7 +339,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - Still to do: a device check (one app behind, one up to date) once an app adopts it.
   - About merged into the page, opt-in: `BugKitUpdatesPage` (its title, order and row) verified on the host by `UpdatesWithAboutTests`; the page and its row looked at in the simulator (behind, offline, with and without About), the banner by typecheck.
   - The facts for one Build entry per app: one rule for which build is newer, the newest build remembered after the banner is closed, the entry's words, and the built date. Host: `UpdateMonitorTests` (`closingTheBannerKeepsTheRowSaying415IsReady`, `rowBannerAndPageNameTheSameBuild`), `BugKitAboutTests`, `test_release_scripts.py`.
-  - One Build entry on iPhone and iPad: `BugKitBuildEntry`, `BugKitBuildLink`, `BugKitBuildView` and `.bugKitUpdates(_:)`. Order, folding and words on the host: `BuildEntryTests`. The pages on a simulator: to do.
+  - One Build entry on iPhone and iPad: `BugKitBuildEntry`, `BugKitBuildLink`, `BugKitBuildView` and `.bugKitUpdates(_:)`. Order, folding and words on the host: `BuildEntryTests`. On a simulator (iPhone, 2027-01-01) with a sample app: a newer build waiting, the newest installed, ahead of the Cockpit, offline, busy with a caution, a refused install and the largest text size; the newest build's Install is found by its identifier on both pages. Still to do: a device check once an app adopts it.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
