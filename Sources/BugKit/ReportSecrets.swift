@@ -31,20 +31,30 @@ enum ReportSecrets {
       #"\b(?![0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-)(?=[\w-]{0,63}[0-9])(?=[\w-]{0,63}[A-Za-z])[\w-]{32,}"#,
     ].joined(separator: "|"))
 
+  /// What `keys` does not recognise before its end is read: a sign-in token without its third part, and base64.
+  private static let unfinished = try! NSRegularExpression(
+    pattern: #"(?:\beyJ[\w.-]*+|(?<![A-Za-z0-9+/])[A-Za-z0-9+/]++)\z"#)
+
   /// How far past the cut a key is looked for, so that one lying across the cut is recognised whole.
   private static let margin = 1_024
 
   /// The first `limit` characters of `text`, without its keys and codes. The cut comes first because reports are
   /// written on the main thread, and 930,000 characters held it for about a second.
   static func scrub(_ text: String, cutTo limit: Int) -> String {
-    var start = text.prefix(limit + margin)
-    guard start.endIndex < text.endIndex else { return String(leaveOutSecrets(of: text).prefix(limit)) }
-    // A key halved at the end of `start` is not recognised whole, and it can be longer than the margin. So the unbroken
-    // run at the end goes first, before parts of it are left out and break it up.
-    let halved = start.reversed().prefix { $0.isASCII && ($0.isLetter || $0.isNumber) || $0 == "+" || $0 == "/" }.count
-    start.removeLast(halved)
+    let read = text.prefix(limit + margin)
+    guard read.endIndex < text.endIndex else { return String(leaveOutSecrets(of: text).prefix(limit)) }
+    var start = String(read)
+    // A key halved at the end of `start` can be longer than the margin. So it goes first, from its own start, before
+    // parts of it are left out and break it up.
+    let whole = NSRange(start.startIndex..., in: start)
+    let halved = [keys.matches(in: start, range: whole).last, unfinished.firstMatch(in: start, range: whole)]
+      .compactMap { $0?.range }.filter { $0.upperBound == whole.upperBound }
+      .compactMap { Range($0, in: start)?.lowerBound }.min()
+    let cut = halved ?? start.endIndex
+    let removed = start[cut...].count
+    start.removeSubrange(cut...)
     // What is left of the margin goes too: keys left out before it can move a piece of a halved key inside `limit`.
-    return String(leaveOutSecrets(of: String(start)).dropLast(max(0, margin - halved)).prefix(limit))
+    return String(leaveOutSecrets(of: start).dropLast(max(0, margin - removed)).prefix(limit))
   }
 
   private static func leaveOutSecrets(of text: String) -> String {
