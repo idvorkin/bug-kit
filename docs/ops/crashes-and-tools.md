@@ -8,6 +8,10 @@
 - **A log that just stops, with no crash file, means a kill from outside the process,** most often the memory limit (SIGKILL cannot be caught). Read the memory footprint in the periodic status lines, and confirm with Instruments' Allocations.
 - **A log that stops with the app in the background,** with no crash file, is iOS suspending it. This is why the scene phase is logged.
 
+- **A Mac app's payload may be a simulator's crash.** MetricKit can hand the Mac app a crash of the simulator's copy, as both
+  have the same bundle ID. macOS's own `.ips` tells: `platform` 7 in its first line is the iOS simulator. The listener
+  [checks this and keeps the call stack](listener.md#mac-crashes).
+
 ## Hangs: 0x8BADF00D
 
 - **The watchdog kills an app whose main thread is stuck for about 10 s,** with the termination code 0x8BADF00D (scene-update). MetricKit reports the hang, and BugKit logs it as `crash_report` kind hang.

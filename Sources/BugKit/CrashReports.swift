@@ -27,8 +27,9 @@ public final class CrashReports: NSObject, @unchecked Sendable {
   private var logger: BugLogger = { _, _ in }
 
   /// Whether a crash, once its file is written, goes on to the system's own crash report. On a device or a Mac it
-  /// does. On the simulator it does not: the app is a Mac process there, so the system's report is the Mac's, which
-  /// puts up a "quit unexpectedly" dialog for every simulator crash, and MetricKit never delivers there anyway (#131).
+  /// does. On the simulator it does not: the app is a Mac process there, so the system's report is the Mac's. That puts
+  /// up a "quit unexpectedly" dialog for every simulator crash, and through MetricKit it can reach the Mac app with the
+  /// same bundle id, as if that app had crashed (#131).
   static var systemReportsCrashes: Bool {
     #if targetEnvironment(simulator)
       false

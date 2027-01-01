@@ -39,7 +39,9 @@ Automatic listener crash records use a stable `crash:<sha256>` ID, `kind: crash`
 ## Listener evidence and delivery state
 
 A MetricKit record's `build` lists distinct `appVersion (appBuildVersion)` pairs from crash and hang diagnostics
-in order, separated by commas. The field is omitted when no diagnostic supplies both values.
+in order, separated by commas. The field is omitted when no diagnostic supplies both values. For a crash from a Mac app,
+`files` also lists [macOS's crash file and its call stack](ops/listener.md#mac-crashes) when found, and `context` has
+`mac_crash_files` (how many of the crashes have one) and, if any, `simulator_crashes`.
 
 An ordinary or completion line in the Mac's `inbox.jsonl` includes `not_copied` when the listener gives up on
 report evidence. This array lists the report folder and/or session log paths that failed on the final attempt,
@@ -47,8 +49,9 @@ relative to the storage root. A missing folder covers its screenshot and extra f
 stays intact. For a CloudKit copy, `not_uploaded` carries the upload omissions from `context.not_uploaded`.
 
 In `seen.json`, a pending report's `tries` maps each evidence path to its failed copy count. Once the listener
-gives up on copying, the pending entry keeps the missing paths in `not_copied` for every retry through delivery. The optional
-`_events` object holds the agent delivery state.
+gives up on copying, the pending entry keeps the missing paths in `not_copied` for every retry through delivery. While a Mac store
+can't be read, its entry has `unreadable`: `since` is the first poll that failed and `told` is true once that was
+[said](ops/listener.md#local-mac-apps). The optional `_events` object holds the agent delivery state.
 
 - `since` is the active cutoff timestamp. A poll with sending disabled removes it.
 - `queue` maps each event ID to its plain-text `text`, the `queued` timestamp, the number of send attempts
