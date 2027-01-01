@@ -242,7 +242,8 @@ A 75 means one of two things, told apart by the line `ota-build.sh` prints once 
 This needs nothing from the apps: `ota-build.sh` has printed that line since story 048, so an app's pinned BugKit can
 stay where it is. The log has one line per change of state, not one per pass.
 
-Once started, a build or round runs at normal priority, so these limits are all that holds the watcher back on a busy
+Once started, a build or round runs at normal priority. Only the processor limits checked before a start,
+`OTA_WATCH_MAX_CPU` and [`OTA_ROUND_MAX_CPU`](#tested-before-it-is-offered-test-release), hold the watcher back on a busy
 Mac. A watcher whose launch job still says `ProcessType` `Background` was installed by an older BugKit, and its work gets
 next to no processor time there: run `install` again.
 
