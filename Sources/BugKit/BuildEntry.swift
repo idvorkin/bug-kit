@@ -66,7 +66,7 @@ public struct BugKitBuildEntry: Sendable {
 
 /// What the Build page shows for one answer of the Cockpit.
 struct BugKitBuildPage: Equatable {
-  enum Part: Equatable { case status, whatsNew, details }
+  enum Part: Equatable { case thisBuild, status, whatsNew, details }
 
   enum Status: Equatable {
     case checking
@@ -90,17 +90,19 @@ struct BugKitBuildPage: Equatable {
   }
 
   enum Detail: Equatable {
-    case version(String)
-    case built(Date)
     case commit(String?, URL?)
     case localChanges
     case repository(URL)
     case app(BugKitAboutRow)
-    case build(CockpitBuild)
+    /// Another build the Cockpit keeps. `older`: installing it goes back.
+    case build(CockpitBuild, older: Bool)
     case licence(BugKitLicence)
   }
 
   let title: String
+  /// "1.0 (412)", and when it was made: always on top, so nobody installs an older build unawares.
+  let version: String
+  let built: Date?
   let parts: [Part]
   let status: Status
   let news: News
@@ -115,35 +117,44 @@ struct BugKitBuildPage: Equatable {
     var running = entry.running
     if running.feed == nil { running.feed = entry.whatsNew }
     title = BugKitUpdates.entryLine(running: running, newest: nil)
-    parts = entry.offersUpdates ? [.status, .whatsNew, .details] : [.whatsNew, .details]
+    version = "\(running.version) (\(running.build))"
+    parts = entry.offersUpdates ? [.thisBuild, .status, .whatsNew, .details] : [.thisBuild, .whatsNew, .details]
 
     var newer = remembered.map { [$0] } ?? []
-    var others: [CockpitBuild] = []
+    var others: [Detail] = []
+    var listedDate: Date?
     switch fetched {
     case nil: status = remembered.map(Status.ready) ?? .checking
     case .failure(let failure)?: status = .unreachable(failure)
     case .success(let index)?:
       newer = BugKitUpdates.newer(than: running, in: index)
       status = newer.first.map(Status.ready) ?? Self.nothingNewer(running, index)
-      others = BugKitUpdates.builds(for: running, in: index).filter { [newest = newer.first] in
-        $0 != newest && !BugKitUpdates.sameCommit(BugKitUpdates.commit(of: $0), running.commit)
-      }
+      let listed = BugKitUpdates.builds(for: running, in: index)
+      let isThisOne = { BugKitUpdates.sameCommit(BugKitUpdates.commit(of: $0), running.commit) }
+      listedDate = listed.first { isThisOne($0) && $0.build == running.build }?.builtDate
+      others = listed.filter { [newest = newer.first] in $0 != newest && !isThisOne($0) }
+        .map { .build($0, older: BugKitUpdates.isOlder($0, than: running, in: index)) }
     }
+    built = entry.about.built ?? listedDate
     news = Self.news(newer, running: running, own: entry.whatsNew)
     details = Self.details(entry, others: others)
   }
 
+  /// Whether `build` has a row under Details.
+  func keeps(_ build: CockpitBuild?) -> Bool {
+    details.contains {
+      if case .build(let kept, _) = $0 { return kept == build }
+      return false
+    }
+  }
+
   private static func nothingNewer(_ running: BugKitRunningBuild, _ index: CockpitBuildIndex) -> Status {
-    let listed = BugKitUpdates.builds(for: running, in: index)
     switch BugKitUpdates.status(running: running, index: index) {
     case .noBuilds: return .noBuilds(onlyBranches: BugKitUpdates.onlyBranchBuilds(running: running, index: index))
     case .upToDate(let listing): return .upToDate(listing)
     case .behind, .notListed, .cantCompare:
       if BugKitUpdates.isBranchBuild(running: running, index: index) { return .branchBuild }
-      let comparable =
-        BugKitUpdates.buildNumber(running.build) != nil
-        && listed.allSatisfy { $0.installURL == nil || BugKitUpdates.buildNumber($0.build) != nil }
-      return comparable ? .upToDate(nil) : .cantTell
+      return BugKitUpdates.comparesByNumber(running, in: index) ? .upToDate(nil) : .cantTell
     }
   }
 
@@ -162,13 +173,11 @@ struct BugKitBuildPage: Equatable {
       month: newest.changes.flatMap { $0.days.isEmpty ? nil : $0 })
   }
 
-  private static func details(_ entry: BugKitBuildEntry, others: [CockpitBuild]) -> [Detail] {
+  private static func details(_ entry: BugKitBuildEntry, others: [Detail]) -> [Detail] {
     let about = entry.about
-    var all: [Detail] = [.version(about.versionAndBuild)]
-    if let built = about.built { all.append(.built(built)) }
-    all.append(.commit(about.shortCommit ?? entry.running.shortCommit, about.commitURL))
+    var all: [Detail] = [.commit(about.shortCommit ?? entry.running.shortCommit, about.commitURL)]
     if entry.running.dirty || about.commit?.hasSuffix("-dirty") == true { all.append(.localChanges) }
     if let url = about.repositoryURL { all.append(.repository(url)) }
-    return all + entry.rows.map(Detail.app) + others.map(Detail.build) + entry.licences.map(Detail.licence)
+    return all + entry.rows.map(Detail.app) + others + entry.licences.map(Detail.licence)
   }
 }

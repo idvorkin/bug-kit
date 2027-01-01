@@ -108,7 +108,7 @@
             .font(.caption).foregroundStyle(.secondary)
           installNewest(newer, index: index)
         }
-        buildList(newer, title: "Newer builds")
+        buildList(newer, title: "Newer builds", index: index)
       case .notListed(let builds):
         Section {
           Group {
@@ -123,14 +123,14 @@
           .accessibilityIdentifier("bugkit-updates-not-listed")
           installNewest(builds, index: index)
         }
-        buildList(builds, title: "Builds on the Cockpit")
+        buildList(builds, title: "Builds on the Cockpit", index: index)
       case .cantCompare(let builds):
         Section {
           Text("This build names no commit, so Updates can't tell which builds are newer.")
             .accessibilityIdentifier("bugkit-updates-cant-compare")
           installNewest(builds, index: index)
         }
-        buildList(builds, title: "Builds on the Cockpit")
+        buildList(builds, title: "Builds on the Cockpit", index: index)
       case .noBuilds:
         Section {
           Group {
@@ -149,12 +149,18 @@
       if let line = BugKitUpdatesPage.cautionLine(caution, above: builds) {
         Text(line)
       }
-      if let newest = BugKitUpdatesPage.newestToInstall(builds, running: running, index: index) {
+      if let newest = BugKitUpdatesPage.newestToInstall(running: running, index: index) {
         installButton(newest, title: "Install the newest", id: "bugkit-updates-install-newest")
+      } else if BugKitUpdates.comparesByNumber(running, in: index),
+        !BugKitUpdates.isBranchBuild(running: running, index: index)
+      {
+        Text("You have the newest")
       }
     }
 
-    @ViewBuilder private func buildList(_ builds: [BugKitNewerBuild], title: String) -> some View {
+    @ViewBuilder private func buildList(
+      _ builds: [BugKitNewerBuild], title: String, index: CockpitBuildIndex
+    ) -> some View {
       Section(title) {
         ForEach(builds) { entry in
           VStack(alignment: .leading, spacing: 4) {
@@ -184,7 +190,12 @@
                 }
               }
             }
-            installButton(entry.build, title: "Install this build").font(.caption)
+            installButton(
+              entry.build,
+              title: BugKitUpdates.installTitle(
+                entry.build, older: BugKitUpdates.isOlder(entry.build, than: running, in: index),
+                otherwise: "Install this build")
+            ).font(.caption)
           }
           .padding(.vertical, 2)
         }

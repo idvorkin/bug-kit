@@ -34,10 +34,9 @@ enum BugKitUpdatesPage {
     withAbout ? [.installProblem, .status, .about] : [.thisBuild, .installProblem, .status]
   }
 
-  static func newestToInstall(
-    _ builds: [BugKitNewerBuild], running: BugKitRunningBuild, index: CockpitBuildIndex
-  ) -> CockpitBuild? {
-    BugKitUpdates.newer(than: running, in: index).first ?? builds.first?.build
+  /// Nil when none is newer: an older build is never called the newest.
+  static func newestToInstall(running: BugKitRunningBuild, index: CockpitBuildIndex) -> CockpitBuild? {
+    BugKitUpdates.newer(than: running, in: index).first
   }
 
   /// What an app wants said above the Install buttons (story 110): nothing when none of these builds has one.

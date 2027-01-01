@@ -69,6 +69,28 @@ extension BugKitUpdates {
     }
   }
 
+  /// Whether `build` is known to be older than `running`, so that installing it goes back: by build number, or else
+  /// listed after this build's own commit.
+  static func isOlder(_ build: CockpitBuild, than running: BugKitRunningBuild, in index: CockpitBuildIndex) -> Bool {
+    if let mine = buildNumber(running.build), let theirs = buildNumber(build.build) { return theirs < mine }
+    let listed = builds(for: running, in: index)
+    guard let own = listed.firstIndex(where: { sameCommit(commit(of: $0), running.commit) }),
+      let other = listed.firstIndex(of: build)
+    else { return false }
+    return other > own
+  }
+
+  /// Whether build numbers alone say that nothing listed is newer, also for a build the Cockpit doesn't list.
+  static func comparesByNumber(_ running: BugKitRunningBuild, in index: CockpitBuildIndex) -> Bool {
+    buildNumber(running.build) != nil
+      && builds(for: running, in: index).allSatisfy { $0.installURL == nil || buildNumber($0.build) != nil }
+  }
+
+  /// What a build's button says: "Go back to 5204" for an older one.
+  static func installTitle(_ build: CockpitBuild, older: Bool, otherwise title: String) -> String {
+    older ? "Go back to \(shortName(build))" : title
+  }
+
   /// A build number that can be compared: a whole number other than 1, the Xcode template's placeholder that an
   /// unstamped build keeps (`scripts/stamp-build-number.sh`), which says nothing about its age.
   static func buildNumber(_ text: String?) -> Int? {

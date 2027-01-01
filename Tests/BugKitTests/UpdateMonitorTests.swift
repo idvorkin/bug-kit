@@ -248,8 +248,8 @@ private let new = listed("app-cccc3333", sha: "cccc3333", number: "120", at: "20
 private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild]) -> String? {
   let index = CockpitBuildIndex(builds: builds)
   switch BugKitUpdates.status(running: running, index: index) {
-  case .behind(let shown), .notListed(let shown), .cantCompare(let shown):
-    return BugKitUpdatesPage.newestToInstall(shown, running: running, index: index)?.name
+  case .behind, .notListed, .cantCompare:
+    return BugKitUpdatesPage.newestToInstall(running: running, index: index)?.name
   case .upToDate: return nil
   case let other:
     Issue.record("expected builds of this app, got \(other)")
@@ -321,8 +321,8 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
   #expect(check.newest == nil)
 }
 
-@Test func aBuildAheadOfTheCockpitStillInstallsTheFirstListedBuild() {
-  #expect(pageNewest(running("dddd4444", number: "200"), [old, mid, new]) == new.name)
+@Test func aBuildAheadOfTheCockpitIsOfferedNoOlderBuildAsTheNewest() {
+  #expect(pageNewest(running("dddd4444", number: "200"), [old, mid, new]) == nil)
 }
 
 #if canImport(SwiftUI)

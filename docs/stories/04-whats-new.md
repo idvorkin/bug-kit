@@ -362,7 +362,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** This build isn't on the Cockpit
 - **Given:** no listed build has this build's commit (a local build, or one older than the page keeps)
-- **Then:** it says so, and lists every build the Cockpit has, newest first, with Install
+- **Then:** it says so, and lists every build the Cockpit has, newest first, with Install ("Go back to N" for an older one)
 
 - **Scenario:** No commit to compare
 - **Given:** this build's Info.plist names no commit, or a listed build has no `sha` (its ipa named none)
@@ -391,13 +391,21 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** it says "Build 412", or "Build 412 · 415 is ready" in the app's tint while a newer build waits, also after I closed the banner
 - **And when:** I open it, or the banner's *What's new*
 - **Then:** the page is "Build 412" and has, in order:
-  - "Build 415 is ready" with Install, and beside it the app's caution, what an install waits for and any install problem; with nothing newer "Up to date";
+  - this build's version, number and built date ("Unknown" when the app stamps none), also when the Cockpit doesn't list it;
+  - "Build 415 is ready" with Install, and beside it the app's caution, what an install waits for and any install problem; with nothing newer "You have the newest";
   - what's new: all that was added since my build; with nothing newer my build's latest day; "Everything new this month" opens the full list;
-  - Details, closed until I tap it: version, built date, commit, repository, the app's own rows, the other builds the Cockpit keeps with their Install, and licences
+  - Details, closed until I tap it: commit, repository, the app's own rows, the other builds the Cockpit keeps with their Install, and licences
 - **And given:** the Cockpit can't be reached
-- **Then:** the first part is the copyable error with Retry, and the rest of the page still shows
+- **Then:** the second part is the copyable error with Retry, and the rest of the page still shows
 - **And given:** the app names no Cockpit by its setting
-- **Then:** the page has what's new and Details only
+- **Then:** the page has this build, what's new and Details only
+
+- **Scenario:** This build is newer than all the Cockpit has
+- **Given:** I run build 8614, which the Cockpit doesn't list, and its highest is 8587
+- **When:** I open the Build page or Updates
+- **Then:** it says "You have the newest", no button is called *Install the newest*, and the one for 8587 says "Go back to 8587"
+- **And given:** it can't be told which is newer (no build number to compare, and this commit isn't listed)
+- **Then:** it says so, and calls none the newest
 
 - **Scenario:** The row, the banner and the page name the same build
 - **Given:** the row says 415 is ready

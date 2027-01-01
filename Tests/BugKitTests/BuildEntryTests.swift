@@ -61,13 +61,15 @@ private func page(_ entry: BugKitBuildEntry, _ builds: [CockpitBuild]) -> BugKit
   let licence = BugKitLicence(name: "Some library", text: "MIT")
   let shown = page(entry(rows: [model], licences: [licence]), [mine, newest, middle])
   #expect(shown.title == "Build 412")
-  #expect(shown.parts == [.status, .whatsNew, .details])
+  #expect(shown.parts == [.thisBuild, .status, .whatsNew, .details])
+  #expect(shown.version == "1.0 (412)")
+  #expect(shown.built == Date(timeIntervalSince1970: 1_798_568_405))
   #expect(shown.status == .ready(newest))
   #expect(
     shown.details == [
-      .version("1.0 (412)"), .built(Date(timeIntervalSince1970: 1_798_568_405)),
       .commit("aaaa111", URL(string: "https://github.com/owner/repo/commit/aaaa1111")),
-      .repository(URL(string: "https://github.com/owner/repo")!), .app(model), .build(middle), .licence(licence),
+      .repository(URL(string: "https://github.com/owner/repo")!), .app(model), .build(middle, older: false),
+      .licence(licence),
     ])
 }
 
@@ -87,10 +89,10 @@ private func page(_ entry: BugKitBuildEntry, _ builds: [CockpitBuild]) -> BugKit
 @Test func offlineShowsTheErrorAndTheRestOfThePage() {
   let failure = BugKitUpdatesFailure(reason: "offline", url: nil)
   let shown = BugKitBuildPage(entry(), fetched: .failure(failure))
-  #expect(shown.parts == [.status, .whatsNew, .details])
+  #expect(shown.parts == [.thisBuild, .status, .whatsNew, .details])
   #expect(shown.status == .unreachable(failure))
   #expect(shown.news.items == older.days[0].items)
-  #expect(shown.details.count == 4)
+  #expect(shown.details.count == 2)
   // The row says 415 is ready, so what's new is that build's, also offline.
   #expect(BugKitBuildPage(entry(), remembered: newest, fetched: .failure(failure)).news.newer == newest)
 }
@@ -103,11 +105,30 @@ private func page(_ entry: BugKitBuildEntry, _ builds: [CockpitBuild]) -> BugKit
     BugKitBuildPage(entry(), remembered: newest, fetched: .success(.init(builds: [mine]))).status == .upToDate(mine))
 }
 
-@Test func aBuildTheCockpitDoesNotListSaysOnlyWhatIsKnown() {
+/// Larry 8614: its old page named no number or date and offered 8587, two days older, as the newest.
+@Test func aBuildNewerThanAllListedShowsItselfAndNamesTheOthersAsGoingBack() {
   let ahead = page(entry(number: "500", commit: "dddd4444"), [mine, newest])
+  #expect(ahead.version == "1.0 (500)")
+  #expect(ahead.built != nil)
   #expect(ahead.status == .upToDate(nil))
-  #expect(ahead.details.suffix(2) == [.build(newest), .build(mine)])
-  #expect(page(entry(number: "1", commit: nil), [newest]).status == .cantTell)
+  #expect(ahead.news.newer == nil)
+  #expect(ahead.details.suffix(2) == [.build(newest, older: true), .build(mine, older: true)])
+  #expect(BugKitUpdates.installTitle(newest, older: true, otherwise: "Install") == "Go back to 415")
+  #expect(BugKitUpdates.installTitle(newest, older: false, otherwise: "Install") == "Install")
+}
+
+@Test func withoutNumbersABuildListedAfterThisOneIsOlder() {
+  let (first, own, last) = (listed(nil, "eeee5555"), listed(nil, "aaaa1111"), listed(nil, "ffff6666"))
+  let index = CockpitBuildIndex(builds: [first, own, last])
+  let running = entry(number: "1").running
+  #expect(BugKitUpdates.isOlder(last, than: running, in: index))
+  #expect(!BugKitUpdates.isOlder(first, than: running, in: index))
+}
+
+@Test func aBuildTheCockpitDoesNotListSaysOnlyWhatIsKnown() {
+  let unknown = page(entry(number: "1", commit: nil), [newest])
+  #expect(unknown.status == .cantTell)
+  #expect(unknown.details.last == .build(newest, older: false))
   #expect(page(entry(number: "412", commit: nil), [newest]).status == .ready(newest))
   let branch = listed("500", "dddd4444", channel: "branch")
   #expect(page(entry(number: "500", commit: "dddd4444"), [mine, branch]).status == .branchBuild)
@@ -118,5 +139,5 @@ private func page(_ entry: BugKitBuildEntry, _ builds: [CockpitBuild]) -> BugKit
 @Test func anAppThatNamesNoCockpitStillShowsItsBuild() {
   let shown = BugKitBuildPage(entry(offersUpdates: false))
   #expect(shown.title == "Build 412")
-  #expect(shown.parts == [.whatsNew, .details])
+  #expect(shown.parts == [.thisBuild, .whatsNew, .details])
 }
