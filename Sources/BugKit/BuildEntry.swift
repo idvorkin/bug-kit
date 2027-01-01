@@ -27,6 +27,12 @@ public struct BugKitBuildEntry: Sendable {
 
   var hasLocalChanges: Bool { running.dirty || about.commit?.hasSuffix("-dirty") == true }
 
+  func withRunningBuild(_ running: BugKitRunningBuild) -> BugKitBuildEntry {
+    BugKitBuildEntry(
+      cockpit: cockpit, offersUpdates: offersUpdates, running: running, about: about, rows: rows, licences: licences,
+      whatsNew: whatsNew, reports: reports, caution: caution, logger: logger)
+  }
+
   /// For an app whose Cockpit address is its own setting: nil shows "Can't reach the Cockpit" on the page.
   /// `rows`: the app's own, such as its model, under Details. `whatsNew`: this build's own list, the one it bundled
   /// unless given. `reports`: the device's own, so a change that fixed one says so.

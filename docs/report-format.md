@@ -95,7 +95,6 @@ With a logger, `BugKitMacUpdater` emits session log events with `type: "mac_upda
 | `quit` | `into` (build label) |
 | `refused` | `why` (message), `from` |
 | `close` | `build` (label of the dismissed banner) |
-| `open_build` | `entry` (the words of the Build entry) |
 
 ## Running state
 

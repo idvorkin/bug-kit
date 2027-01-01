@@ -98,9 +98,7 @@
     ) {
       self.logger = logger
       self.options = options ?? BugKitMacUpdateOptions()
-      self.build = BugKitBuildEntry(
-        cockpit: nil, running: running, about: build?.about ?? BugKitAboutInfo(),
-        rows: build?.rows ?? [], licences: build?.licences ?? [], whatsNew: build?.whatsNew)
+      self.build = (build ?? BugKitBuildEntry()).withRunningBuild(running)
       self.running = BugKitMacUpdate.Build(running)
       self.isWatching = isWatching && self.running != nil
       self.readInPlace = readInPlace
@@ -163,7 +161,7 @@
       guard compared != .same else { return }
       if options.hook == .press, !hookPressed {
         hookPressed = true
-        return press(from: .banner)
+        return press(from: .banner, offeredKey: found.key)
       }
       let now = now(found)
       let hold = BugKitMacUpdate.hold(compared, now, idleSeconds: idleSeconds)
@@ -191,10 +189,7 @@
     var newerBuild: BugKitMacUpdate.Build? { BugKitMacUpdate.newer(running: running, inPlace: inPlace) }
 
     /// Opens the Build window, or brings it to the front.
-    func openBuild() {
-      log(["action": "open_build", "entry": .string(entryLine)])
-      showBuild(self)
-    }
+    func openBuild() { showBuild(self) }
 
     /// The Build window's words, by the iPhone page's rules: what the build in place adds while it is newer.
     var page: BugKitBuildPage {
@@ -240,14 +235,17 @@
     enum Source: String { case banner, menu, build, idle }
 
     /// The menu's *Restart to Update…*.
-    public func pressMenu() { press(from: .menu) }
+    public func pressMenu() {
+      guard let key = inPlace?.key else { return }
+      press(from: .menu, offeredKey: key)
+    }
 
-    func press(from source: Source) {
+    func press(from source: Source, offeredKey: String) {
       if restarting {
         if let quitWaits { refuse(quitWaits, from: source) }
         return
       }
-      guard let running, let inPlace = refresh(running),
+      guard let running, let inPlace = refresh(running), inPlace.key == offeredKey,
         BugKitMacUpdate.compare(running: running, inPlace: inPlace) != .same
       else { return }
       refusal = nil

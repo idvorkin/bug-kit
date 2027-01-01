@@ -18,7 +18,9 @@
     public init(_ updater: BugKitMacUpdater) { self.updater = updater }
 
     public var body: some View {
-      if let title = updater.menuTitle { Button(title) { updater.pressMenu() } }
+      if let title = updater.menuTitle, let key = updater.inPlace?.key {
+        Button(title) { updater.press(from: .menu, offeredKey: key) }
+      }
     }
   }
 
@@ -116,10 +118,10 @@
     func body(content: Content) -> some View {
       // Above the content, not a safe-area inset: a NavigationStack ignores one, and the banner covered its top.
       VStack(spacing: 0) {
-        if let words = updater.banner {
+        if let words = updater.banner, let key = updater.inPlace?.key {
           MacUpdateBanner(
             words: words, refusal: updater.refusal, problem: updater.problem, logger: updater.logger,
-            whatsNew: whatsNew, restart: { updater.press(from: .banner) },
+            whatsNew: whatsNew, restart: { updater.press(from: .banner, offeredKey: key) },
             close: updater.close)
         }
         content

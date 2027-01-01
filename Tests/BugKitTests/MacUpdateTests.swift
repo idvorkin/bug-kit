@@ -409,7 +409,7 @@ final class PretendApp {
         return Rules.Build(number: 415, commit: "")
       }
       updater.look()
-      updater.press(from: .build)
+      updater.press(from: .build, offeredKey: Rules.Build(number: 415, commit: "").key)
       #expect(reads == 0)
       #expect(updater.inPlace == nil)
       #expect(updater.banner == nil)
@@ -421,9 +421,13 @@ final class PretendApp {
 
     @Test func suppliedDisplayBuildCannotOfferTheRunningExecutable() {
       let executable = BugKitRunningBuild(bundleID: "app", version: "1.0", build: "415", commit: nil)
-      let updater = BugKitMacUpdater(
-        build: BugKitBuildEntry(cockpit: nil, running: running), running: executable, isWatching: true
-      ) { Rules.Build(number: 415, commit: "") }
+      let report = BugReport(
+        app: "App", bundle: "app", build: "1.0 (412)", commit: "abcdef0", device: "Mac",
+        screen: "Home", note: "Missing title", folder: "bugs/1")
+      let display = BugKitBuildEntry(cockpit: nil, running: running, reports: [report], logger: { _, _ in })
+      let updater = BugKitMacUpdater(build: display, running: executable, isWatching: true) {
+        Rules.Build(number: 415, commit: "")
+      }
       updater.look()
       #expect(updater.status == .upToDate)
       #expect(updater.banner == nil)
@@ -432,6 +436,27 @@ final class PretendApp {
       #expect(updater.entryLine == "Build 415")
       #expect(updater.page.title == "Build 415")
       #expect(updater.page.version == "1.0 (415)")
+      #expect(updater.build.reports == [report])
+      #expect(updater.build.logger != nil)
+    }
+
+    @Test(arguments: [BugKitMacUpdater.Source.build, .banner])
+    func replacingAnOfferBeforePressRequiresAnotherPress(source: BugKitMacUpdater.Source) throws {
+      var options = BugKitMacUpdateOptions()
+      options.testLaunch = true
+      var disk = Rules.Build(number: 415, commit: "")
+      let updater = BugKitMacUpdater(options: options, running: running, isWatching: true) { disk }
+      updater.look()
+      #expect(updater.banner?.title == "Build 415 is ready")
+      let offeredKey = try #require(updater.inPlace?.key)
+      disk = Rules.Build(number: 408, commit: "")
+      updater.press(from: source, offeredKey: offeredKey)
+      #expect(!updater.restarting)
+      #expect(updater.refusal == nil)
+      #expect(updater.banner?.button == "Go back to 408")
+      let rollback = Rules.Words(
+        title: "Build 408, an older one, is in place", button: "Go back to 408", menu: "Restart into Build 408…")
+      #expect(updater.status == .ready(rollback))
     }
 
     @Test func rollbackIsOfferedOnThePageAndBannerButNotInTheBuildTitle() {
