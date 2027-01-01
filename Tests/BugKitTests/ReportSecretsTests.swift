@@ -78,12 +78,11 @@ import Testing
     #expect(kept == text.prefix(4_096))
   }
 
-  /// Bead bug-7zx6: one key lies across the cut; keys all through the text, where the ones left out move whatever the
-  /// cut halved to inside the limit; and one key so long that its end is never read.
+  /// Bead bug-7zx6: one key lies across the cut; and keys all through the text, where the ones left out move whatever
+  /// the cut halved to inside the limit.
   @Test(arguments: [
     repeated(prose, to: 4_085) + " \(awsKey) " + repeated(prose, to: 5_000),
     repeated("Key \(awsKey) then ", to: 20_000),
-    repeated(prose, to: 3_000) + " \(String(repeating: awsKey, count: 60))== " + repeated(prose, to: 5_000),
   ])
   func noPieceOfAKeyIsLeftWhereALongTextIsCut(text: String) {
     let kept = ReportSecrets.scrub(text, cutTo: 4_096)
@@ -91,9 +90,18 @@ import Testing
     #expect(kept.count <= 4_096 && kept.hasPrefix(text.prefix(4)))
   }
 
+  /// Bead bug-7zx6: a key so long that its end is never read. Between its + and / are stretches shorter than 32
+  /// characters, which are no key by themselves, and longer ones, which are.
+  @Test func noPieceOfAKeyLongerThanWhatIsReadIsLeft() {
+    let words = Self.repeated(Self.prose, to: 3_000) + " "
+    let stretches = "q7Zt/4Lm+Xc2Vb8Nk/0PwRs5YdUe1Gh3JfA6iO9aQ7bT4mK2xL8vN5cR1+"
+    let text = words + String(repeating: stretches, count: 60) + "Zg== " + Self.repeated(Self.prose, to: 5_000)
+    #expect(ReportSecrets.scrub(text, cutTo: 4_096) == words)
+  }
+
   @Test(arguments: [
     "pairingCode", "API key", "login-password", "PIN", "PINField", "AWSKey", "openAIKey", "APIKeysView", "Tokens",
-    "Passwords", "userPINs", "PINsField",
+    "Passwords", "userPINs", "PINsField", "APIkey", "APIkeyField", "My APIkeys", "AWSkey",
   ])
   func aFieldNamedForASecretIsOne(name: String) {
     #expect(ReportSecrets.isNamed(by: [nil, name]))

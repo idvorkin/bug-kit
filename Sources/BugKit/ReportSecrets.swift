@@ -37,15 +37,14 @@ enum ReportSecrets {
   /// The first `limit` characters of `text`, without its keys and codes. The cut comes first because reports are
   /// written on the main thread, and 930,000 characters held it for about a second.
   static func scrub(_ text: String, cutTo limit: Int) -> String {
-    let start = text.prefix(limit + margin)
-    var result = leaveOutSecrets(of: String(start))
-    // A key halved at the end of `start` is not recognised. It can reach inside `limit`: when keys left out before it
-    // move it there, or when it is itself longer than the margin.
-    if start.endIndex < text.endIndex {
-      let halved = result.reversed().prefix { $0.isASCII && ($0.isLetter || $0.isNumber) || $0 == "+" || $0 == "/" }
-      result.removeLast(min(max(margin, halved.count), result.count))
-    }
-    return String(result.prefix(limit))
+    var start = text.prefix(limit + margin)
+    guard start.endIndex < text.endIndex else { return String(leaveOutSecrets(of: text).prefix(limit)) }
+    // A key halved at the end of `start` is not recognised whole, and it can be longer than the margin. So the unbroken
+    // run at the end goes first, before parts of it are left out and break it up.
+    let halved = start.reversed().prefix { $0.isASCII && ($0.isLetter || $0.isNumber) || $0 == "+" || $0 == "/" }.count
+    start.removeLast(halved)
+    // What is left of the margin goes too: keys left out before it can move a piece of a halved key inside `limit`.
+    return String(leaveOutSecrets(of: String(start)).dropLast(max(0, margin - halved)).prefix(limit))
   }
 
   private static func leaveOutSecrets(of text: String) -> String {
@@ -68,17 +67,26 @@ enum ReportSecrets {
     "pairing",
   ]
 
+  /// The ways to find where a word starts in a name. Each has a capital after a small letter or digit ("pairing|Code",
+  /// and "APIkey" stays whole). The second adds the last capital of a run ("PIN|Field"), unless that capital only
+  /// carries a plural's s ("PINs"). The third adds small letters after a run of capitals ("AWS|key").
+  private static let wordStarts = [
+    "(?<=[a-z0-9])(?=[A-Z])",
+    "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])",
+    "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z]{2})(?=[a-z])",
+  ]
+
   /// Whether a field's own names ("pairingCode", "API key", "PINField", "Tokens") say that what is typed in it is a
-  /// secret, whatever its shape. A label can be a whole text, so only its start is read.
+  /// secret, whatever its shape: one way to split a name is enough. A label can be a whole text, so only its start is
+  /// read.
   static func isNamed(by fieldNames: [String?]) -> Bool {
     fieldNames.compactMap { $0?.prefix(512) }.contains { name in
-      // A word starts at a capital after a small letter, and at the last capital of a run ("PIN|Field"), unless that
-      // capital only carries a plural's s ("PINs").
-      let words = name.replacingOccurrences(
-        of: "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])", with: " ", options: .regularExpression
-      ).lowercased().split { !$0.isLetter }
-      return words.contains { word in
-        names.contains(String(word)) || word.last == "s" && names.contains(String(word.dropLast()))
+      wordStarts.contains { wordStart in
+        name.replacingOccurrences(of: wordStart, with: " ", options: .regularExpression)
+          .lowercased().split { !$0.isLetter }
+          .contains { word in
+            names.contains(String(word)) || word.last == "s" && names.contains(String(word.dropLast()))
+          }
       }
     }
   }
