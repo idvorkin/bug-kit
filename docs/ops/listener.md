@@ -131,6 +131,7 @@ Two different faults that fail in the same three places count as one.
 
 Keep keys out of the command: every program on the Mac can read another's arguments. A poll without `event_command`
 files reports without queuing events. Events already kept wait for the next poll with a command.
+So give every config that is used with the same state folder the same setting, also the one you pass to a manual `--once`.
 
 ### What one poll does
 
