@@ -55,7 +55,8 @@ import Testing
   }
 
   private static let prose = "Did 24 swings at 16 kg, then rested for 90 seconds. "
-  private static let awsKey = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+  /// The start of this key is not recognised, nor is it one unbroken run: only the margin past the cut keeps it out.
+  private static let joinedKey = "sk-proj-Ab3_dE6-gH9_kL2mN5pQ8rS1tU4vW7xY0z"
 
   private static func repeated(_ words: String, to count: Int) -> String {
     String(String(repeating: words, count: count / words.count + 1).prefix(count))
@@ -78,15 +79,16 @@ import Testing
     #expect(kept == text.prefix(4_096))
   }
 
-  /// Bead bug-7zx6: one key lies across the cut; and keys all through the text, where the ones left out move whatever
-  /// the cut halved to inside the limit.
+  /// Bead bug-7zx6: one key lies across the cut; and one lies where the reading stops, 5,120 characters in, after many
+  /// keys that move its start to inside the limit when they are left out.
   @Test(arguments: [
-    repeated(prose, to: 4_085) + " \(awsKey) " + repeated(prose, to: 5_000),
-    repeated("Key \(awsKey) then ", to: 20_000),
+    repeated(prose, to: 4_083) + " \(joinedKey) " + repeated(prose, to: 5_000),
+    repeated(repeated("Key \(joinedKey) then ", to: 4_500) + " " + prose, to: 5_105) + " \(joinedKey) "
+      + repeated(prose, to: 5_000),
   ])
   func noPieceOfAKeyIsLeftWhereALongTextIsCut(text: String) {
     let kept = ReportSecrets.scrub(text, cutTo: 4_096)
-    #expect(!kept.contains("wJalr"))
+    #expect(!kept.contains("Ab3"))
     #expect(kept.count <= 4_096 && kept.hasPrefix(text.prefix(4)))
   }
 

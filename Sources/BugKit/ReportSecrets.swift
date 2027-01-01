@@ -68,11 +68,11 @@ enum ReportSecrets {
   ]
 
   /// The ways to find where a word starts in a name. Each has a capital after a small letter or digit ("pairing|Code",
-  /// and "APIkey" stays whole). The second adds the last capital of a run ("PIN|Field"), unless that capital only
-  /// carries a plural's s ("PINs"). The third adds small letters after a run of capitals ("AWS|key").
+  /// and "APIkey" stays whole). The second adds the last capital of a run ("PIN|Field"), and the third small letters
+  /// after a run of capitals ("AWS|key", "PIN|s").
   private static let wordStarts = [
     "(?<=[a-z0-9])(?=[A-Z])",
-    "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])",
+    "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])",
     "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z]{2})(?=[a-z])",
   ]
 
