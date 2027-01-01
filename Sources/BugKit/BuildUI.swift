@@ -27,7 +27,10 @@
     let page: BugKitBuildPage
     let entry: BugKitBuildEntry
 
-    private var logger: BugLogger { entry.logger ?? { _, _ in } }
+    private var logger: BugLogger {
+      let silent: BugLogger = { _, _ in }
+      return entry.logger ?? silent
+    }
     /// "Fixed in this build" is true only of this build's own changes.
     private var reports: [BugReport] { page.news.newer == nil ? entry.reports : [] }
 
