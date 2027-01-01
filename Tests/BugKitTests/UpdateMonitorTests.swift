@@ -244,13 +244,15 @@ private let new = listed("app-cccc3333", sha: "cccc3333", number: "120", at: "20
 
 // MARK: The Build entry (stories 035, 036): the newest build is remembered, and named alike everywhere
 
-/// The page's own answer for the same list: the build its *Install the newest* names, nil when it says up to date.
+/// The page's own answer for the same list: the build its *Install the newest* installs, nil when it says up to date.
 private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild]) -> String? {
-  switch BugKitUpdates.status(running: running, index: CockpitBuildIndex(builds: builds)) {
-  case .behind(let newer): return newer.first?.build.name
+  let index = CockpitBuildIndex(builds: builds)
+  switch BugKitUpdates.status(running: running, index: index) {
+  case .behind(let shown), .notListed(let shown), .cantCompare(let shown):
+    return BugKitUpdatesPage.newestToInstall(shown, running: running, index: index)?.name
   case .upToDate: return nil
   case let other:
-    Issue.record("expected this build to be listed, got \(other)")
+    Issue.record("expected builds of this app, got \(other)")
     return nil
   }
 }
@@ -286,14 +288,18 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
 @MainActor @Test func rowBannerAndPageNameTheSameBuild() async {
   let sameNumber = listed("app-eeee5555", sha: "eeee5555", number: "100", at: "2026-12-09T00:00:00Z")
   let noLink = listed("app-ffff6666", sha: "ffff6666", number: "130", at: "2026-12-09T00:00:00Z", install: false)
-  let cases: [(String, [CockpitBuild], String?)] = [
-    ("behind", [old, mid, new], new.name),
-    ("up to date", [old], nil),
-    ("another build with this one's number, written later", [sameNumber, old], nil),
-    ("the highest has no install link", [old, mid, noLink], mid.name),
+  let noCommit = listed("app-nocommit", sha: nil, number: "130", at: "2026-12-09T00:00:00Z")
+  let cases: [(String, String?, [CockpitBuild], String?)] = [
+    ("behind", "aaaa1111", [old, mid, new], new.name),
+    ("up to date", "aaaa1111", [old], nil),
+    ("another build with this one's number, written later", "aaaa1111", [sameNumber, old], nil),
+    ("the highest has no install link", "aaaa1111", [old, mid, noLink], mid.name),
+    ("this build no longer listed, the highest has no install link", "aaaa1111", [mid, noLink], mid.name),
+    ("this build no longer listed, the highest names no commit", "aaaa1111", [mid, noCommit], mid.name),
+    ("this build names no commit", nil, [old, mid, noLink], mid.name),
   ]
-  for (what, builds, expected) in cases {
-    let build = running("aaaa1111", number: "100")
+  for (what, commit, builds, expected) in cases {
+    let build = running(commit, number: "100")
     let check = monitor(Server(builds), running: build, defaults: defaults(), clock: Clock())
     await check.checkIfDue(.launch)
     #expect(check.newest?.name == expected, "row: \(what)")
@@ -301,6 +307,27 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
     #expect(pageNewest(build, builds) == expected, "page: \(what)")
   }
 }
+
+@Test func aBuildAheadOfTheCockpitStillInstallsTheFirstListedBuild() {
+  #expect(pageNewest(running("dddd4444", number: "200"), [old, mid, new]) == new.name)
+}
+
+#if canImport(SwiftUI)
+  @Test func upToDateNamesTheNewestBuildOnlyWhenItIsThisOne() {
+    func line(_ builds: [CockpitBuild], number: String = "100") -> String? {
+      let build = running("aaaa1111", number: number)
+      let index = CockpitBuildIndex(builds: builds)
+      guard case .upToDate(let listing) = BugKitUpdates.status(running: build, index: index) else { return nil }
+      return String(localized: BugKitUpdatesPage.upToDateLine(listing, running: build, index: index))
+    }
+    let noLink = listed("app-ffff6666", sha: "ffff6666", number: "130", at: "2026-12-09T00:00:00Z", install: false)
+    let noCommit = listed("app-nocommit", sha: nil, number: "130", at: "2026-12-09T00:00:00Z")
+    #expect(line([old]) == "The newest build on the Cockpit, 1.0 (100), is this one.")
+    #expect(line([old, noLink]) == "The Cockpit has nothing newer to install than 1.0 (100).")
+    #expect(line([old, noCommit]) == "The Cockpit has nothing newer to install than 1.0 (100).")
+    #expect(line([old, mid], number: "115") == "The Cockpit has nothing newer to install than 1.0 (115).")
+  }
+#endif
 
 // MARK: Story 037: announced once
 
