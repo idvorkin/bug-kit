@@ -14,7 +14,7 @@
 # A passed-in CURRENT_PROJECT_VERSION is left alone; unset, empty or 1 (the Xcode template's placeholder, which
 # check-build-numbers.sh refuses) selects the commit count. GitSha is filled with the short
 # commit only where the plist already has the key and nobody passed GIT_SHA.
-# BugKitBuilt is always set to the time of this build (ISO 8601, UTC), which About reads as the built date.
+# BugKitBuilt is always set to the time of this build (ISO 8601, UTC), which BugKitAboutInfo.built reads.
 # When the commits can't be counted (a shallow clone, no git, not a checkout) the build FAILS and says why: a build that
 # quietly stays "1" is the bug this exists to prevent. STAMP_BUILD_NUMBER_OPTIONAL=1 makes that a warning (a build
 # outside any checkout, e.g. from an exported source tree).

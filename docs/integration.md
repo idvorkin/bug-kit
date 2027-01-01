@@ -1120,9 +1120,11 @@ pass, verify the actual built Info.plist and open both links in each adopting ap
 
 Story 035 (#151). By default, `BugKitUpdatesLink` opens `BugKitUpdatesView` (iOS) from a separate Settings row
 alongside `BugKitAboutLink()`. Updates compares this build against the Cockpit's over-the-air
-builds. It says "Up to date", or "N newer builds are on the Cockpit" (kept builds: the Cockpit keeps one a day for a
+builds. It says "Up to date" when this build is listed and none is newer (the **Newer** rule under
+[the automatic check](#the-automatic-check-a-banner-when-a-newer-build-is-served)), or "N newer builds are on the Cockpit" (kept builds: the Cockpit keeps one a day for a
 week, so not a count of commits) with an Install button for the newest build (its `itms-services://` link) and, for
-each newer build, the stories it added. A build the Cockpit doesn't list (a local build, or one older than the page keeps) sees every listed build.
+each newer build, the stories it added. A build the Cockpit doesn't list (a local build, or one older than the page keeps) sees every listed build;
+*Install the newest* then takes the newest build by that rule, or the first one listed when none is newer (no button if that one has no install link).
 A listed build with no `sha` or no install link is never counted as newer; when this build names no commit, it says it can't compare and lists
 every build with Install. A failed read or an unreadable answer shows "Can't reach the Cockpit" as a copyable
 `BugProblem` (not filed automatically: offline is expected) with Retry. With no Cockpit address, the `cockpit:` form
