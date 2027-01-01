@@ -1,7 +1,6 @@
 # Worktrees share the main checkout's embedded Dolt database.
 issue-prefix: bug
 # This repository is public, so its beads never go to GitHub. With local-only on, `bd dolt push`, `bd dolt pull` and
-# `bd sync` do nothing. A computer that syncs beads through a private remote turns that on in its own
-# .beads/config.local.yaml, which Git ignores.
+# `bd sync` do nothing. Before setting up a private remote, follow .beads/README.md.
 dolt:
   local-only: true

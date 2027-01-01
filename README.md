@@ -298,7 +298,7 @@ bd update <id> --status in_progress
 bd close <id> --reason "What shipped and how it was verified"
 ```
 
-Create a bead before starting work and close it after completion. Worktrees share the main checkout's embedded Dolt database. Task data stays out of code commits and PRs, and it never goes to GitHub: `bd dolt push` and `bd dolt pull` do nothing here unless a computer has its own private remote. See [.beads/README.md](.beads/README.md); [AGENTS.md](AGENTS.md) defines the workflow and shared-simulator rules.
+Create a bead before starting work and close it after completion. Worktrees share the main checkout's embedded Dolt database. Task data stays out of code commits and PRs, and it never goes to GitHub: `bd dolt push` and `bd dolt pull` do nothing here unless a computer has its own private remote. Before setting one up, follow [.beads/README.md](.beads/README.md). [AGENTS.md](AGENTS.md) defines the workflow and shared-simulator rules.
 
 ### no-mistakes validation
 
