@@ -6,7 +6,7 @@ BugKit requires **iOS 17+**. Its report model, storage and flow also support **m
 
 - Shake, tap a button or press ⌘I to report a problem. The dialog captures a screenshot before opening and supports “Log it and another.”
 - Each report carries a UUID, build, typed context, session log path and timestamp. Default files stay in app-container Documents on iOS/watchOS and app-specific Application Support on macOS; explicit directories remain supported. Optional CloudKit delivery uploads an immutable evidence copy.
-- The listener polls paired iPhones/iPads and configured local Mac stores, files reports once and names local screenshot paths without uploading images. Set an app's `mac_dir` to its storage root; see [local Mac configuration](docs/ops/listener.md#local-mac-apps).
+- The listener polls paired iPhones/iPads and configured local Mac stores, files reports once, and shows the screenshot in the issue only when the GitHub project is private. Set an app's `mac_dir` to its storage root; see [local Mac configuration](docs/ops/listener.md#local-mac-apps).
 - An optional What's new feed connects git commits to user stories and shows recent changes on iOS and macOS.
 
 Extracted from Exercise Analyzer, Context Grabber and Magic Monitor so shared fixes reach every app.
@@ -119,7 +119,7 @@ Give views stable identifiers, such as `.accessibilityIdentifier("settings-butto
 
 ### Accessibility tree dump
 
-Each report gets `accessibility.json`, captured before the report dialog opens. It contains the public UIKit view/accessibility hierarchy, identifiers, labels, hints, frames and traits, bounded to 500 nodes and depth 30. Text-entry subtrees and accessibility values are omitted. Some virtual SwiftUI elements may be absent. It comes with interaction recording; `richDiagnostics = false` turns off both. See [coverage and limitations](docs/integration.md#interaction-and-accessibility-diagnostics).
+Each report gets `accessibility.json`, captured before the report dialog opens. It contains the public UIKit view/accessibility hierarchy, identifiers, labels, hints, frames and traits, bounded to 500 nodes and depth 30. It holds typed text and values, but no password field, key or pairing code. Some virtual SwiftUI elements may be absent. It comes with interaction recording; `richDiagnostics = false` turns off both. See [coverage and limitations](docs/integration.md#interaction-and-accessibility-diagnostics).
 
 ### Crash capture and automatic filing
 
@@ -155,7 +155,7 @@ These commands need no feature flag. Run the listener at least once to populate 
 
 | Feature | How to enable or configure it |
 |---|---|
-| Automatic app-triggered reports | Call `reporter.autoReport(reason: "call_failed", files: [callLog])`. Configure `options.auto.window` (600 seconds per reason) and `options.auto.maxBytes` (5 MB) before creating the reporter. No dialog or screenshot; see [automatic reports](docs/integration.md#automatic-reports). |
+| Automatic app-triggered reports | Call `reporter.autoReport(reason: "call_failed", files: [callLog])`. Configure `options.auto.window` (600 seconds per reason) and `options.auto.maxBytes` (5 MB) before creating the reporter. No dialog; the report has a picture of the screen. See [automatic reports](docs/integration.md#automatic-reports). |
 | Copyable error context | `options.copyableErrors` defaults to `true` for the dialog's errors (dictation, a report that was not saved). App error screens can use `BugProblem` and `BugProblemView`. |
 | Errors on screen file themselves | On by default: every `BugProblemView` saves an automatic report (`reason` = its context), at most one per context per `options.auto.window`. Opt a context the app expects out with `BugProblem(..., autoFile: false)`. An extension sets `BugProblemFiler.current = .auto(...)` on a store in its app group, and the app calls `reporter.writer.adopt(from:)` at launch to take and upload those reports. See [errors on screen](docs/integration.md#errors-on-screen-file-themselves). |
 | Wall and host-clock timestamps | Create `SessionLog(prefix: "app", clocks: [.wall, .mono])`. Both are off by default. |
@@ -173,7 +173,7 @@ These commands need no feature flag. Run the listener at least once to populate 
 | Standalone report metadata | Set `options.writeReportJSON = true` to add `report.json` beside attachments. Default: `false`; the main `bugs.jsonl` index is always written. |
 | Dictate a note | Set `options.dictation = true` (default `false`). Apple Speech is the default and needs `NSSpeechRecognitionUsageDescription` and `NSMicrophoneUsageDescription` in Info.plist. |
 | Select a microphone | With dictation enabled, open the report's “Microphone” menu, choose “Refresh microphones” to load the inputs (and grant initial mic permission), then select Automatic, built-in, USB/wired, or a headset iOS offers. The preference is kept for later reports until that mic is found missing, on refresh or when dictation starts; picks apply before dictation starts. Opening a report does not query inputs or retune audio. |
-| Disable automatic screenshots | Set `options.captureScreenshots = false` (default `true`). Applies to the report sheet, recapture and launch-hook reports. For private-text apps, also set `richDiagnostics = false` (default `true`) and keep `dictation` off. [Privacy configuration](docs/integration.md#private-text-apps). |
+| Disable automatic screenshots | Set `options.captureScreenshots = false` (default `true`). Applies to the report sheet, recapture, automatic reports and launch-hook reports. Private text is no reason to turn it off: see [what a report shows](docs/integration.md#what-a-report-shows). |
 | Keep one screen out of reports | iOS: put `.keptOutOfBugReports()` on that screen's view. [What is left out and what stays](docs/integration.md#keep-one-screen-out). |
 | Input level and mic picker on any voice input | With dictation enabled the report dialog shows a live input level meter beside the microphone menu. Apps with their own mic button on `NoteDictation` add `BugVoiceInputControls(dictation:)` beside it; `NoteDictation.level` (a `DictationInputLevel`, `value` 0...1, about 20 Hz, 0 when not listening) and `BugInputLevelMeter(level:)` / `(value:)` are public. See [the controls](docs/integration.md#the-microphone-picker-and-input-level-on-every-voice-input). |
 | Words dictation should expect | Return `AppleDictationProvider(words: names, logger: log.logger)` from `hooks.dictationProvider`. See [voice input providers](docs/integration.md#voice-input-providers). |
@@ -231,7 +231,7 @@ listener/bug-listener status --json
 
 Crash files are discovered on every poll, even without a manual report. Signal/exception crashes include the latest preceding session log when its start time is available; that association is explicitly marked as inferred. MetricKit payloads keep their crash/hang evidence without claiming an exact session.
 
-Reports land under `~/tmp/agent/bugs/<app>/<device>/`. See [evidence retries](docs/ops/listener.md#what-one-poll-does) for when the listener files a report with missing evidence. Screenshots stay on the Mac. Issues link to the local copies by path.
+Reports land under `~/tmp/agent/bugs/<app>/<device>/`. See [evidence retries](docs/ops/listener.md#what-one-poll-does) for when the listener files a report with missing evidence. Issues name the local copies by path, and a private GitHub project's issue also [shows the screenshot](docs/ops/listener.md#the-picture-in-the-issue).
 
 Apps storing evidence in an App Group can pass the group's `Documents` directory to the store, log and crash capture, and set `app_group` in their entry in the apps config; the listener and `scripts/pull-reports.sh` (including `--check`) then copy from the group's container. See [App Group storage](docs/integration.md#app-group-storage).
 
@@ -340,7 +340,7 @@ On Linux, `just test-linux` (`scripts/test-linux.sh` says what it needs) runs th
 
 Swift tests cover storage, concurrent writes, report flow, dictation merging and the dictation controller, logs, crashes, What's new, VoiceKit's speech engine and microphone picker, tracing, BugKitCamera's quality choice, rate meter and clip playback, and BugKitPrivateBrowsing's rules. Python tests cover listener parsing, deduplication, independent crash discovery, evidence retries, doctor/status JSON and deployment commands with fake tools.
 
-With XcodeGen and a selected iOS simulator, run `scripts/test-ios-diagnostics.sh <simulator-udid>` to check accessibility redaction, traversal limits and control capture. With `xcbeautify` installed (`brew install xcbeautify`) the console shows its summary; without it, the raw output. The whole xcodebuild output is kept in `DerivedData/BugKitDiagnostics/test.log` (or `$BUG_KIT_TEST_LOG`), and the exit status is xcodebuild's.
+With XcodeGen and a selected iOS simulator, run `scripts/test-ios-diagnostics.sh <simulator-udid>` to check what the accessibility list holds and leaves out, traversal limits and control capture. With `xcbeautify` installed (`brew install xcbeautify`) the console shows its summary; without it, the raw output. The whole xcodebuild output is kept in `DerivedData/BugKitDiagnostics/test.log` (or `$BUG_KIT_TEST_LOG`), and the exit status is xcodebuild's.
 
 Host tests do not exercise the iOS UI. Typecheck it with an installed iOS SDK:
 

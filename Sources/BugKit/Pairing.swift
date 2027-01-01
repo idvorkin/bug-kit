@@ -166,6 +166,7 @@ public struct PairingClient: Sendable {
     var body: [String: Any] = ["code": link.code, "device": device]
     body["replaces"] = replacing
     request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    ReportSecrets.keepOut(code: link.code)
 
     let data: Data
     let response: URLResponse

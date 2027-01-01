@@ -73,7 +73,7 @@ Part of the [BugKit stories](README.md).
 - **When:** the listener polls
 - **Then:**
   - exactly one issue is created, with the note, the screen, the build, the log's path and moment, the screenshot's path on the Mac, and both markers;
-  - no picture is uploaded;
+  - the picture is uploaded only to a private project's issue (story 024);
   - the next poll files nothing.
 
 - **Scenario:** A report filed by hand, without the marker
@@ -189,19 +189,30 @@ Part of the [BugKit stories](README.md).
 
 ### User Story 024:
 
-- **Summary:** Screenshots never leave the Mac for a public repo (technical)
+- **Summary:** An issue shows the screenshot only where GitHub asks for a sign-in (technical)
 - **From:** CG story 143 (509da33)
-- **Status:** `issue_body` names the path and embeds no image. Verified on the host by `test_issue_body_names_the_screenshot_and_carries_both_markers`.
+- **Status:** `issue_body` names the path, and `show_picture` uploads the picture once the report is filed. Verified on the host by `test_issue_body_names_the_screenshot_and_carries_both_markers` and the tests under "the picture in the issue" in `listener/test_bug_listener.py`. A made-up picture uploaded to a private project on GitHub showed in its issue and answered 404 without a sign-in. A real report from a device is still to do.
 
 #### Use Case:
 - **As someone** whose screen may show health data, places or a journal
-- **I want to** have the issue say where the screenshot is on the Mac, not show it
-- **so that** a public repo never carries my screen
+- **I want to** see the picture in a private project's issue, and only its place on the Mac in any other
+- **so that** I can see it from my phone, and a public repo never carries my screen
 
 #### Acceptance Criteria:
 - **Scenario:** A report with a screenshot
 - **When:** it is filed to a GitHub repo
-- **Then:** the body has "`~/tmp/agent/bugs/…/screen.png` on the Mac, not uploaded" and no image link
+- **Then:** the body has "`~/tmp/agent/bugs/…/screen.png` on the Mac"
+- **And:** if GitHub says at that moment that the repo is private, the issue shows the picture; if it says anything else or nothing, it does not
+- **And:** a failed upload leaves the report filed, once
+
+- **Scenario:** An app that shows dictated text
+- **Given:** the app's entry has `"screen_in_issues": false`, and its GitHub project is private
+- **When:** a report is filed
+- **Then:** the issue shows no picture, and names the places of the picture and of the list of what was on screen on the Mac
+
+- **Scenario:** The list of what was on screen
+- **When:** a report with `accessibility.json` is filed, to any project
+- **Then:** the issue names the file's place and holds none of its text
 
 ---
 

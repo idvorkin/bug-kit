@@ -24,7 +24,7 @@ Each app needs:
   `repo`), or `{"kind": "none"}` (inbox and notification only).
 
 Optional: `log_dir` (default `Documents/logs`, for older reports whose `log` is a bare file name) and `crash_dir`
-(default `Documents/crashes`). The top-level `poll_seconds` defaults to 300. Commands below run from the repository root. A dry run still copies files and writes `listener.log`; it leaves tracker, seen-store, inbox and notifications unchanged.
+(default `Documents/crashes`); `"screen_in_issues": false` [keeps an app's screen out of its issues](#keep-an-apps-screen-out-of-its-issues). The top-level `poll_seconds` defaults to 300. Commands below run from the repository root. A dry run still copies files and writes `listener.log`; it leaves tracker, seen-store, inbox and notifications unchanged.
 
 ### Local Mac apps
 
@@ -92,6 +92,37 @@ Set `app_group` to an App Group identifier such as `group.com.example.myapp` whe
 
 Keep the `Documents/bugs.jsonl`, `Documents/bugs/`, `Documents/logs/` and `Documents/crashes/` layout inside the group. `log_dir` and `crash_dir` remain relative to the selected container. Use `--once --dry-run --backfill` to inspect an existing store, then `--once --backfill` to include historical reports. See [app setup](../integration.md#app-group-storage).
 
+### The picture in the issue
+
+Every issue names the screenshot's place on the Mac. For a GitHub tracker the listener also asks GitHub, each time it
+files a report, whether the project is private (`gh repo view --json visibility`):
+
+- `PRIVATE`: it uploads the picture as an attachment of the issue. GitHub shows a private project's attachments only to
+  someone who is signed in and can see the project.
+- Any other answer, or none: the picture stays on the Mac.
+
+The upload comes after the report is filed and handed over, so a failed one changes nothing else: the issue still names
+the place, and the listener does not try again. A report commented as "Seen again", and a picture that came late to an
+incomplete CloudKit copy, get the picture in a comment. Making a private project public also makes its issues public, so
+look through their pictures first. Beads name the place only.
+
+The list of what was on screen (`accessibility.json`) holds typed text and is never uploaded: every issue names its
+place.
+
+#### Keep an app's screen out of its issues
+
+Dictated text stays out of every issue, also a private project's. So an app whose screens show dictated text, such as a
+dictation keyboard, gets one more line in its entry:
+
+```json
+"screen_in_issues": false
+```
+
+The listener then never uploads that app's picture, whatever GitHub says. The picture and the list of what was on screen
+are still copied to the Mac, and the issue names both places. The default is `true`. The setting is about the screen
+only: the app keeps dictated text out of its note, context and problem fields itself, because those are written into the
+issue.
+
 ### Tell an agent about each new report
 
 `inbox.jsonl` waits until someone reads it. To wake an agent, set the top-level `event_command` to a program that takes
@@ -153,9 +184,10 @@ So give every config that is used with the same state folder the same setting, a
       it;
    2. it copies the report's folder, the session log it names to
       `~/tmp/agent/bugs/<app>/<device>/`;
-   3. it files the report: for GitHub, the screenshot's local path is named, never uploaded;
+   3. it files the report, naming the screenshot's place on the Mac;
    4. it saves any eligible event, appends a line to `~/tmp/agent/bugs/inbox.jsonl` and sends
-      `herdr notification show` if `herdr` is on PATH.
+      `herdr notification show` if `herdr` is on PATH;
+   5. it adds the picture to a private GitHub project's issue ([the picture in the issue](#the-picture-in-the-issue)).
 5. Independently of the manual index, it copies the crash folder and files newly discovered diagnostic files with their session evidence.
 6. After processing reports and crashes, the listener tries the queued events through
    [`event_command`](#tell-an-agent-about-each-new-report) if configured.
@@ -199,6 +231,7 @@ Every step is a JSON line in `~/tmp/agent/bugs/listener.log`:
 - `simulator_crash` (key, file, mac_files), `mac_crashes_unreadable`, `mac_crash_unreadable` ([Mac crashes](#mac-crashes))
 - `evidence_pending` (named evidence failed to copy; retries next poll), `evidence_given_up` (`not_copied`). For report evidence, `tries` gives the number of failures per path
 - `file` (outcome: `filed`, `seen_again`, `already_filed`, `would_file`, `filed_by_app`, `none` or `error`)
+- `picture` (ref, shown; `reason` when it stays on the Mac by rule, rc and stderr when the upload failed)
 - `completed` (key, ref, files: number of paths the CloudKit copy left out)
 - `complete_error` (the inbox or `seen.json` could not be written; retries next poll)
 - `tracker_error`

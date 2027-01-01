@@ -113,7 +113,8 @@ These come from months of fixing bugs on devices the agent cannot see. Sources: 
 
 13. **Never upload screenshots to a public repo.**
     - A screenshot can show health data, places or a journal. The issue names the screenshot's path on the Mac
-      and uploads nothing: CG story 143, commit 509da33.
+      (CG story 143, commit 509da33), and shows the picture only when GitHub says the project is private.
+    - Dictated text stays out of every issue, a private project's too.
     - EA's older `file-bugs` hosted images on a gist (#24). BugKit's listener does not.
 
 14. **One report = one issue = one commit.**

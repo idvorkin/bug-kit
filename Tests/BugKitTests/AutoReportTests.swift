@@ -76,6 +76,35 @@ private struct Setup {
     #expect(s.log.fields("bug_report").isEmpty)
   }
 
+  /// The owner's choice of 2026-12-31: an automatic report carries a picture of the screen.
+  @Test func anAutoReportKeepsThePictureAndTakesItOnlyWhenItIsSaved() async throws {
+    let s = try Setup()
+    let auto = s.reporter()
+    let taken = Log()
+    let picture: BugScreenCapture = {
+      taken.logger("picture", [:])
+      return BugScreenPicture(png: Data("made-up screen".utf8))
+    }
+    let report = try #require(await auto.report(reason: "call_failed", context: ["calls": 3], picture: picture))
+    #expect(report.screenshot == "\(report.folder)/screen.png")
+    #expect(
+      try Data(contentsOf: s.docs.appendingPathComponent("\(report.folder)/screen.png"))
+        == Data("made-up screen".utf8))
+    #expect(report.context == ["calls": 3])
+    #expect(await auto.report(reason: "call_failed", picture: picture) == nil)
+    #expect(taken.fields("picture").count == 1)
+  }
+
+  @Test func anAutoReportWithoutAPictureSaysWhy() async throws {
+    let s = try Setup()
+    let report = try #require(
+      await s.reporter().report(
+        reason: "call_failed", context: ["calls": 3],
+        picture: { BugScreenPicture(png: nil, missing: "no screenshot: the app was not in front") }))
+    #expect(report.screenshot == nil)
+    #expect(report.context == ["calls": 3, "screenshot": "no screenshot: the app was not in front"])
+  }
+
   @Test func aPersonsReportHasNoSourceOrReasonKeys() throws {
     let report = BugReport(
       app: "A", bundle: "b", build: "1", commit: "c", device: "d", screen: "s", note: "n", folder: "f")

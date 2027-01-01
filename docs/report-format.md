@@ -24,7 +24,7 @@ no lock: an append is one `O_APPEND` write and a rewrite is an atomic rename.
 
 | Field | Meaning |
 |---|---|
-| `source`, `reason` | Optional automatic-report fields: `source: "auto"` and a stable app-defined reason. Omitted from manual reports. Automatic reports have no screenshot by default. For an error shown on screen (`BugProblemView`), `reason` is the problem's context and `context` holds `message`, `where`, `build` and its extra fields. A report an app took from its extension (`adopt(from:)`) has the app's `app` and `bundle` and the extension's bundle in `context.extension`. |
+| `source`, `reason` | Optional automatic-report fields: `source: "auto"` and a stable app-defined reason. Omitted from manual reports. Automatic reports have a screenshot when the app was in front. For an error shown on screen (`BugProblemView`), `reason` is the problem's context and `context` holds `message`, `where`, `build` and its extra fields. A report an app took from its extension (`adopt(from:)`) has the app's `app` and `bundle` and the extension's bundle in `context.extension`. |
 | `id` | UUID; the key for the seen-store, the issue marker and the inbox |
 | `reported_at` | ISO 8601 UTC with milliseconds |
 | `app`, `bundle`, `build`, `commit` | which build; `commit` is from `BugKitCommit`, else "unknown" |
@@ -32,7 +32,7 @@ no lock: an append is one `O_APPEND` write and a rewrite is an atomic rename.
 | `screen`, `note` | where it happened, and what the user typed |
 | `log`, `session_t_ms` | the session log's path and the moment in it |
 | `screenshot`, `folder`, `files` | the screenshot, the report's folder `bugs/<yyyyMMdd-HHmmss>[-n]`, and the app's extra files |
-| `context` | whatever the app attaches, as JSON values. When a screen [keeps itself out](integration.md#keep-one-screen-out), BugKit sets `screenshot` in it to `"no screenshot: this screen keeps itself out"`, except in automatic reports |
+| `context` | whatever the app attaches, as JSON values. When a screen [keeps itself out](integration.md#keep-one-screen-out), BugKit sets `screenshot` in it to `"no screenshot: this screen keeps itself out"`; an automatic report made while the app was not in front has `"no screenshot: the app was not in front"` |
 
 Automatic listener crash records use a stable `crash:<sha256>` ID, `kind: crash`, and a local diagnostic-file path; they do not modify the device’s `bugs.jsonl`. See [listener operations](ops/listener.md#automatic-crash-discovery).
 
@@ -64,6 +64,11 @@ See [listener operations](ops/listener.md#tell-an-agent-about-each-new-report) f
 ## UI diagnostics
 
 UI diagnostics, on by default (`richDiagnostics = false` turns them off), add `interactions.jsonl` and `accessibility.json` to the report folder and `files` array. When a screen keeps itself out, `accessibility.json` has an empty `nodes` array and `kept_out: "this screen keeps itself out"`, in automatic reports too.
+
+`accessibility.json` has `schema_version` 2. A node can have `text` (what a text field or text view holds) and `value`
+(its accessibility value), each cut at 4,096 characters. A password field, or a field named for a secret, has only
+`redacted: true`. A key or pairing code in any other text is replaced by `[left out]`, and `left_out` at the top says
+what is missing. Version 1 had neither `text` nor `value`, and said `values_redacted: true`.
 
 Each `ui_scene` event in `interactions.jsonl` records whether the app is in front. Its Boolean `active` is true while any window is active. A window going to the background can therefore produce another `active: true` event when a second window stays active.
 

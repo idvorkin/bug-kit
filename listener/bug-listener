@@ -138,6 +138,8 @@ def load_config(path: Path) -> dict:
             value = a.setdefault(key, default)
             if not isinstance(value, str) or not value or Path(value).is_absolute() or ".." in Path(value).parts:
                 raise ValueError(f"{a['name']}: {key} must be relative to the app container")
+        if not isinstance(a.setdefault("screen_in_issues", True), bool):
+            raise ValueError(f"{a['name']}: screen_in_issues must be true or false")
         if a.get("repo"):
             a["repo"] = str(Path(a["repo"]).expanduser())
         if "mac_dir" in a:
@@ -490,8 +492,8 @@ def not_copied(rec: dict, path: str) -> bool:
 
 
 def issue_body(rec: dict, key: str, dev: dict, a: dict, local: Path) -> str:
-    """The issue text. The screenshot is named by its path on the Mac and never uploaded: the repos are public
-    and a screenshot can show health, places or a journal (CG story 143)."""
+    """The issue text. It names the screenshot and the list of what was on screen by their paths on the Mac, whoever
+    can read the issue; `show_picture` adds the picture itself where only signed-in people can."""
     note = (rec.get("note") or "").replace("\n", "\n> ")
     rows = [("Reason", rec.get("reason") if is_auto(rec) else None), ("Screen", rec.get("screen")), ("Build", rec.get("build")), ("Commit", rec.get("commit")),
             ("Device", rec.get("device") or dev["model"])]
@@ -501,7 +503,7 @@ def issue_body(rec: dict, key: str, dev: dict, a: dict, local: Path) -> str:
         log_path = local / log_name if rec.get("kind") == "crash" or dev["type"] == "CloudKit" else local / "logs" / Path(log_name).name
         rows.append(("Log", f"`{log_name}`{at}" + ("" if not_copied(rec, log_name) else f", pulled to `{tilde(log_path)}`")))
     if rec.get("screenshot") and not not_copied(rec, rec["screenshot"]):
-        rows.append(("Screenshot", f"`{tilde(local / rec['screenshot'])}` on the Mac, not uploaded"))
+        rows.append(("Screenshot", f"`{tilde(local / rec['screenshot'])}` on the Mac"))
     for f in rec.get("files") or []:
         if not not_copied(rec, f):
             rows.append(("File", f"`{tilde(local / f)}` on the Mac"))
@@ -781,6 +783,31 @@ class Filer:
             return "filed", ref
         log("tracker_error", tracker=kind, step="config", message="unknown tracker kind")
         return "error", None
+
+
+def show_picture(a: dict, rec: dict, ref: Optional[str], local: Path, *, edit: bool) -> None:
+    """Puts the report's picture into its GitHub issue: in the body (`edit`), else in a comment. Only when GitHub says
+    at this moment that the repo is private, because a private repo's attachments need a sign-in and a public one's are
+    open to everyone. Runs once the report is filed and handed over, so a failed upload files nothing twice: the issue
+    names the picture's path either way."""
+    shot = rec.get("screenshot")
+    if (a["tracker"].get("kind") != "github" or not (ref or "").startswith("http") or not shot
+            or not_copied(rec, shot) or not (local / shot).is_file()):
+        return
+    fields = dict(app=a["name"], ref=ref)
+    if not a.get("screen_in_issues", True):
+        log("picture", shown=False, reason="screen_in_issues is off for this app", **fields)
+        return
+    rc, out, err = run(["gh", "repo", "view", a["tracker"]["repo"], "--json", "visibility", "--jq", ".visibility"],
+                       timeout=60)
+    visibility = out.strip() if rc == 0 else ""
+    if visibility != "PRIVATE":
+        log("picture", shown=False, reason=f"the repo is {visibility or 'of unknown visibility'}", **fields,
+            **({"rc": rc, "stderr": tail(err)} if rc else {}))
+        return
+    rc, _, err = run(["gh", "issue", "edit" if edit else "comment", ref.split("#")[0],
+                      "--attach", f"{local / shot}#The screen"], timeout=180)
+    log("picture", shown=rc == 0, **fields, **({"rc": rc, "stderr": tail(err)} if rc else {}))
 
 
 def notify(title: str, body: str) -> None:
@@ -1226,6 +1253,8 @@ def deliver(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: dic
     entry[keys_field].append(key)
     entry.setdefault("pending", {}).pop(key, None)
     save_seen(seen)
+    if not DRY:
+        show_picture(a, rec, ref, local, edit=outcome == "filed")
     return True
 
 
@@ -1287,6 +1316,8 @@ def complete(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: di
     entry.setdefault("pending", {}).pop(key, None)
     log("completed", key=key, app=a["name"], device=dev["dir"], ref=ref, files=len(files))
     save_seen(seen)
+    if rec.get("screenshot") in files:
+        show_picture(a, rec, ref, local, edit=False)
 
 
 def already_filed(filer: Filer, a: dict, rec: dict, dev: dict, entry: dict, keys_field: str,

@@ -290,6 +290,7 @@ public struct CockpitPairingClient: Sendable {
       let stamp = json["expires_at"] as? String, let expires = PairedDevice.date(stamp)
     else { throw CockpitPairingError.malformed }
     let every = (json["poll_every_s"] as? NSNumber)?.doubleValue ?? 2
+    ReportSecrets.keepOut(code: code)
     return CockpitPairingStart(code: code, handle: handle, expiresAt: expires, pollEvery: max(1, every))
   }
 

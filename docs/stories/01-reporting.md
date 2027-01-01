@@ -704,9 +704,9 @@ typecheck. A real voice moving the meter, and the controls on screen, are device
 - **When:** the report dialog opens
 - **Then:** the microphone picker and the level meter sit under the note.
 
-### Report private-text apps without automatic screen images
+### Turn automatic screen images off
 
-With `captureScreenshots = false`, opening a report and launch-hook saving skip the renderer. The issue note and app-provided state still save; automatic screen images are neither displayed nor written. The default remains capture enabled. `ScreenshotPrivacyTests` verifies the lazy capture gate and persisted metadata on the host; its iOS-only case drives the real sheet and launch hook. Dictation, accessibility and interaction recording remain separately configurable.
+With `captureScreenshots = false`, opening a report, automatic reports and launch-hook saving skip the renderer. The issue note and app-provided state still save; automatic screen images are neither displayed nor written. The default remains capture enabled. `ScreenshotPrivacyTests` verifies the lazy capture gate and persisted metadata on the host; its iOS-only case drives the real sheet and launch hook. Dictation, accessibility and interaction recording remain separately configurable.
 
 ### Keep one screen out of a report
 
@@ -719,7 +719,7 @@ With `captureScreenshots = false`, opening a report and launch-hook saving skip 
 - **And:** the note, the app's context and files, the session log and the interaction breadcrumbs are attached as always
 
 - **Given:** the app files an automatic report meanwhile
-- **Then:** its accessibility tree is empty too and says that the screen keeps itself out (an automatic report never has a picture)
+- **Then:** its accessibility tree is empty too, it has no picture, and its context says why as above
 
 - **Given:** a report opened just as that screen closes
 - **Then:** it still has no picture or tree, because a picture is the last frame drawn; one second later reports have both again

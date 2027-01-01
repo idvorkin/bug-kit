@@ -434,7 +434,7 @@ def test_issue_body_names_the_screenshot_and_carries_both_markers(tmp_path):
     dev = {"type": "iPhone", "model": "iPhone 17 Pro", "dir": "iphone-17-pro"}
     body = bl.issue_body(rec, "X1", dev, {"name": "app"}, tmp_path)
     assert "<!-- bug:2026-10-10T00:00:00.000Z -->" in body and "<!-- bug-id:X1 -->" in body
-    assert "not uploaded" in body and "![" not in body
+    assert f"| Screenshot | `{tmp_path}/bugs/s/screen.png` on the Mac |" in body and "![" not in body
     assert "| k | 1 |" in body
 
 
@@ -1678,6 +1678,8 @@ class LateTracker:
             if isinstance(self.answer, BaseException):
                 raise self.answer
             return self.answer
+        if cmd[:3] == ["gh", "repo", "view"]:
+            return 0, "PUBLIC\n", ""
         if cmd[:3] == ["gh", "issue", "comment"]:
             self.comments += 1
             return self.answer
@@ -1875,6 +1877,8 @@ class Tracker:
         self.kind, self.issues, self.comments, self.fail = kind, [], [], False
         self.answers, self.hidden = [], False  # what the next creates answer; whether lookups miss the issues
         self.comment_tries, self.late_comment = 0, False  # whether a comment is posted but times out
+        self.visibility, self.pictures = (0, "PUBLIC\n", ""), []  # what GitHub says of the repo; what was uploaded
+        self.picture_rc = 0
 
     def create(self, body, answer):
         rc = self.answers.pop(0) if self.answers else 0
@@ -1895,6 +1899,11 @@ class Tracker:
             return self.create(cmd[cmd.index("--body") + 1], lambda n: f"https://example.com/issues/{n}")
         if cmd[:2] == ["bd", "create"]:
             return self.create(cmd[cmd.index("-d") + 1], lambda n: json.dumps({"id": f"app-{n}"}))
+        if cmd[:3] == ["gh", "repo", "view"]:
+            return self.visibility
+        if "--attach" in cmd:
+            self.pictures.append((cmd[2], cmd[3], cmd[cmd.index("--attach") + 1]))
+            return self.picture_rc, "", "a made-up failure" if self.picture_rc else ""
         if cmd[:3] == ["gh", "issue", "comment"] or cmd[:3] == ["bd", "comments", "add"]:
             self.comment_tries += 1
             if self.fail:
@@ -3047,3 +3056,121 @@ def test_a_completion_whose_files_never_copy_ends_at_the_sixth_look(incomplete):
     [(_, comment)] = fake.comments
     assert "never came" in comment and "`bugs/sample/extra.txt`" in comment and "now on the Mac" not in comment
     assert len(fake.issues) == 1 and [line.get("not_copied") for line in inbox()] == [None, ["bugs/sample"]]
+
+
+# --- the picture in the issue: only where GitHub asks for a sign-in (the owner's choice of 2026-12-31) ----------
+
+
+@pytest.fixture
+def pictured(mac_fixture, monkeypatch):
+    """`go(**app)`: an app filed on GitHub whose first contact is over; the next poll files what is written."""
+    def go(**app):
+        cfg, root, _ = mac_fixture
+        cfg["apps"][0].update({"tracker": {"kind": "github", "repo": "owner/app"}, "repo": str(root), **app})
+        fake = Tracker("github")
+        monkeypatch.setattr(bl, "Filer", REAL_FILER)
+        monkeypatch.setattr(bl, "run", fake)
+        bl.poll(cfg, False)
+        return cfg, root, fake
+    return go
+
+
+def local_picture():
+    return bl.STATE / "fixture" / "mac" / "bugs/sample/screen.png"
+
+
+def test_a_private_project_s_issue_shows_the_picture_and_names_its_place(pictured):
+    cfg, root, fake = pictured()
+    fake.visibility = (0, "PRIVATE\n", "")
+    write_mac_report(root)
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert fake.pictures == [("edit", "https://example.com/issues/1", f"{local_picture()}#The screen")]
+    assert f"`{bl.tilde(local_picture())}` on the Mac" in fake.issues[0]
+
+
+@pytest.mark.parametrize("answer", [(0, "PUBLIC\n", ""), (0, "INTERNAL\n", ""), (0, "", ""), (1, "", "HTTP 502"),
+                                    (1, "PRIVATE\n", "HTTP 502"), (124, "", "timed out after 60 s")])
+def test_a_project_not_known_to_be_private_keeps_the_picture_on_the_mac(pictured, answer):
+    cfg, root, fake = pictured()
+    fake.visibility = answer
+    write_mac_report(root)
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert fake.pictures == []
+    assert f"`{bl.tilde(local_picture())}` on the Mac" in fake.issues[0]
+
+
+def test_github_is_asked_again_for_each_report(pictured):
+    cfg, root, fake = pictured()
+    fake.visibility = (0, "PRIVATE\n", "")
+    write_mac_report(root)
+    bl.poll(cfg, False)
+    fake.visibility = (0, "PUBLIC\n", "")  # made public meanwhile
+    write_mac_report(root, reported_at="2026-10-12T00:00:00Z")
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert len(fake.issues) == 2 and len(fake.pictures) == 1
+
+
+def test_an_app_that_shows_dictated_text_keeps_its_screen_out_of_a_private_issue(pictured):
+    """Voice Keyboard: dictated text stays out of every issue, and its screens show it."""
+    cfg, root, fake = pictured(screen_in_issues=False)
+    fake.visibility = (0, "PRIVATE\n", "")
+    write_mac_report(root, files=["bugs/sample/accessibility.json"])
+    (root / "bugs/sample/accessibility.json").write_text('{"nodes": [{"text": "a made-up dictated sentence"}]}')
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert fake.pictures == [] and "dictated sentence" not in fake.issues[0]
+    for path in (local_picture(), local_picture().with_name("accessibility.json")):
+        assert path.is_file() and f"`{bl.tilde(path)}` on the Mac" in fake.issues[0]
+
+
+def test_what_was_typed_on_screen_stays_out_of_every_issue(pictured):
+    cfg, root, fake = pictured()
+    fake.visibility = (0, "PRIVATE\n", "")
+    write_mac_report(root, files=["bugs/sample/accessibility.json"])
+    (root / "bugs/sample/accessibility.json").write_text('{"nodes": [{"text": "a made-up typed sentence"}]}')
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert "typed sentence" not in fake.issues[0] and "accessibility.json" in fake.issues[0]
+
+
+def test_a_failed_upload_leaves_the_report_filed_once(pictured):
+    cfg, root, fake = pictured()
+    fake.visibility, fake.picture_rc = (0, "PRIVATE\n", ""), 1
+    write_mac_report(root)
+    result = bl.poll(cfg, False)
+    assert result["filed"] == 1 and result["errors"] == 0
+    bl.poll(cfg, False)
+    assert len(fake.issues) == 1 and len(inbox()) == 1
+    logged = [json.loads(line) for line in bl.LOG.read_text().splitlines()]
+    assert [(e["shown"], e["rc"]) for e in logged if e["event"] == "picture"] == [(False, 1)]
+
+
+def test_a_repeat_of_a_hand_filed_issue_gets_its_picture_in_a_comment(pictured):
+    cfg, root, fake = pictured()
+    fake.visibility = (0, "PRIVATE\n", "")
+    fake.issues.append(f"Filed by hand.\n\n> {SEEN_AGAIN_NOTE}")
+    write_mac_report(root, note=SEEN_AGAIN_NOTE)
+    assert bl.poll(cfg, False)["seen_again"] == 1
+    assert [(verb, ref) for verb, ref, _ in fake.pictures] == [("comment", "https://example.com/issues/1")]
+
+
+def test_a_picture_the_cloud_copy_came_without_is_shown_when_the_device_brings_it(incomplete, listener_state):
+    cfg, root, rec, fake = incomplete("github", filed=False)
+    path = Path(cfg["cloudkit"]["inbox"]) / rec["id"] / "report.json"
+    shot = rec.pop("screenshot")
+    rec["context"]["not_uploaded"] = {shot: {"bytes": 21_000_000}}
+    path.write_text(json.dumps(rec))
+    sizes = json.loads((path.parent / "files.json").read_text())
+    (path.parent / "files.json").write_text(json.dumps({p: n for p, n in sizes.items() if p != shot}))
+    (path.parent / "Documents" / shot).unlink(missing_ok=True)
+    fake.visibility = (0, "PRIVATE\n", "")
+    assert bl.poll(cfg, False)["filed"] == 1 and fake.pictures == []
+    write_mac_report(root, identity=rec["id"])
+    assert bl.poll(cfg, False)["completed"] == 1
+    assert fake.pictures == [("comment", "https://example.com/issues/1", f"{local_picture()}#The screen")]
+
+
+@pytest.mark.parametrize("value", ["false", 0, None])
+def test_screen_in_issues_must_be_true_or_false(tmp_path, value):
+    path = tmp_path / "apps.json"
+    path.write_text(json.dumps({"apps": [{"name": "a", "bundle": "b", "screen_in_issues": value}]}))
+    with pytest.raises(ValueError, match="screen_in_issues"):
+        bl.load_config(path)

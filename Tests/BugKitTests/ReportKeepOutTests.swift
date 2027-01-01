@@ -102,12 +102,48 @@ import Testing
       app.window.makeKey()
       await app.reporter.autoReport(problem: BugProblem(message: "It failed", context: "Fixture.load"))
       let auto = try #require(try await app.reports(2).first { $0.source == "auto" })
-      #expect(auto.screenshot == nil)
+      #expect(auto.screenshot == nil && auto.context["screenshot"] == words)
       for report in [launch, auto] {
         let tree = try app.tree(report)
         #expect(!tree.contains("Secret words") && tree.contains("this screen keeps itself out"))
       }
       try await app.close()
+    }
+
+    /// The owner's choice of 2026-12-31: an automatic report carries a picture of the screen.
+    @Test func bothKindsOfAutomaticReportShowTheScreen() async throws {
+      let app = try Fixture(Color.green.ignoresSafeArea())
+      try await Task.sleep(for: .milliseconds(200))
+      app.window.makeKey()
+      await app.reporter.autoReport(problem: BugProblem(message: "It failed", context: "Fixture.load"))
+      app.reporter.autoReport(reason: "sync_stalled")
+      let reports = try await app.reports(2)
+      #expect(Set(reports.map(\.reason)) == ["Fixture.load", "sync_stalled"])
+      for report in reports {
+        let path = try #require(report.screenshot)
+        let image = try #require(UIImage(contentsOfFile: app.root.appendingPathComponent(path).path))
+        let pixel = try #require(Self.middle(of: image))
+        #expect(pixel.green > 0.6 && pixel.red < 0.5, "the picture is not the green screen: \(pixel)")
+      }
+      try await app.close()
+    }
+
+    private static func middle(of image: UIImage) -> (red: CGFloat, green: CGFloat)? {
+      guard let whole = image.cgImage,
+        let spot = whole.cropping(to: CGRect(x: whole.width / 2, y: whole.height / 2, width: 1, height: 1)),
+        let space = CGColorSpace(name: CGColorSpace.sRGB)
+      else { return nil }
+      var bytes = [UInt8](repeating: 0, count: 4)
+      let drawn = bytes.withUnsafeMutableBytes { buffer in
+        guard
+          let context = CGContext(
+            data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return false }
+        context.draw(spot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return true
+      }
+      return drawn ? (CGFloat(bytes[0]) / 255, CGFloat(bytes[1]) / 255) : nil
     }
 
     @Test func aPictureTakenAsTheScreenClosesDoesNotShowIt() async throws {

@@ -30,10 +30,13 @@ A fix is verified by a log line on a named rung, host, simulator or device, not 
 
 By default, reports stay in the app's Documents until the owner's Mac pulls them with `devicectl`, and the device holds no token.
 Filing straight from the device is an option an app can turn on, never the default, because a report can carry private information.
+The owner's own devices and Macs are trusted with all of it, so a report keeps what was on screen: the picture, typed text and values.
+Password fields, keys and pairing codes never enter a report's list of the screen, and a screen that shows one keeps itself out.
 Before a report is saved, its author sees a preview of the screenshot and any app-supplied files and can remove any of them with the X in its corner. Diagnostic data, the breadcrumbs and the accessibility snapshot, needs no preview; one option turns it off.
-Screenshots reach the owner's Mac for triage, and go into a tracker only after a person scrubs private information from them, for example by drawing over it; an automatic scrubber never makes that call alone.
-Text entry and accessibility values never enter the diagnostics.
-Automatic reports are rate-limited per reason and capped in size, and they may capture the screen when the app is in front.
+Screenshots reach the owner's Mac for triage. The issue shows the picture only when the tracker says at that moment that the project is private; otherwise it names the picture's place on the Mac.
+No picture is ever reachable without a sign-in, and a person scrubs private information from one before it goes anywhere public.
+Typed text and values stay out of a public project's issues, and dictated text stays out of every issue, so an app whose screens show it keeps its pictures on the Mac.
+Automatic reports are rate-limited per reason and capped in size, and they capture the screen when the app is in front.
 This is a public repo, so fixes, fixtures and examples carry no personal data.
 
 ## Filed once, fixed once
@@ -55,4 +58,4 @@ It targets Apple platforms, iOS 17 and macOS 14 and later, and its practices nam
 A generic version for the web may come later, as a separate project.
 
 A change aligns when it gets a device problem to its fixer with more decisive evidence, fixes a shared practice once for every app, or makes filing more exactly-once.
-A change should be resisted when it copies BugKit code into an app, makes device filing the default, sends an unscrubbed screenshot or private data to a tracker, or lets the tools guess.
+A change should be resisted when it copies BugKit code into an app, makes device filing the default, sends an unscrubbed screenshot or private data to a public tracker, switches evidence off for the owner's own devices, or lets the tools guess.

@@ -25,13 +25,14 @@ public struct BugReporterOptions: Equatable, Sendable {
   public var copySessionLog = false
   /// Write `report.json` in the report's folder too (MM story 040).
   public var writeReportJSON = false
-  /// Capture the screen before opening the report dialog and for launch-hook reports. Disable for apps whose
-  /// screens contain private text. This does not filter files supplied by the app's extraFiles hook.
+  /// Capture the screen before opening the report dialog and for automatic and launch-hook reports. To leave out one
+  /// screen, such as one that shows a key, mark it with `.keptOutOfBugReports()` instead. This does not filter files
+  /// supplied by the app's extraFiles hook.
   public var captureScreenshots = true
   /// Rich diagnostics, on in every app by default (VISION): log touch/gesture, UIKit control and scene breadcrumbs and
   /// attach the most recent ones to reports (`interactions.jsonl`), and attach the app's public UIKit
-  /// view/accessibility metadata captured before the report dialog opens (`accessibility.json`). Text-entry subtrees
-  /// and accessibility values are excluded; SwiftUI's virtual AX tree may be incomplete. Off turns both off.
+  /// view/accessibility metadata captured before the report dialog opens (`accessibility.json`), with typed text and
+  /// values but no password field, key or pairing code; SwiftUI's virtual AX tree may be incomplete. Off turns both off.
   public var richDiagnostics = true
   /// Maximum recent interaction events per report (clamped to 1...1,000).
   public var interactionLimit = 200
@@ -46,6 +47,6 @@ public struct BugReporterOptions: Equatable, Sendable {
 
   public init() {}
 
-  /// Lazy gate shared by the interactive and launch-hook capture paths, so disabled capture never renders.
+  /// Lazy gate shared by every capture path, so disabled capture never renders.
   func screenshot<T>(_ capture: () -> T?) -> T? { captureScreenshots ? capture() : nil }
 }
