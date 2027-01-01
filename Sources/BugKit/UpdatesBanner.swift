@@ -123,7 +123,6 @@
     /// How far a caution's banner moves the app down; measured, since its text wraps with the width and the text size.
     @State private var cautionHeight: CGFloat = 0
 
-    /// Holds no state of its own (it is all in UserDefaults), so one per call is the same as a shared one.
     @MainActor private var monitor: BugKitUpdateMonitor {
       BugKitUpdateMonitor(cockpit: cockpit, running: running, logger: logger)
     }

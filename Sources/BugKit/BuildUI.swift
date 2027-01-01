@@ -179,8 +179,11 @@
         }
         await refresh()
       }
-      .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { _ in
+      .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { change in
         remembered = monitor.newest
+        if entry.offersUpdates, source == monitor.source, let index = monitor.index(from: change) {
+          fetched = .success(index)
+        }
       }
       .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in
         waitLine = BugKitBusy.shared.waitLine

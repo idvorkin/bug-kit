@@ -190,19 +190,29 @@ public final class BugKitUpdateMonitor {
     let source: Source
     var lastCheck: Date?
     var answer: Answer?
-    var order = 0
   }
 
   static let cacheKey = "bugkit.updates.cache"
-  private static var nextRequest = 0
+  private final class Reads {
+    var next = 0
+    var latest: [Source: (order: Int, index: CockpitBuildIndex)] = [:]
+    var automatic: [Source: Int] = [:]
+  }
+
+  private static let stores = NSMapTable<UserDefaults, Reads>.weakToStrongObjects()
+
+  private var reads: Reads {
+    if let shared = Self.stores.object(forKey: defaults) { return shared }
+    let shared = Reads()
+    Self.stores.setObject(shared, forKey: defaults)
+    return shared
+  }
 
   var source: Source { Source(cockpit: cockpit, bundleID: running.bundleID) }
 
   private var stored: Cache? {
     guard let data = defaults.data(forKey: Self.cacheKey) else { return nil }
-    guard let cache = try? JSONDecoder().decode(Cache.self, from: data), cache.order >= 0, cache.order < Int.max
-    else { return nil }
-    return cache
+    return try? JSONDecoder().decode(Cache.self, from: data)
   }
 
   private var cache: Cache {
@@ -295,26 +305,43 @@ public final class BugKitUpdateMonitor {
 
   /// The page and automatic checks share the order in which reads started, even across windows.
   func check(automatic: Bool = false) async -> Result<CockpitBuildIndex, BugKitUpdatesFailure>? {
-    Self.nextRequest = max(Self.nextRequest, stored?.order ?? 0) + 1
-    let order = Self.nextRequest
+    let reads = reads
+    reads.next += 1
+    let order = reads.next
     if automatic {
+      reads.automatic[source] = order
       var current = cache
-      if current.source != stored?.source { current.order = order }
       current.lastCheck = now()
       save(current)
     }
     let outcome = await BugKitUpdates.fetchIndex(cockpit: cockpit, running: running, load: load)
-    guard !Task.isCancelled, order >= (stored?.order ?? 0) else { return nil }
+    if Task.isCancelled {
+      if automatic, reads.automatic[source] == order, var current = stored, current.source == source {
+        current.lastCheck = nil
+        save(current)
+      }
+      return nil
+    }
+    if let latest = reads.latest[source], latest.order > order {
+      return automatic ? nil : .success(latest.index)
+    }
     if case .success(let index) = outcome {
+      reads.latest[source] = (order, index)
       var current = cache
-      current.order = order
       current.answer = Cache.Answer(
         confirmed: now(), commit: running.commit, number: running.build,
         offer: BugKitUpdates.offer(running: running, index: index))
       save(current)
-      NotificationCenter.default.post(name: Self.changed, object: nil)
+      NotificationCenter.default.post(name: Self.changed, object: self)
     }
     return outcome
+  }
+
+  func index(from notification: Notification) -> CockpitBuildIndex? {
+    guard let sender = notification.object as? BugKitUpdateMonitor, sender.defaults === defaults,
+      sender.source == source
+    else { return nil }
+    return reads.latest[source]?.index
   }
 
   /// Close the banner for this build only; a later build shows again.

@@ -54,6 +54,11 @@
         }
         await refresh()
       }
+      .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { change in
+        if source == monitor.source, let index = monitor.index(from: change) {
+          show(.success(index))
+        }
+      }
       .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in
         waitLine = BugKitBusy.shared.waitLine
       }
@@ -104,7 +109,8 @@
       switch status {
       case .upToDate(let listing):
         Section {
-          Label("Up to date", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+          let title = BugKitUpdatesPage.upToDateTitle(running: running, index: index, ordinary: "Up to date")
+          Label(LocalizedStringKey(title), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             .accessibilityIdentifier("bugkit-updates-up-to-date")
           Text(BugKitUpdatesPage.upToDateLine(listing, running: running, index: index))
             .font(.caption).foregroundStyle(.secondary)
@@ -229,12 +235,20 @@
       }
     }
 
-    private func refresh() async {
-      waitLine = BugKitBusy.shared.waitLine
-      guard let fetched = await monitor.check(), source == monitor.source else { return }
+    @discardableResult
+    private func show(_ fetched: Result<CockpitBuildIndex, BugKitUpdatesFailure>) -> Result<
+      BugKitUpdateStatus, BugKitUpdatesFailure
+    > {
       index = try? fetched.get()
       let outcome = fetched.map { BugKitUpdates.status(running: running, index: $0) }
       result = outcome
+      return outcome
+    }
+
+    private func refresh() async {
+      waitLine = BugKitBusy.shared.waitLine
+      guard let fetched = await monitor.check(), source == monitor.source else { return }
+      let outcome = show(fetched)
       var fields: [String: JSONValue] = ["action": .string("check_updates")]
       switch outcome {
       case .success(.upToDate): fields["status"] = .string("up_to_date")

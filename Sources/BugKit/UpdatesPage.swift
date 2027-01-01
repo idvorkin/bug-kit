@@ -34,7 +34,9 @@ enum BugKitUpdatesPage {
     withAbout ? [.installProblem, .status, .about] : [.thisBuild, .installProblem, .status]
   }
 
-  static func upToDateTitle(running: BugKitRunningBuild, index: CockpitBuildIndex) -> String {
+  static func upToDateTitle(
+    running: BugKitRunningBuild, index: CockpitBuildIndex, ordinary: String = "You have the newest"
+  ) -> String {
     if let mine = BugKitUpdates.buildNumber(running.build),
       BugKitUpdates.builds(for: running, in: index).contains(where: { build in
         guard let number = BugKitUpdates.buildNumber(build.build), number > mine else { return false }
@@ -43,7 +45,7 @@ enum BugKitUpdatesPage {
     {
       return "There is nothing newer to install"
     }
-    return "You have the newest"
+    return ordinary
   }
 
   static func comparisonLine(running: BugKitRunningBuild, index: CockpitBuildIndex) -> String {

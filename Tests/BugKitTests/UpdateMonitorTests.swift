@@ -367,7 +367,7 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
   }
 }
 
-@MainActor @Test func anEarlierAnswerCannotReplaceALaterPagesAnswer() async {
+@MainActor @Test func anEarlierAnswerCannotReplaceALaterPagesAnswer() async throws {
   let store = defaults()
   let build = running("aaaa1111", number: "100")
   let later = monitor(Server([old, new]), running: build, defaults: store, clock: Clock())
@@ -378,8 +378,86 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
     }, defaults: store)
   await earlier.checkIfDue(.launch)
   #expect(earlier.newest == new)
-  #expect(await earlier.check() == nil)
+  #expect(try await earlier.check()?.get().builds == [old, new])
   #expect(later.banner == new)
+}
+
+@MainActor @Test func anOvertakenPageShowsTheWithdrawalEvenIfItsReadFails() async throws {
+  let store = defaults()
+  let build = running("aaaa1111", number: "100")
+  let server = Server([old, new])
+  let automatic = monitor(server, running: build, defaults: store, clock: Clock())
+  let page = BugKitUpdateMonitor(
+    cockpit: cockpit, running: build, load: { _ in
+      server.serve([old])
+      await automatic.checkIfDue(.foreground)
+      throw URLError(.notConnectedToInternet)
+    }, defaults: store)
+  let entry = BugKitBuildEntry(cockpit: cockpit, running: build)
+  let initial = await automatic.check()
+  #expect(BugKitBuildPage(entry, fetched: initial).status == .ready(new))
+  let answer = await page.check()
+  #expect(BugKitBuildPage(entry, fetched: answer).status == .upToDate(old))
+  let change = Notification(name: BugKitUpdateMonitor.changed, object: automatic)
+  let index = try #require(page.index(from: change))
+  #expect(BugKitBuildPage(entry, fetched: .success(index)).status == .upToDate(old))
+  #expect(BugKitUpdates.status(running: build, index: index) == .upToDate(old))
+}
+
+@MainActor @Test func cancellingAnAutomaticReadReleasesOnlyItsOwnThrottle() async {
+  let store = defaults()
+  let build = running("aaaa1111", number: "100")
+  let clock = Clock()
+  let server = Server([old, new])
+  let later = monitor(server, running: build, defaults: store, clock: clock)
+  for superseded in [false, true] {
+    let first = BugKitUpdateMonitor(
+      cockpit: cockpit, running: build, load: { _ in
+        if superseded {
+          clock.now += BugKitUpdates.checkInterval
+          await later.checkIfDue(.foreground)
+        }
+        withUnsafeCurrentTask { $0?.cancel() }
+        return json([old, mid])
+      }, defaults: store, now: { clock.now })
+    await Task { await first.checkIfDue(.entry) }.value
+    #expect(later.isDue == !superseded)
+    #expect(later.newest == (superseded ? new : nil))
+  }
+}
+
+@MainActor @Test func requestOrderIsLocalToTheStoreAndSource() async throws {
+  let store = defaults()
+  let build = running("aaaa1111", number: "100")
+  let other = monitor(Server([old, new]), running: build, defaults: defaults(), clock: Clock())
+  let address = monitor(
+    Server([old, new]), running: build, defaults: store, clock: Clock(), cockpit: URL(string: "https://other.example"))
+  let page = BugKitUpdateMonitor(
+    cockpit: cockpit, running: build, load: { _ in
+      _ = await other.check()
+      _ = await address.check()
+      return json([old, mid])
+    }, defaults: store)
+  let fetched = await page.check()
+  #expect(try fetched?.get().builds == [old, mid])
+  #expect(page.index(from: Notification(name: BugKitUpdateMonitor.changed, object: other)) == nil)
+  #expect(page.index(from: Notification(name: BugKitUpdateMonitor.changed, object: address)) == nil)
+  let data = try #require(store.data(forKey: BugKitUpdateMonitor.cacheKey))
+  let record = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  #expect(record["order"] == nil)
+  #expect(record["answer"] != nil)
+}
+
+@Test func listedUpdatesQualifiesOnlyAnUnavailableHigherBuild() {
+  let build = running("aaaa1111", number: "100")
+  let unavailable = listed("app-cccc3333", sha: nil, number: "120", at: "2026-12-03T00:00:00Z")
+  let noLink = listed("app-bbbb2222", sha: "bbbb2222", number: "110", at: "2026-12-02T00:00:00Z", install: false)
+  for builds in [[old, unavailable], [old, noLink], [old]] {
+    let index = CockpitBuildIndex(builds: builds)
+    #expect(BugKitUpdates.status(running: build, index: index) == .upToDate(old))
+    let title = BugKitUpdatesPage.upToDateTitle(running: build, index: index, ordinary: "Up to date")
+    #expect(title == (builds.count == 1 ? "Up to date" : "There is nothing newer to install"))
+  }
 }
 
 @Test func aBuildAheadOfTheCockpitIsOfferedNoOlderBuildAsTheNewest() {
