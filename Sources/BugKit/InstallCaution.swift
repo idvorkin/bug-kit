@@ -19,7 +19,8 @@ public struct BugKitInstallCaution: Equatable, Sendable {
 
 extension BugKitUpdates {
   /// A good moment for an install has come, such as the end of a workout. Call it each time, also when nobody waits:
-  /// - the wait that `BugKitInstallCaution.later` began is over: the banner may come back, and the next opening asks;
+  /// - the wait that `BugKitInstallCaution.later` began is over, unless `moment` lies on an earlier calendar day than
+  ///   that choice: the banner may come back, and the next opening asks;
   /// - on an iPhone or iPad, a Mac that installs builds by itself may replace an app that asks it to wait for a good
   ///   moment (`BugKitInstallAtGoodMoment` in its Info.plist), until the calendar day of `moment` ends.
   ///
@@ -37,7 +38,9 @@ extension BugKitUpdates {
         logger?("updates", ["action": .string("install_moment_unsaved"), "error": .string("\(error)")])
       }
     }
-    guard defaults.object(forKey: BugKitUpdateMonitor.waitKey) != nil else { return }
+    guard let since = defaults.object(forKey: BugKitUpdateMonitor.waitKey) as? Date,
+      moment >= Calendar.current.startOfDay(for: since)
+    else { return }
     defaults.removeObject(forKey: BugKitUpdateMonitor.waitKey)
     logger?("updates", ["action": .string("install_wait_over")])
     DispatchQueue.main.async { NotificationCenter.default.post(name: BugKitUpdateMonitor.changed, object: nil) }

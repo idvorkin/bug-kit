@@ -402,6 +402,7 @@ scripts/bugkit-device-update.py unschedule
   offer. Then a build, a hotfix too, goes on only on a day when the app has said that one has come, from then until that day
   ends on the device, and by the rule above. Until then, and when the app's word can't be read, the script holds the build and logs why.
   A day without one brings no update ([what the app does](../integration.md#let-a-mac-install-only-at-a-good-moment)).
+  The installed build must already name such moments; if it doesn't, the first build that asks is installed by hand.
 - **An app that seldom stops** may never be found closed. Larry was running at every look of a trial on a real iPad, so it
   gets nothing this way until its installed build writes that file.
 - **Parts of the app** that run by themselves, such as a keyboard or a share sheet, hold an install too. Widgets don't.

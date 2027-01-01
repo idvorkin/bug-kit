@@ -1285,7 +1285,8 @@ BugKitUpdates.endInstallWait(at: workout.end, logger: log.logger)
   button stay. The app moves down below it, navigation bar included.
 - **The later choice** hides the banner, the dialog and the notification, for newer builds too, until the app calls
   `endInstallWait` or the next calendar day begins, whichever comes first. The next opening then asks again, also about a
-  build that was asked about before. The wait is kept across launches.
+  build that was asked about before. The wait is kept across launches. A moment (`at:`) of an earlier day than the choice
+  doesn't end it.
 - **Updates** shows the sentence above its Install buttons. They work during the wait too, and a tap there then doesn't
   count as asked: the opening after the wait still asks.
 - **While the app is busy** nothing is offered, as without a caution; a dialog that is open closes.
@@ -1321,8 +1322,9 @@ BugKitUpdates.endInstallWait(at: workout.end, logger: log.logger)
 - **Learned late:** pass the time it happened as `at:`. Yesterday's workout, told today, doesn't count for today.
 - **Started again:** nothing takes a moment back. A second workout that day is held off by its
   [busy mark](#say-when-the-app-is-busy) while it runs.
-- **The build on offer decides** whether the app asks. So give the app the call no later than the key: a build without the call
-  never names a moment, and the next one has to be installed by hand.
+- **The build on offer decides** whether the app asks, but the moment comes from what the installed build wrote. So a build
+  that calls `endInstallWait` with this BugKit must be installed before one with the key is offered. When both come in the
+  same build, install that first one by hand or from the banner.
 - Call it from the app itself; an extension has a folder of its own. When the moment can't be saved, the log gets an `updates`
   event `install_moment_unsaved`. [What the file holds](report-format.md#install-moment).
 

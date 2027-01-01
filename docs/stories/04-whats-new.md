@@ -854,7 +854,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** Told late
 - **Given:** the app learns today of a workout that ended yesterday
-- **Then:** the build still waits
+- **Then:** the build still waits, and so does a later choice I made today (story 110)
 
 - **Scenario:** A day without a workout
 - **Then:** nothing is installed by itself that day, however long the build has waited; the banner still offers it
