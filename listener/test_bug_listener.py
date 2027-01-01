@@ -2321,6 +2321,45 @@ def test_an_event_nobody_takes_never_stops_the_filing_and_is_sent_later(taker):
     assert status["unsent"] == 0 and status["ok"]
 
 
+def test_a_taker_that_prints_invalid_utf8_still_takes_the_event_once(taker):
+    cfg, root, folder = taker
+    with (folder / "take").open("a") as program:
+        program.write("printf '\\377'\nprintf '\\376' >&2\n")
+    rec = new_report(root)
+    result = bl.poll(cfg, False)
+    assert result["filed"] == 1 and result["errors"] == result["unsent"] == 0
+    health = bl.read_status()
+    assert health["last_error"] is None and health["last_successful_poll"] == health["last_poll_completed"]
+    bl.poll(cfg, False)
+    assert [rec["note"] in text for _, text in taken(folder)] == [True]
+
+
+def test_turning_events_off_keeps_only_the_events_already_waiting(taker, monkeypatch):
+    cfg, root, folder = taker
+    (folder / "down").touch()
+    first = new_report(root, note="waiting")
+    assert bl.poll(cfg, False)["unsent"] == 1
+    (folder / "down").unlink()
+    disabled = {key: value for key, value in cfg.items() if key != "event_command"}
+    before = bl.SEEN.read_bytes()
+    with monkeypatch.context() as dry:
+        dry.setattr(bl, "DRY", True)
+        bl.poll(disabled, False)
+    assert bl.SEEN.read_bytes() == before
+    second = new_report(root, note="while off")
+    assert bl.poll(disabled, False)["filed"] == 1
+    assert not taken(folder) and len(json.loads(bl.SEEN.read_text())["_events"]["queue"]) == 1
+    new_report(root, note="still off")
+    resumed = bl.dt.datetime.now(bl.dt.timezone.utc) + bl.dt.timedelta(minutes=5)
+    monkeypatch.setattr(bl, "now", resumed.isoformat)
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert [first["note"] in text for _, text in taken(folder)] == [True]
+    third = new_report(root, note="back on")
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert [third["note"] in text for _, text in taken(folder)] == [False, True]
+    assert second["id"] in [line["key"] for line in inbox()]
+
+
 def test_a_refused_event_does_not_hold_up_the_others(taker):
     cfg, root, folder = taker
     (folder / "refused").write_text("the one it refuses\n")
@@ -2451,6 +2490,27 @@ def test_crashes_count_as_one_fault_only_when_the_same_place_failed(listener_sta
         faults.append(bl.faults_of({"id": text, "files": [name], "context": {"diagnostic_kind": kind}}, listener_state))
     assert (faults[0] == faults[1]) is same
     assert not any("unreadable" in fault for fault in faults[0] | faults[1])
+
+
+def test_a_late_metrickit_payload_is_filed_without_sending_the_crash_again(taker, monkeypatch):
+    cfg, root, folder = taker
+    crashes = root / "crashes"
+    crashes.mkdir()
+    at = int(bl.time.time()) + 60
+    (crashes / f"signal-{at}.txt").write_text("signal 5\n" + HANDLER + INK)
+    assert bl.poll(cfg, False)["filed"] == 1
+    stamp = bl.dt.datetime.fromtimestamp(at, bl.dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    (crashes / f"{stamp}.json").write_text(
+        metrickit("crash", "PencilKit+3343824", "Cards.debug.dylib+7335028", exceptionType=6, signal=5))
+
+    class Sunday(bl.dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return super().now(tz) + bl.dt.timedelta(days=2)
+
+    monkeypatch.setattr(bl.dt, "datetime", Sunday)
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert len(inbox()) == 2 and len(taken(folder)) == 1
 
 
 def test_a_crash_is_sent_once_although_ios_hands_it_over_twice(taker):

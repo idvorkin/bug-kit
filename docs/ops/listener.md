@@ -102,25 +102,28 @@ to its standard input as plain text:
 - the issue's address, or the bead and its repo;
 - where the screenshot is, with the Mac's name. A crash names its diagnostic file instead.
 
-Exit code 0 means the event was taken. After anything else, or 60 seconds, the listener keeps the event in `seen.json`
+Exit code 0 means the event was taken, even if the listener can't read the program's output. After any other exit code
+or 60 seconds, the listener keeps the event in `seen.json`
 (`_events.queue`) and tries again at later polls, also after a restart. A poll stops at the first event that is not taken,
 and the next one starts with the events tried least, so one refused event does not hold up the others. An event not taken
 never stops or delays the filing and is not a poll error; `status` counts it in `unsent` and is not `ok` until it is gone.
 The id comes from the app and the report, so it is the same each time: a taker that records an id once gets no doubles even
 after a timeout.
 
-Reports made before the first poll with `event_command` are filed as usual and not sent. A report somebody else filed is
+Reports made before the first poll with `event_command` are filed as usual and not sent. The same cutoff applies each
+time the listener starts sending again. A report somebody else filed is
 not sent either, just as it gets no inbox line. Weekly usage and the line that [completes](#what-one-poll-does) a report are
 not reports.
 
 A report that no person wrote (a crash, a hang, or a report the app saved itself) starts with "Automatic", and the same fault
 is sent at most once in 24 hours; all of them are still filed. A fault is the app plus the report's `reason`, or for a crash
 its signal or exception and the first three frames that are not system plumbing. iOS hands one crash over twice, as BugKit's
-own file and as a MetricKit payload with the same second in its name, and only the first is sent. Two different faults that
-fail in the same three places count as one.
+own file and as a MetricKit payload with the same second in its name. The listener remembers that second for 30 days
+after the first report, so only the first is sent even if the other arrives days later. Two different faults that fail
+in the same three places count as one.
 
-Keep keys out of the command: every program on the Mac can read another's arguments. Without `event_command` nothing is sent,
-and events already kept wait for the next poll that has one.
+Keep keys out of the command: every program on the Mac can read another's arguments. A poll without `event_command`
+files reports without queuing events. Events already kept wait for the next poll with a command.
 
 ### What one poll does
 

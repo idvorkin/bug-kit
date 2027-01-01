@@ -84,7 +84,7 @@ def log(event: str, **fields: Any) -> None:
 
 def run(cmd: list[str], timeout: int = 120, cwd: Optional[Path] = None, stdin: Optional[str] = None) -> tuple[int, str, str]:
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd, input=stdin)
+        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, cwd=cwd, input=stdin)
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         return 124, "", f"timed out after {timeout} s"
@@ -956,8 +956,8 @@ def queue_event(seen: dict, a: dict, rec: dict, dev: dict, local: Path, key: str
     """Keeps the report's event in `seen` for `send_events`, and returns the receipt's `event` field: set once the
     report's event was decided on, so a hand-over that is tried again queues nothing. Save `seen` before the inbox line
     is written: that line alone makes the report count as delivered after a restart."""
-    events = seen.get("_events")
-    if events is None:
+    events = seen.get("_events", {})
+    if "since" not in events:
         return {}
     if prior and prior.get("event"):
         return {"event": True}
@@ -965,14 +965,24 @@ def queue_event(seen: dict, a: dict, rec: dict, dev: dict, local: Path, key: str
     if made and made < parse_time(events["since"]):
         skipped = "made before events were set up"
     elif is_auto(rec) or rec.get("kind") == "crash":
-        started = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=FAULT_HOURS)
+        current = dt.datetime.now(dt.timezone.utc)
+        started = current - dt.timedelta(hours=FAULT_HOURS)
         sent = events["faults"] = {fault: at for fault, at in events["faults"].items() if parse_time(at) > started}
+        retained = current - dt.timedelta(days=LOG_RETENTION_DAYS)
+        crashes = events["crashes"] = {stamp: at for stamp, at in events.get("crashes", {}).items()
+                                       if parse_time(at) > retained}
         faults = {f"{a['bundle']} {fault}" for fault in faults_of(rec, local)}
         # iOS hands one crash over twice: BugKit's own file, and a MetricKit payload stamped with the same second.
         crash = f"{a['bundle']} {dev['id']} {rec['reported_at']}" if rec.get("kind") == "crash" else None
-        if len([fault for fault in faults if fault not in sent]) <= (crash in sent):
+        fresh = faults.difference(sent)
+        if not fresh:
             skipped = f"this fault was sent in the last {FAULT_HOURS} hours"
-        sent.update({fault: now() for fault in (*faults, crash) if fault and fault not in sent})
+        elif crash in crashes and len(fresh) == 1:
+            skipped = "this crash was already reported"
+        at = now()
+        sent.update({fault: at for fault in fresh})
+        if crash:
+            crashes.setdefault(crash, at)
     if skipped:
         log("event_skipped", key=key, app=a["name"], device=dev["dir"], reason=skipped)
     else:
@@ -1651,8 +1661,13 @@ def poll(cfg: dict, backfill: bool) -> dict:
                "completed": 0, "skipped": 0, "baselined": 0, "errors": 0}
     try:
         seen = load_seen()
-        if cfg.get("event_command") and "_events" not in seen:
-            seen["_events"] = {"since": now(), "queue": {}, "faults": {}}
+        events = seen.get("_events", {})
+        if cfg.get("event_command") and "since" not in events:
+            events = seen.setdefault("_events", {"queue": {}, "faults": {}})
+            events["since"] = now()
+            save_seen(seen)
+        elif not cfg.get("event_command") and "since" in events:
+            del events["since"]
             save_seen(seen)
         filer = Filer()
         health["devices"] = []

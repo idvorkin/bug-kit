@@ -623,11 +623,18 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Scenario:** The app reports by itself
 - **Given:** a crash, a hang or a report the app saved without a person
 - **Then:** its event says it is automatic, and the same fault is sent at most once in 24 hours; each one is still filed,
-  and a crash that iOS hands over twice is sent once.
+  and a crash that iOS hands over twice is sent once. The listener remembers the crash for 30 days so a late
+  MetricKit payload still counts as the same crash.
 
 - **Scenario:** Old reports
-- **Given:** a report made before `event_command` was set
+- **Given:** a report made before the first poll with `event_command`
 - **Then:** it is filed as usual and not sent.
+
+- **Scenario:** Sending is turned off and back on
+- **Given:** an event is waiting for the program to take it
+- **When:** the listener polls without `event_command` and later polls with it again
+- **Then:** the waiting event is sent. Reports made while sending was off are filed without events. New reports
+  made after the first poll with the command again are sent as usual.
 
 ---
 
