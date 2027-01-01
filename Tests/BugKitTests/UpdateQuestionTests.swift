@@ -105,6 +105,22 @@
     }
   }
 
+  @MainActor private final class ScreenFrame: NSObject {
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func drawn() async {
+      let link = CADisplayLink(target: self, selector: #selector(tick))
+      link.add(to: .main, forMode: .common)
+      await withCheckedContinuation { waiting = $0 }
+      link.invalidate()
+    }
+
+    @objc private func tick() {
+      waiting?.resume()
+      waiting = nil
+    }
+  }
+
   // One at a time: they share the app's defaults, its busy marks and its opening, as the app itself does.
   @MainActor @Suite(.serialized) struct UpdateQuestionTests {
     // Found on a simulator: only a change of phase set the opening, and none comes for an app already in front.
@@ -130,6 +146,8 @@
         asksOnOpen: false, caution: BugKitInstallCaution("The watch app is gone for some minutes.", later: "Later"),
         page: "Workout")
       defer { app.close() }
+      // A banner that comes before the page's first frame leaves no gap with any layout, so it would prove nothing.
+      await ScreenFrame().drawn()
       #expect(try await app.settles { app.gapBelowBar.map { abs($0) < 1 } ?? false })
       app.offerBuild()
       #expect(try await app.settles { (app.barOffset ?? 0) > 88 })
