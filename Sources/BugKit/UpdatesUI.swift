@@ -87,55 +87,61 @@
       }
     }
 
+    // No identifier on a Section: it would take the place of those of the rows inside it, Install's too.
     @ViewBuilder private func statusSections(_ status: BugKitUpdateStatus, index: CockpitBuildIndex) -> some View {
       switch status {
       case .upToDate(let listing):
         Section {
           Label("Up to date", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            .accessibilityIdentifier("bugkit-updates-up-to-date")
           Text(BugKitUpdatesPage.upToDateLine(listing, running: running, index: index))
             .font(.caption).foregroundStyle(.secondary)
         }
-        .accessibilityIdentifier("bugkit-updates-up-to-date")
       case .behind(let newer):
         Section {
           Label(
             newer.count == 1 ? "A newer build is on the Cockpit" : "\(newer.count) newer builds are on the Cockpit",
-            systemImage: "arrow.down.circle")
+            systemImage: "arrow.down.circle"
+          )
+          .accessibilityIdentifier("bugkit-updates-behind")
           Text("The Cockpit keeps one build a day for a week, so this counts kept builds, not commits.")
             .font(.caption).foregroundStyle(.secondary)
           installNewest(newer, index: index)
         }
-        .accessibilityIdentifier("bugkit-updates-behind")
         buildList(newer, title: "Newer builds")
       case .notListed(let builds):
         Section {
-          if BugKitUpdates.isBranchBuild(running: running, index: index) {
-            Text("This is a branch build. Updates offers main's builds only.")
-          } else {
-            Text(
-              "This build isn't one of main's builds on the Cockpit (a local or branch build, or older than its page keeps)."
-            )
+          Group {
+            if BugKitUpdates.isBranchBuild(running: running, index: index) {
+              Text("This is a branch build. Updates offers main's builds only.")
+            } else {
+              Text(
+                "This build isn't one of main's builds on the Cockpit (a local or branch build, or older than its page keeps)."
+              )
+            }
           }
+          .accessibilityIdentifier("bugkit-updates-not-listed")
           installNewest(builds, index: index)
         }
-        .accessibilityIdentifier("bugkit-updates-not-listed")
         buildList(builds, title: "Builds on the Cockpit")
       case .cantCompare(let builds):
         Section {
           Text("This build names no commit, so Updates can't tell which builds are newer.")
+            .accessibilityIdentifier("bugkit-updates-cant-compare")
           installNewest(builds, index: index)
         }
-        .accessibilityIdentifier("bugkit-updates-cant-compare")
         buildList(builds, title: "Builds on the Cockpit")
       case .noBuilds:
         Section {
-          if BugKitUpdates.onlyBranchBuilds(running: running, index: index) {
-            Text("The Cockpit has only branch builds of this app; Updates offers main's builds only.")
-          } else {
-            Text("The Cockpit has no builds of this app.")
+          Group {
+            if BugKitUpdates.onlyBranchBuilds(running: running, index: index) {
+              Text("The Cockpit has only branch builds of this app; Updates offers main's builds only.")
+            } else {
+              Text("The Cockpit has no builds of this app.")
+            }
           }
+          .accessibilityIdentifier("bugkit-updates-no-builds")
         }
-        .accessibilityIdentifier("bugkit-updates-no-builds")
       }
     }
 

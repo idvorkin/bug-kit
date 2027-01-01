@@ -308,6 +308,19 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
   }
 }
 
+@MainActor @Test func whatTheBuildPageReadsIsWhatTheRowAndTheBannerName() async {
+  let server = Server([old, mid])
+  let check = monitor(server, running: running("aaaa1111", number: "100"), defaults: defaults(), clock: Clock())
+  await check.checkIfDue(.launch)
+  #expect(check.newest?.name == mid.name)
+  // Within the 30 minutes, so only the page reads the list again.
+  check.remember(CockpitBuildIndex(builds: [old, mid, new]))
+  #expect(check.newest?.name == new.name)
+  #expect(check.banner?.name == new.name)
+  check.remember(CockpitBuildIndex(builds: [old]))
+  #expect(check.newest == nil)
+}
+
 @Test func aBuildAheadOfTheCockpitStillInstallsTheFirstListedBuild() {
   #expect(pageNewest(running("dddd4444", number: "200"), [old, mid, new]) == new.name)
 }

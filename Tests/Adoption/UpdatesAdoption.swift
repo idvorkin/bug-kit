@@ -89,6 +89,40 @@ import Foundation
   }
 #endif
 
+#if os(iOS) && !targetEnvironment(macCatalyst)
+  /// One Build entry: the row, the banner and the page from one value.
+  struct RootWithOneBuildEntry: View {
+    let build: BugKitBuildEntry
+
+    init(log: SessionLog) {
+      build = BugKitBuildEntry(
+        rows: [BugKitAboutRow(title: "Model", value: "small")],
+        licences: [BugKitLicence(name: "Some library", text: "MIT License …")], logger: log.logger)
+    }
+
+    var body: some View {
+      NavigationStack {
+        List { BugKitBuildLink(build) }
+      }
+      .bugKitUpdates(build)
+    }
+  }
+
+  /// The same with a Cockpit address of the app's own, this build's list as the app shows it, and a page opened by hand.
+  struct SheetWithTheBuildPage: View {
+    let cockpit: URL?
+    let feed: WhatsNewFeed?
+    let log: SessionLog
+
+    var body: some View {
+      NavigationStack {
+        BugKitBuildView(
+          BugKitBuildEntry(cockpit: cockpit, whatsNew: feed, caution: watchCaution, logger: log.logger))
+      }
+    }
+  }
+#endif
+
 /// What the person waited for is over; any thread, also in the background.
 func workoutFinished(log: SessionLog) { BugKitUpdates.endInstallWait(logger: log.logger) }
 

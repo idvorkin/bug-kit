@@ -11,6 +11,8 @@ import Foundation
 /// What started a check, for the log.
 public enum BugKitUpdateTrigger: String, Sendable {
   case launch, foreground, background
+  /// The app's Build row came on screen.
+  case entry
 }
 
 extension BugKitUpdates {
@@ -214,16 +216,11 @@ public final class BugKitUpdateMonitor {
     ]
     switch outcome {
     case .success(let index):
-      defaults.set(now(), forKey: Self.confirmedKey)
+      let found = store(index)
       fields.merge(Self.fields(BugKitUpdates.status(running: running, index: index)), uniquingKeysWith: { $1 })
-      if let found = BugKitUpdates.offer(running: running, index: index),
-        let data = try? JSONEncoder().encode(found)
-      {
-        defaults.set(data, forKey: Self.offerKey)
+      if let found {
         fields["offer"] = .string(found.name)
         fields["dismissed"] = .bool(isDismissed(found))
-      } else {
-        defaults.removeObject(forKey: Self.offerKey)
       }
     case .failure(let failure):
       // The copyable error Updates shows, in the session log: a background check never shows one on screen.
@@ -237,6 +234,23 @@ public final class BugKitUpdateMonitor {
     logger?("updates", fields)
     NotificationCenter.default.post(name: Self.changed, object: nil)
     return offer
+  }
+
+  /// The Build page read the list itself, so the row and the banner name what it found too.
+  func remember(_ index: CockpitBuildIndex) {
+    store(index)
+    NotificationCenter.default.post(name: Self.changed, object: nil)
+  }
+
+  @discardableResult private func store(_ index: CockpitBuildIndex) -> CockpitBuild? {
+    defaults.set(now(), forKey: Self.confirmedKey)
+    guard let found = BugKitUpdates.offer(running: running, index: index), let data = try? JSONEncoder().encode(found)
+    else {
+      defaults.removeObject(forKey: Self.offerKey)
+      return nil
+    }
+    defaults.set(data, forKey: Self.offerKey)
+    return found
   }
 
   /// Close the banner for this build only; a later build shows again.

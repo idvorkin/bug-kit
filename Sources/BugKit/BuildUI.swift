@@ -1,0 +1,273 @@
+//  The Build entry's SwiftUI side (story 035): the row "Build 412 · 415 is ready" and the page it opens. What's new and
+//  Details are for every platform that folds; the row and the page are for iPhone and iPad, where iOS installs over the
+//  air.
+
+#if canImport(SwiftUI) && !os(watchOS)
+  import SwiftUI
+
+  struct BugKitBuildNewsSection: View {
+    let page: BugKitBuildPage
+    let entry: BugKitBuildEntry
+
+    private var logger: BugLogger { entry.logger ?? { _, _ in } }
+    /// "Fixed in this build" is true only of this build's own changes.
+    private var reports: [BugReport] { page.news.newer == nil ? entry.reports : [] }
+
+    var body: some View {
+      let news = page.news
+      Section(news.newer == nil ? "What's new in this build" : "What's new since this build") {
+        if news.notes.isEmpty, news.items.isEmpty {
+          Text("No changes listed.").foregroundStyle(.secondary)
+        }
+        WhatsNewRows(notes: news.notes, rows: WhatsNewChange.rows(news.items), reports: reports, logger: logger)
+        if let month = news.month {
+          NavigationLink("Everything new this month") {
+            WhatsNewView(feed: month, reports: reports, logger: logger, from: "build")
+          }
+          .accessibilityIdentifier("bugkit-build-whats-new-all")
+        }
+      }
+    }
+  }
+
+  /// Closed until tapped. `keptBuild` shows a build the Cockpit still has, with what installs it.
+  struct BugKitBuildDetailsSection<KeptBuild: View>: View {
+    let page: BugKitBuildPage
+    @ViewBuilder let keptBuild: (CockpitBuild) -> KeptBuild
+
+    var body: some View {
+      Section {
+        DisclosureGroup {
+          ForEach(page.details.indices, id: \.self) { detail(page.details[$0]) }
+        } label: {
+          Text("Details").accessibilityIdentifier("bugkit-build-details")
+        }
+      }
+    }
+
+    @ViewBuilder private func detail(_ detail: BugKitBuildPage.Detail) -> some View {
+      switch detail {
+      case .version(let version): LabeledContent("Version", value: version)
+      case .built(let date):
+        LabeledContent("Built") { Text(date, format: .dateTime.year().month().day().hour().minute()) }
+      case .commit(let commit?, let url?): LabeledContent("Commit") { Link(commit, destination: url) }
+      case .commit(let commit, _): LabeledContent("Commit", value: commit ?? "Unknown")
+      case .localChanges:
+        Text("Includes changes that are in no commit.").font(.caption).foregroundStyle(.secondary)
+      case .repository(let url): Link("Repository on GitHub", destination: url)
+      case .app(let row): LabeledContent(row.title, value: row.value)
+      case .build(let build): keptBuild(build)
+      case .licence(let licence):
+        NavigationLink(licence.name) {
+          ScrollView {
+            Text(licence.text).font(.footnote).textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading).padding()
+          }
+          .navigationTitle(licence.name)
+        }
+      }
+    }
+  }
+#endif
+
+#if canImport(UIKit) && os(iOS) && !targetEnvironment(macCatalyst)
+  /// The app's one Build row, inside a `NavigationStack`: "Build 412", or "Build 412 · 415 is ready" in the app's tint,
+  /// also after the banner was closed. It takes the place of `BugKitAboutLink`, `BugKitUpdatesLink` and a What's new row.
+  public struct BugKitBuildLink: View {
+    private let entry: BugKitBuildEntry
+    @State private var newest: CockpitBuild?
+
+    public init(_ entry: BugKitBuildEntry) { self.entry = entry }
+
+    private var monitor: BugKitUpdateMonitor {
+      BugKitUpdateMonitor(cockpit: entry.cockpit, running: entry.running, logger: entry.logger)
+    }
+
+    public var body: some View {
+      NavigationLink {
+        BugKitBuildView(entry)
+      } label: {
+        Label {
+          Text(verbatim: BugKitUpdates.entryLine(running: entry.running, newest: newest))
+            .foregroundStyle(newest == nil ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
+        } icon: {
+          Image(systemName: newest == nil ? "info.circle" : "arrow.down.app.fill")
+        }
+      }
+      .accessibilityIdentifier("bugkit-build-link")
+      .onAppear { newest = monitor.newest }
+      .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { _ in
+        newest = monitor.newest
+      }
+      .task(id: entry.cockpit) {
+        newest = monitor.newest
+        await monitor.checkIfDue(.entry)
+      }
+    }
+  }
+
+  /// "Build 412": a newer build with Install first, then what's new, then the details, closed. Inside a
+  /// `NavigationStack`; `BugKitBuildLink` and the banner open it.
+  public struct BugKitBuildView: View {
+    private let entry: BugKitBuildEntry
+    private let load: @Sendable (URL) async throws -> Data
+    @Environment(\.openURL) private var openURL
+    @State private var fetched: Result<CockpitBuildIndex, BugKitUpdatesFailure>?
+    @State private var remembered: CockpitBuild?
+    @StateObject private var installs = BugKitInstallTracker()
+    /// The build whose Install was tapped last, so a problem stands beside that button.
+    @State private var asked: CockpitBuild?
+    /// Why no build may be installed now (story 103); nil when nothing is busy.
+    @State private var waitLine: String?
+
+    public init(
+      _ entry: BugKitBuildEntry, load: @escaping @Sendable (URL) async throws -> Data = BugKitUpdates.urlSessionLoad
+    ) {
+      self.entry = entry; self.load = load
+    }
+
+    private var monitor: BugKitUpdateMonitor {
+      BugKitUpdateMonitor(cockpit: entry.cockpit, running: entry.running, logger: entry.logger)
+    }
+
+    public var body: some View {
+      let page = BugKitBuildPage(entry, remembered: remembered, fetched: fetched)
+      List {
+        ForEach(page.parts, id: \.self) { part in
+          switch part {
+          // No identifier on a Section: it would take the place of those of the rows inside it, Install's too.
+          case .status: Section { status(page) }
+          case .whatsNew: BugKitBuildNewsSection(page: page, entry: entry)
+          case .details: BugKitBuildDetailsSection(page: page) { keptBuild($0) }
+          }
+        }
+      }
+      .navigationTitle(Text(verbatim: page.title))
+      .accessibilityIdentifier("bugkit-build")
+      .refreshable { await refresh() }
+      .onAppear {
+        remembered = monitor.newest
+        waitLine = BugKitBusy.shared.waitLine
+      }
+      .task(id: entry.cockpit) { await refresh() }
+      .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in
+        waitLine = BugKitBusy.shared.waitLine
+      }
+    }
+
+    @ViewBuilder private func status(_ page: BugKitBuildPage) -> some View {
+      switch page.status {
+      case .checking:
+        HStack {
+          ProgressView(); Text("Checking the Cockpit…")
+        }
+      case .ready(let build):
+        ViewThatFits(in: .horizontal) {
+          HStack {
+            readyLabel(build).lineLimit(1)
+            Spacer()
+            installButton(build, id: "bugkit-updates-install-newest").buttonStyle(.borderedProminent)
+          }
+          VStack(alignment: .leading, spacing: 8) {
+            readyLabel(build)
+            installButton(build, id: "bugkit-updates-install-newest").buttonStyle(.borderedProminent)
+          }
+        }
+        if let caution = entry.caution {
+          Text(caution.sentence).accessibilityIdentifier("bugkit-build-caution")
+        }
+        if let waitLine { Text(waitLine).accessibilityIdentifier("bugkit-updates-waits") }
+      case .upToDate(let listing):
+        VStack(alignment: .leading, spacing: 4) {
+          Label("Up to date", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+          if case .success(let index)? = fetched {
+            Text(BugKitUpdatesPage.upToDateLine(listing, running: entry.running, index: index))
+              .font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("bugkit-updates-up-to-date")
+      case .branchBuild: Text("This is a branch build. Only main's builds are offered here.")
+      case .cantTell: Text("This build can't be compared with the Cockpit's builds. They are under Details.")
+      case .noBuilds(onlyBranches: true):
+        Text("The Cockpit has only branch builds of this app. Only main's builds are offered here.")
+      case .noBuilds(onlyBranches: false): Text("The Cockpit has no builds of this app.")
+      case .unreachable(let failure):
+        BugProblemView(problem: failure.problem(build: entry.running.buildLine), logger: entry.logger)
+        Button("Retry") { Task { await refresh() } }.accessibilityIdentifier("bugkit-build-retry")
+      }
+      if installs.problem != nil, asked.map({ !page.details.contains(.build($0)) }) ?? true { installProblem }
+    }
+
+    private func readyLabel(_ build: CockpitBuild) -> some View {
+      Label {
+        Text(verbatim: BugKitUpdates.readyLine(build))
+      } icon: {
+        Image(systemName: "arrow.down.app.fill").foregroundStyle(.tint)
+      }
+      .font(.headline)
+      .accessibilityIdentifier("bugkit-build-ready")
+    }
+
+    private var installProblem: some View {
+      BugKitInstallProblemView(tracker: installs, logger: entry.logger, waits: waitLine != nil) {
+        entry.logger?("ui", $0)
+      }
+    }
+
+    private func keptBuild(_ build: CockpitBuild) -> some View {
+      VStack(alignment: .leading, spacing: 4) {
+        HStack {
+          VStack(alignment: .leading, spacing: 1) {
+            Text(verbatim: BugKitUpdates.label(build))
+            if let date = build.builtDate {
+              Text(date, format: .dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(.secondary)
+            }
+          }
+          Spacer()
+          if build.installURL != nil {
+            installButton(build, id: "bugkit-updates-install-\(build.name)").buttonStyle(.borderless)
+          }
+        }
+        if build.installURL != nil {
+          if let caution = entry.caution { Text(caution.sentence).font(.caption).foregroundStyle(.secondary) }
+          if let waitLine { Text(waitLine).font(.caption).foregroundStyle(.secondary) }
+        }
+        if installs.problem != nil, asked == build { installProblem }
+      }
+    }
+
+    private func installButton(_ build: CockpitBuild, id: String) -> some View {
+      Button("Install") {
+        entry.logger?("ui", ["action": .string("install_update"), "build": .string(build.name)])
+        monitor.markAsked(build)
+        asked = build
+        installs.install(build, cockpit: entry.cockpit, running: entry.running, openURL: openURL) {
+          entry.logger?("ui", $0)
+        }
+      }
+      .disabled(waitLine != nil)
+      .accessibilityLabel(Text(verbatim: "Install \(BugKitUpdates.label(build))"))
+      .accessibilityIdentifier(id)
+    }
+
+    private func refresh() async {
+      guard entry.offersUpdates else { return }
+      let answer = await BugKitUpdates.fetchIndex(cockpit: entry.cockpit, running: entry.running, load: load)
+      guard !Task.isCancelled else { return }
+      fetched = answer
+      var fields: [String: JSONValue] = ["action": .string("check_updates")]
+      switch answer {
+      case .success(let index):
+        monitor.remember(index)
+        fields.merge(
+          BugKitUpdateMonitor.fields(BugKitUpdates.status(running: entry.running, index: index)),
+          uniquingKeysWith: { $1 })
+      case .failure(let failure):
+        fields["status"] = .string("unreachable"); fields["reason"] = .string(failure.reason)
+      }
+      remembered = monitor.newest
+      entry.logger?("ui", fields)
+    }
+  }
+#endif

@@ -1071,6 +1071,47 @@ cover the save. A real watch entry reaching an issue on the Mac still needs Igor
 app's old watch reporter until it passes.
 
 
+## One Build entry on iPhone and iPad
+
+Story 035. One row, one page and the banner from one value, in place of `BugKitAboutLink`, `BugKitUpdatesLink` and a
+What's new row. The row says "Build 412", or "Build 412 · 415 is ready" in the app's tint, also after the banner was
+closed.
+
+```swift
+let build = BugKitBuildEntry(
+  rows: [BugKitAboutRow(title: "Model", value: modelName)],
+  licences: [BugKitLicence(name: "Some library", text: licenceText)], logger: log.logger)
+
+List { BugKitBuildLink(build) }        // in Settings, or wherever the app has its one entry, in a NavigationStack
+ContentView().bugKitUpdates(build)     // the banner; its What's new opens the same page
+```
+
+The page is titled "Build 412" and has, in order:
+1. "Build 415 is ready" with *Install*, the app's caution, what an install waits for and any install problem. With nothing
+   newer "Up to date"; when the Cockpit can't be read the copyable error with Retry, and the rest of the page still shows.
+2. What's new: all that was added since this build, or with nothing newer this build's latest day. *Everything new this
+   month* opens the full list.
+3. *Details*, closed: version, built date, commit, repository, `rows`, the other builds the Cockpit keeps with their
+   Install, and `licences`.
+
+The row and the page follow the **Newer** rule of [the automatic check](#the-automatic-check-a-banner-when-a-newer-build-is-served).
+The row checks the Cockpit when it appears, within the same 30 minutes, and what the page reads is what the row and the
+banner name from then on.
+
+- **The Cockpit** comes from the Info.plist key `BugKitCockpitURL` ([Updates](#updates) has the setup). Without it the page
+  leaves out its first part. An app whose address is a runtime setting passes `cockpit:`; nil then shows the error.
+- **`whatsNew:`** is this build's own list, `whats-new.json` unless given. **`reports:`** are the device's own, so a change
+  that fixed one says so. **`caution:`** is [the app's caution](#say-something-before-an-install); the banner says it too.
+- **Commit, repository and built date** come from the Info.plist keys under [About](#about--version-in-settings).
+- `BugKitBuildView(build)` is the page alone, for an app that opens it from a button. Give it a `NavigationStack`.
+- `BugKitBuildLink` and `BugKitBuildView` are for iOS only, not Mac Catalyst. `BugKitBuildEntry` and `.bugKitUpdates(_:)`
+  compile everywhere.
+
+For UI tests: the row is `bugkit-build-link`, the newest build's Install `bugkit-updates-install-newest`, another kept
+build's `bugkit-updates-install-<name>`, and the folded row `bugkit-build-details`.
+
+Host tests: `BuildEntryTests`; on a simulator `BuildPageLookupTests` (`scripts/test-ios-diagnostics.sh`).
+
 ## About / version in Settings
 
 Requires BugKit 0.3.3 or later (pin up to the next minor from 0.4.13, as in [CloudKit adoption](#each-apps-agent)). Place `BugKitAboutLink()`
@@ -1078,7 +1119,7 @@ in a Settings `List` or `Form` inside the app's `NavigationStack`. It opens the
 shared `BugKitAboutView`: app name, version (build), short commit linked to GitHub, and repository link.
 The same view supports iOS, macOS and watchOS. For a custom navigation label or a sheet, present
 `BugKitAboutView()` directly; give a Mac sheet/window its usual size. On iOS, you can also
-[combine About and Updates](#updates) in one Settings row.
+use [one Build entry](#one-build-entry-on-iphone-and-ipad) in its place.
 
 The metadata comes from the **built app's Info.plist**, not the BugKit package or runtime git. Reuse
 `BugKitCommit` from report setup above, and add `BugKitRepositoryURL` containing the app's HTTPS GitHub
@@ -1086,7 +1127,7 @@ repository URL. The name uses `CFBundleDisplayName`, falling back to `CFBundleNa
 use `CFBundleShortVersionString` and `CFBundleVersion`. Missing values display “Unknown”; missing or
 invalid links stay unavailable. `scripts/stamp-build-number.sh` also writes `BugKitBuilt`, the time of the build, which
 `BugKitAboutInfo.built` reads; an app that doesn't run that script sets the key itself (ISO 8601, such as
-`2026-12-31T18:20:05Z`). No screen shows it yet. A short existing commit is supported; a full SHA makes the commit link
+`2026-12-31T18:20:05Z`). The Build page shows it. A short existing commit is supported; a full SHA makes the commit link
 unambiguous. Dirty builds show `-dirty` and explicitly link only the base commit.
 
 For a generated Info.plist, add these settings to the app target's xcconfig (the empty `$()` keeps the
@@ -1215,8 +1256,9 @@ hides that build (by commit) for good; a later build shows again.
   Without whole numbers, only a build listed before this one's commit. This is why every target should stamp its build
   number (`scripts/stamp-build-number.sh`).
 - **Remembered** after the banner is closed: `BugKitUpdateMonitor.newest` still names the build until it is installed,
-  and `BugKitUpdates.entryLine(running:newest:)` puts it in words, "Build 412 · 415 is ready". Nothing shows them yet.
-- **Logged** as `updates` events: `auto_check` with `trigger` (launch, foreground, background), `status`
+  and `BugKitUpdates.entryLine(running:newest:)` puts it in words, "Build 412 · 415 is ready", as
+  `BugKitBuildLink` does.
+- **Logged** as `updates` events: `auto_check` with `trigger` (launch, foreground, background, entry for the Build row), `status`
   (`up_to_date`, `behind` and `behind: N`, `not_listed`, `cant_compare`, `no_builds`, `unreachable`) and `offer`;
   a failure carries `error: "Can't reach the Cockpit"`, `context`, `reason` and `url` (the copyable error Updates
   shows when opened), and puts nothing on screen. `show_update`, `open_whats_new`, `install_update` and

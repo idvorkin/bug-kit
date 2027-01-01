@@ -338,7 +338,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - Lists main's builds only, ordered by build number (bug-e2b): see story 036's "Only main's builds".
   - Still to do: a device check (one app behind, one up to date) once an app adopts it.
   - About merged into the page, opt-in: `BugKitUpdatesPage` (its title, order and row) verified on the host by `UpdatesWithAboutTests`; the page and its row looked at in the simulator (behind, offline, with and without About), the banner by typecheck.
-  - The facts for one Build entry per app (no screen uses them yet): one rule for which build is newer, the newest build remembered after the banner is closed, the entry's words, and the built date. Host: `UpdateMonitorTests` (`closingTheBannerKeepsTheRowSaying415IsReady`, `rowBannerAndPageNameTheSameBuild`), `BugKitAboutTests`, `test_release_scripts.py`.
+  - The facts for one Build entry per app: one rule for which build is newer, the newest build remembered after the banner is closed, the entry's words, and the built date. Host: `UpdateMonitorTests` (`closingTheBannerKeepsTheRowSaying415IsReady`, `rowBannerAndPageNameTheSameBuild`), `BugKitAboutTests`, `test_release_scripts.py`.
+  - One Build entry on iPhone and iPad: `BugKitBuildEntry`, `BugKitBuildLink`, `BugKitBuildView` and `.bugKitUpdates(_:)`. Order, folding and words on the host: `BuildEntryTests`. The pages on a simulator: to do.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -384,6 +385,25 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - an app that names no Cockpit by its setting still has a row that opens About alone;
   - an app that gives no About keeps *Updates* as it was
 
+- **Scenario:** One Build entry on iPhone and iPad
+- **Given:** an app that shows BugKit's one Build entry in place of About, Updates and What's new
+- **When:** I look at its row
+- **Then:** it says "Build 412", or "Build 412 · 415 is ready" in the app's tint while a newer build waits, also after I closed the banner
+- **And when:** I open it, or the banner's *What's new*
+- **Then:** the page is "Build 412" and has, in order:
+  - "Build 415 is ready" with Install, and beside it the app's caution, what an install waits for and any install problem; with nothing newer "Up to date";
+  - what's new: all that was added since my build; with nothing newer my build's latest day; "Everything new this month" opens the full list;
+  - Details, closed until I tap it: version, built date, commit, repository, the app's own rows, the other builds the Cockpit keeps with their Install, and licences
+- **And given:** the Cockpit can't be reached
+- **Then:** the first part is the copyable error with Retry, and the rest of the page still shows
+- **And given:** the app names no Cockpit by its setting
+- **Then:** the page has what's new and Details only
+
+- **Scenario:** The row, the banner and the page name the same build
+- **Given:** the row says 415 is ready
+- **When:** I open the page and the Cockpit has 416 by then
+- **Then:** the page offers 416, and so do the row and the banner from then on
+
 - **Scenario:** Only branch builds, or this is one (bug-0fb)
 - **Given:** the Cockpit lists builds of this app but none of main's, or this build is one it lists as a branch's
 - **When:** I open Updates
@@ -415,7 +435,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** A newer build is offered
 - **Given:** an app that names its Cockpit, and the Cockpit lists a build of this app's bundle id with a higher build number than this one
 - **When:** the app launches, or comes back to the foreground
-- **Then:** a banner at the top says "Build N is ready" with What's new (opens Updates), Install (opens the build's install link, so iOS asks and installs over the web) and a close button
+- **Then:** a banner at the top says "Build N is ready" with What's new (opens Updates, or the Build page of an app with one Build entry), Install (opens the build's install link, so iOS asks and installs over the web) and a close button
 
 - **Scenario:** Install does nothing (bug-cz4)
 - **Given:** I tap Install, on the banner or in Updates

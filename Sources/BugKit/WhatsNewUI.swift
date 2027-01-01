@@ -123,7 +123,6 @@ extension WhatsNewFeed {
     let reports: [BugReport]
     let logger: BugLogger
     let from: String
-    @Environment(\.openURL) private var openURL
 
     public init(feed: WhatsNewFeed?, reports: [BugReport] = [], logger: @escaping BugLogger, from: String = "row") {
       self.feed = feed; self.reports = reports; self.logger = logger; self.from = from
@@ -134,16 +133,7 @@ extension WhatsNewFeed {
         if let days = feed?.days, !days.isEmpty {
           ForEach(days, id: \.day) { day in
             Section(WhatsNew.label(day: day.day, style: .long)) {
-              ForEach(day.notes ?? []) { NoteLines(note: $0) }
-              ForEach(day.rows) { row in
-                if let count = row.count {
-                  ChangeRow(
-                    row: row, count: count, fixes: row.parts.flatMap { $0.fixes(in: reports) }, logger: logger
-                  ) { part($0, text: $0.text, caption: $0.caption) }
-                } else if let item = row.parts.first {
-                  part(item, text: row.text, caption: nil)
-                }
-              }
+              WhatsNewRows(notes: day.notes ?? [], rows: day.rows, reports: reports, logger: logger)
             }
           }
         } else {
@@ -162,6 +152,28 @@ extension WhatsNewFeed {
             "rows": .int(days.reduce(0) { $0 + $1.rows.count }),
             "fixed_reports": .int(feed?.fixes(in: reports).count ?? 0),
           ])
+      }
+    }
+  }
+
+  /// A day's rows, or those the Build page shows: the lines written for the reader, then the changes.
+  struct WhatsNewRows: View {
+    let notes: [WhatsNewNote]
+    let rows: [WhatsNewChange]
+    let reports: [BugReport]
+    let logger: BugLogger
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+      ForEach(notes) { NoteLines(note: $0) }
+      ForEach(rows) { row in
+        if let count = row.count {
+          ChangeRow(
+            row: row, count: count, fixes: row.parts.flatMap { $0.fixes(in: reports) }, logger: logger
+          ) { part($0, text: $0.text, caption: $0.caption) }
+        } else if let item = row.parts.first {
+          part(item, text: row.text, caption: nil)
+        }
       }
     }
 
