@@ -99,9 +99,8 @@
       return (try? encoder.encode(record.mapValues(SessionLog.sanitize))) ?? Data("{}".utf8)
     }
 
-    /// Scrubbed before it is cut, or a key across the cut would keep its first half.
     private static func words(_ text: String, _ limit: Int) -> JSONValue {
-      .string(String(ReportSecrets.scrub(text).prefix(limit)))
+      .string(ReportSecrets.scrub(text, cutTo: limit))
     }
 
     private static func isSecret(_ view: UIView) -> Bool {

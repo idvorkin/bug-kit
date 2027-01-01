@@ -260,7 +260,10 @@ Part of the [BugKit stories](README.md).
     by `anotherWindowInTheBackgroundLeavesTouchesWatchedInTheOneInUse` (simulator). In an app with two windows on an
     iPad simulator, switching between them kept the one in front watched, where before neither was. Real touches with
     two windows, two side by side, an old window the system reconnects, and the gentle shake are device checks, still to do.
-- **Issues:** bead bug-xuxv
+  - Secret names and long texts (bead bug-7zx6): a field named `PINField`, `AWSKey` or `Tokens` counts as a secret one,
+    and a text is cut before its keys are looked for, so a very long one no longer holds the main thread. Verified on
+    the host by `ReportSecretsTests`.
+- **Issues:** bead bug-xuxv, bead bug-7zx6
 
 #### Acceptance Criteria:
 - Opt-in interaction capture logs touch sequences, UIKit actions, scene activity and explicit semantic actions.

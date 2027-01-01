@@ -16,7 +16,8 @@ enum ReportSecrets {
   }
 
   /// A run of 32 or more letters and digits counts as a key whoever issued it. A UUID does not: reports and logs are
-  /// found by theirs.
+  /// found by theirs. Its digit and its letter must be within 64 characters: a look to the end of the run from every
+  /// hyphen cost the square of its length.
   private static let keys = try! NSRegularExpression(
     pattern: [
       #"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)"#,
@@ -27,10 +28,23 @@ enum ReportSecrets {
       #"(?i:(?<=[?&_-](?:code|key|token)=))[^&\s]+"#,
       #"(?<![A-Za-z0-9/+._-])(?=[A-Za-z0-9/+]*[a-z])(?=[A-Za-z0-9/+]*[A-Z])(?=[A-Za-z0-9/+]*[0-9])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=_-]|\.[A-Za-z0-9/+=_-])"#,
       #"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={1,2}(?![A-Za-z0-9+/=])"#,
-      #"\b(?![0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-)(?=[\w-]*[0-9])(?=[\w-]*[A-Za-z])[\w-]{32,}"#,
+      #"\b(?![0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-)(?=[\w-]{0,63}[0-9])(?=[\w-]{0,63}[A-Za-z])[\w-]{32,}"#,
     ].joined(separator: "|"))
 
-  static func scrub(_ text: String) -> String {
+  /// How far past the cut a key is looked for, so that one lying across the cut is recognised whole.
+  private static let margin = 1_024
+
+  /// The first `limit` characters of `text`, without its keys and codes. The cut comes first because reports are
+  /// written on the main thread, and 930,000 characters held it for about a second.
+  static func scrub(_ text: String, cutTo limit: Int) -> String {
+    let start = text.prefix(limit + margin)
+    var result = leaveOutSecrets(of: String(start))
+    // A key halved at the end of `start` is not recognised, and longer keys left out before it move it inside `limit`.
+    if start.endIndex < text.endIndex { result.removeLast(min(margin, result.count)) }
+    return String(result.prefix(limit))
+  }
+
+  private static func leaveOutSecrets(of text: String) -> String {
     lock.lock()
     let known = codes
     lock.unlock()
@@ -46,17 +60,22 @@ enum ReportSecrets {
   }
 
   private static let names: Set<String> = [
-    "password", "passcode", "passphrase", "pin", "otp", "secret", "token", "credential", "credentials", "key", "keys",
-    "apikey", "code", "codes", "pairing",
+    "password", "passcode", "passphrase", "pin", "otp", "secret", "token", "credential", "key", "apikey", "code",
+    "pairing",
   ]
 
-  /// Whether a field's own names ("pairingCode", "API key") say that what is typed in it is a secret, whatever its
-  /// shape.
+  /// Whether a field's own names ("pairingCode", "API key", "PINField", "Tokens") say that what is typed in it is a
+  /// secret, whatever its shape. A label can be a whole text, so only its start is read.
   static func isNamed(by fieldNames: [String?]) -> Bool {
-    fieldNames.compactMap { $0 }.contains { name in
-      let words = name.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
-        .lowercased().split { !$0.isLetter }
-      return words.contains { names.contains(String($0)) }
+    fieldNames.compactMap { $0?.prefix(512) }.contains { name in
+      // A word starts at a capital after a small letter, and at the last capital of a run ("PIN|Field"), unless that
+      // capital only carries a plural's s ("PINs").
+      let words = name.replacingOccurrences(
+        of: "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z](?!s(?![a-z]))[a-z])", with: " ", options: .regularExpression
+      ).lowercased().split { !$0.isLetter }
+      return words.contains { word in
+        names.contains(String(word)) || word.last == "s" && names.contains(String(word.dropLast()))
+      }
     }
   }
 }

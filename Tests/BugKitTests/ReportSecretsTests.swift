@@ -21,7 +21,7 @@ import Testing
     ("Secret q7Zt/4Lm+Xc2Vb8Nk/0PwRs5Yd+Ue1Gh3JfA6iO9aQ== ok", "Secret [left out] ok"),
   ])
   func aKeyIsLeftOut(typed: String, kept: String) {
-    #expect(ReportSecrets.scrub(typed) == kept)
+    #expect(ReportSecrets.scrub(typed, cutTo: 4_096) == kept)
   }
 
   @Test(arguments: [
@@ -32,7 +32,7 @@ import Testing
     "42 %",
   ])
   func ordinaryWordsAndValuesStay(typed: String) {
-    #expect(ReportSecrets.scrub(typed) == typed)
+    #expect(ReportSecrets.scrub(typed, cutTo: 4_096) == typed)
   }
 
   @Test func aCockpitPairingCodeIsLeftOutOnceThePairingStarted() async throws {
@@ -43,23 +43,63 @@ import Testing
         HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: nil)!
       )
     }
-    #expect(ReportSecrets.scrub("Waiting for you… code QX7Z") == "Waiting for you… code QX7Z")
+    #expect(ReportSecrets.scrub("Waiting for you… code QX7Z", cutTo: 4_096) == "Waiting for you… code QX7Z")
     _ = try await client.start(
       CockpitPairingRequest(
         app: "example-app", appLabel: "Example", scopes: ["ledger:write"], appVersion: "1.0 (1)", platform: .iOS),
       device: CockpitDevice(deviceID: "d", label: "Example iPhone", cockpit: nil),
       at: URL(string: "https://box.example.com")!)
-    #expect(ReportSecrets.scrub("Waiting for you… code QX7Z") == "Waiting for you… code [left out]")
-    #expect(ReportSecrets.scrub("QX7ZA") == "QX7ZA")
-    #expect(ReportSecrets.scrub("app://pair?code=QX7Z&host=box") == "app://pair?code=[left out]&host=box")
+    #expect(ReportSecrets.scrub("Waiting for you… code QX7Z", cutTo: 4_096) == "Waiting for you… code [left out]")
+    #expect(ReportSecrets.scrub("QX7ZA", cutTo: 4_096) == "QX7ZA")
+    #expect(ReportSecrets.scrub("app://pair?code=QX7Z&host=box", cutTo: 4_096) == "app://pair?code=[left out]&host=box")
   }
 
-  @Test(arguments: ["pairingCode", "API key", "login-password", "PIN"])
+  private static let prose = "Did 24 swings at 16 kg, then rested for 90 seconds. "
+  private static let awsKey = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+
+  private static func repeated(_ words: String, to count: Int) -> String {
+    String(String(repeating: words, count: count / words.count + 1).prefix(count))
+  }
+
+  /// Bead bug-7zx6: a report is written on the main thread, where 930,000 characters took about a second. The thread's
+  /// own processor time is measured, which a busy Mac does not stretch.
+  @Test(arguments: [(prose, 930_000), ("a-", 40_000)])
+  func aVeryLongTextCostsLittleAndKeepsItsStart(words: String, count: Int) {
+    let text = Self.repeated(words, to: count)
+    func threadSeconds() -> Double {
+      var time = timespec()
+      clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+      return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
+    }
+    let before = threadSeconds()
+    let kept = ReportSecrets.scrub(text, cutTo: 4_096)
+    let seconds = threadSeconds() - before
+    #expect(seconds < 0.15)
+    #expect(kept == text.prefix(4_096))
+  }
+
+  /// Bead bug-7zx6: one key lies across the cut; and keys all through the text, where the ones left out move whatever
+  /// the cut halved to inside the limit.
+  @Test(arguments: [
+    repeated(prose, to: 4_085) + " \(awsKey) " + repeated(prose, to: 5_000),
+    repeated("Key \(awsKey) then ", to: 20_000),
+  ])
+  func noPieceOfAKeyIsLeftWhereALongTextIsCut(text: String) {
+    let kept = ReportSecrets.scrub(text, cutTo: 4_096)
+    #expect(!kept.contains("wJalr"))
+    #expect(kept.count <= 4_096 && kept.hasPrefix(text.prefix(4)))
+  }
+
+  @Test(arguments: [
+    "pairingCode", "API key", "login-password", "PIN", "PINField", "AWSKey", "openAIKey", "APIKeysView", "Tokens",
+    "Passwords", "userPINs", "PINsField",
+  ])
   func aFieldNamedForASecretIsOne(name: String) {
     #expect(ReportSecrets.isNamed(by: [nil, name]))
   }
 
   @Test func otherFieldsAreNotSecrets() {
-    #expect(!ReportSecrets.isNamed(by: ["report-note", "Shopping list", "keyboard", "Barcode", nil]))
+    #expect(
+      !ReportSecrets.isNamed(by: ["report-note", "Shopping list", "keyboard", "Barcode", "URLField", "PDFNotes", nil]))
   }
 }
