@@ -1410,23 +1410,41 @@ Stories 105 to 107, for native and Mac Catalyst apps. Two halves:
   it up, going back and what it refuses: [Mac apps](ops/deploying.md#mac-apps-mac-updatesh).
 - **The app** checks the bundle on disk every minute and when it comes to the front. For a newer build it shows
   *Build N is ready* with *What's new* and *Restart to update*. A hotfix adds *not fully tested*. Closing the banner
-  hides it for that build, while the menu item stays. The app can restart itself after 10 minutes of Mac inactivity
+  hides it for that build, while the Build entry still says it. The app can restart itself after 10 minutes of Mac inactivity
   if it is idle and can restore its windows. A rollback offers a manual restart.
 
 ```swift
 @main struct ExampleApp: App {
-  @StateObject private var updater = BugKitMacUpdater(logger: log.logger, options: updateOptions)
+  @StateObject private var updater = BugKitMacUpdater(
+    logger: log.logger, options: updateOptions, build: BugKitBuildEntry(rows: rows, licences: licences))
 
   var body: some Scene {
     WindowGroup {
       ContentView().bugKitMacUpdates(updater)
     }
     .commands {
-      CommandGroup(after: .appInfo) { BugKitMacUpdateMenuItem(updater) }
+      CommandGroup(replacing: .appInfo) { BugKitBuildMenuItem(updater) }  // in place of macOS's own About
     }
+    #if targetEnvironment(macCatalyst)
+      BugKitBuildWindow(updater)
+    #endif
   }
 }
 ```
+
+**One Build entry.** `BugKitBuildMenuItem` says "Build 412", or "Build 412 · 415 is ready", and opens the Build window,
+also with Command-U before the menu was ever opened. Put it in every menu the app has, such as a menu bar extra's.
+
+- **The window** has [the iPhone's page](#one-build-entry-on-iphone-and-ipad): this build's version and built date; the build in Applications with
+  *Restart to update* and what a restart waits for, or "You have the newest"; then what's new; then *Details*, closed, with the
+  `rows` and `licences` of `build:`. It doesn't ask the Cockpit, since the helper does. The banner's *What's new* opens it
+  too. It never holds a restart, and a restart doesn't bring it back.
+- **Plain AppKit menus** add `updater.buildMenuItem()`, an `NSMenuItem` that keeps its own words up to date. A button of
+  the app's own calls `updater.openBuild()` and shows `updater.entryLine`.
+- **Mac Catalyst** needs the `BugKitBuildWindow(updater)` scene and `UIApplicationSupportsMultipleScenes`. Without the
+  scene the menu item opens nothing, and the banner's *What's new* stays a sheet.
+- `BugKitMacUpdateMenuItem` still works, but SwiftUI adds an item that comes and goes only when its menu opens, so a
+  shortcut on it is dead until then.
 
 Before an app turns it on:
 

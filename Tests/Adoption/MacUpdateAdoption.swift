@@ -26,7 +26,12 @@
 
     init() {
       let model = DraftModel()
-      _updater = StateObject(wrappedValue: BugKitMacUpdater(options: updateOptions(model)))
+      _updater = StateObject(
+        wrappedValue: BugKitMacUpdater(
+          options: updateOptions(model),
+          build: BugKitBuildEntry(
+            rows: [BugKitAboutRow(title: "Engine", value: "small")],
+            licences: [BugKitLicence(name: "Some library", text: "MIT License …")])))
     }
 
     var body: some Scene {
@@ -34,8 +39,20 @@
         Text("Example").bugKitMacUpdates(updater)
       }
       .commands {
-        CommandGroup(after: .appInfo) { BugKitMacUpdateMenuItem(updater) }
+        CommandGroup(replacing: .appInfo) { BugKitBuildMenuItem(updater) }
       }
+      #if targetEnvironment(macCatalyst)
+        BugKitBuildWindow(updater)
+      #endif
     }
   }
+
+  #if os(macOS)
+    /// An app whose menus are AppKit's.
+    @MainActor func appKitMenu(_ updater: BugKitMacUpdater) -> NSMenu {
+      let menu = NSMenu()
+      menu.addItem(updater.buildMenuItem())
+      return menu
+    }
+  #endif
 #endif

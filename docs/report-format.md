@@ -89,12 +89,13 @@ With a logger, `BugKitMacUpdater` emits session log events with `type: "mac_upda
 | --- | --- |
 | `in_place` | `build` (label or `unreadable`), `sha`, `is` (`same`, `newer`, `older`, `other` or empty), `untested` (Boolean) |
 | `hold` | `why` (reason or empty when the hold clears), `place` |
-| `restart` | `into` (build label), `place`, `from` (`banner`, `menu` or `idle`), `tries` (attempt number) |
+| `restart` | `into` (build label), `place`, `from` (`banner`, `menu`, `build` for the Build window, or `idle`), `tries` (attempt number) |
 | `cover` | `on` (Boolean), plus `input_off` (Boolean) and `windows` (count) when on |
 | `quit_waits` | `why` (`opening`, `open` or a busy reason) |
 | `quit` | `into` (build label) |
 | `refused` | `why` (message), `from` |
 | `close` | `build` (label of the dismissed banner) |
+| `open_build` | `entry` (the words of the Build entry) |
 
 ## Running state
 

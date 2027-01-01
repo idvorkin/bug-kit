@@ -653,7 +653,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Summary:** A Mac app says that a newer build is ready, and restarts into it on a press
 - **From:** apps that install their own updates; Context Grabber's stories 6005 to 6017; bead bug-skb8
 - **Status:**
-  - `BugKitMacUpdate`, `BugKitMacUpdater`, `.bugKitMacUpdates(_:)` and `BugKitMacUpdateMenuItem`, for native and Catalyst apps. The rules and the restart's steps are verified on the host by `MacUpdateTests`; CI compiles both kinds of app. On a Mac (macOS 27.3, 2026-12-29), with the helper of story 107 and a native and a Catalyst sample app: each showed the banner for a released build and for a hotfix, and a press restarted each into the new build. Still to do: the question about an open screen and the menu's item, with the first app that adopts it.
+  - `BugKitMacUpdate`, `BugKitMacUpdater`, `.bugKitMacUpdates(_:)` and `BugKitMacUpdateMenuItem`, for native and Catalyst apps. The rules and the restart's steps are verified on the host by `MacUpdateTests`; CI compiles both kinds of app. On a Mac (macOS 27.3, 2026-12-29), with the helper of story 107 and a native and a Catalyst sample app: each showed the banner for a released build and for a hotfix, and a press restarted each into the new build. Still to do: the question about an open screen, with the first app that adopts it.
+  - One Build entry: `BugKitBuildMenuItem`, `BugKitBuildWindow` (Catalyst) and `BugKitMacUpdater.buildMenuItem()` (AppKit). Verified on the host by `MacUpdateTests` (Command-U before the menu was ever opened, and the open window that doesn't stop a restart). On a Mac (macOS 27.3, 2027-01-01) with a native and a Catalyst sample app: Command-U opened the window before the menu was opened, a second press brought it forward, and each app restarted by itself into the newer build with the window open, and with it in the Dock. Still to do: an app built on AppKit's own menu, the largest text sizes and VoiceOver, with the first app that adopts it.
 
 #### Use Case:
 - **As someone** with an app open on my Mac all day
@@ -668,13 +669,21 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **And when:** I close the banner
 - **Then:** it stays away for that build, also after a relaunch; the menu item stays, and a later build shows again
 
+- **Scenario:** One Build entry
+- **Given:** an app with BugKit's Build item in place of macOS's own About
+- **Then:** the item is always there and says "Build 412", or "Build 412 · 415 is ready", also after the banner was closed
+- **When:** I choose it, or press Command-U, even before I ever opened the menu
+- **Then:** the Build window opens, or comes to the front, with story 035's page: this build's version, number and built date; "Build 415 is ready" with *Restart to update* and what a restart waits for, or "You have the newest"; then what's new; then the details, closed
+- **And:** the banner's *What's new* opens the same window
+- **And:** the open window never stops the app from restarting, by itself or on a press
+
 - **Scenario:** A hotfix
 - **Given:** build N went out before its test round
 - **Then:** the banner says "Build N, not fully tested, is ready", until its round has passed
 
 - **Scenario:** An older build is in place
 - **Given:** the last version was put back
-- **Then:** the banner says "Build N, an older one, is in place" with *Restart*
+- **Then:** the banner says "Build N, an older one, is in place" with *Go back to N*
 
 - **Scenario:** A press
 - **When:** I press *Restart to update*

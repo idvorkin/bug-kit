@@ -53,8 +53,22 @@ private func quiet(_ change: (inout Rules.Now) -> Void = { _ in }) -> Rules.Now 
     #expect(Rules.banner(running: old, inPlace: nil, closed: nil) == nil, "unreadable: nothing is offered")
   }
 
+  @Test func theBuildEntrySaysWhichBuildRunsAndWhatIsInPlace() {
+    let running = BugKitRunningBuild(bundleID: "app", build: "5805", commit: "455a66220")
+    var hotfix = new
+    hotfix.untested = true
+    #expect(Rules.entry(running: running, inPlace: nil) == "Build 5805")
+    #expect(Rules.entry(running: running, inPlace: old) == "Build 5805")
+    #expect(Rules.entry(running: running, inPlace: new) == "Build 5805 · 5823 is ready")
+    #expect(Rules.entry(running: running, inPlace: hotfix) == "Build 5805 · 5823, not fully tested, is ready")
+    #expect(
+      Rules.entry(running: running, inPlace: .init(number: 5800, commit: "0000000"))
+        == "Build 5805 · 5800, an older one, is in place")
+  }
+
   @Test func goingBackIsSaidPlainly() {
     #expect(Rules.words(running: new, inPlace: old)?.title == "Build 5805, an older one, is in place")
+    #expect(Rules.words(running: new, inPlace: old)?.button == "Go back to 5805")
   }
 
   @Test(arguments: [Rules.Place.hidden, .behind, .front])
@@ -65,6 +79,21 @@ private func quiet(_ change: (inout Rules.Now) -> Void = { _ in }) -> Rules.Now 
   @Test(arguments: [Rules.InPlace.older, .other, .same])
   func itNeverGoesBackByItself(inPlace: BugKitMacUpdate.InPlace) {
     #expect(Rules.hold(inPlace, quiet()) != nil)
+  }
+
+  @Test func theBuildWindowDoesNotStopARestart() {
+    let main = Rules.Window()
+    let build = Rules.Window(isBuild: true)
+    for seen in [Rules.Place.hidden, .behind, .front] {
+      #expect(Rules.place(seen, windows: [main, build]) == seen)
+      #expect(Rules.place(seen, windows: [main, build], scenes: 1) == seen, "Catalyst")
+      #expect(Rules.place(seen, windows: [main, .init(inDock: true, isAway: true, isBuild: true)]) == seen)
+      #expect(Rules.place(seen, windows: [build], menuBarApp: true) == seen)
+      #expect(Rules.place(seen, windows: [main, main, build]) == .unreturnable, "two of the app's own still do")
+    }
+    #expect(Rules.place(.front, windows: [build]) == .unreturnable, "the app's own window is closed")
+    #expect(Rules.place(.front, windows: [.init(isAway: true)]) == .unreturnable)
+    #expect(Rules.place(.behind, windows: [.init(inDock: true)]) == .unreturnable)
   }
 
   @Test func aMacInUseHoldsIt() {
@@ -364,6 +393,39 @@ final class PretendApp {
     if let wordsAt { #expect(savedAt > wordsAt, "words are saved", sourceLocation: location) }
   }
 }
+
+#if os(macOS)
+  import AppKit
+  import SwiftUI
+
+  /// The menus as they are before anyone opened them: SwiftUI adds an item that comes and goes only then.
+  @MainActor @Suite struct MacBuildMenu {
+    private func commandU() throws -> NSEvent {
+      try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+          characters: "u", charactersIgnoringModifiers: "u", isARepeat: false, keyCode: 32))
+    }
+
+    @Test(arguments: [true, false]) func commandUWorksBeforeTheMenuWasEverOpened(swiftUI: Bool) throws {
+      _ = NSApplication.shared  // It sends the item's action; without it nothing does.
+      var opened = 0
+      let updater = BugKitMacUpdater()
+      updater.showBuild = { _ in opened += 1 }
+      let menu: NSMenu
+      if swiftUI {
+        guard #available(macOS 14.4, *) else { return }
+        menu = NSHostingMenu(rootView: BugKitBuildMenuItem(updater))
+      } else {
+        menu = NSMenu()
+        menu.addItem(updater.buildMenuItem())
+      }
+      #expect(menu.items.map(\.title) == [updater.entryLine], "there with no build waiting")
+      #expect(menu.performKeyEquivalent(with: try commandU()))
+      #expect(opened == 1)
+    }
+  }
+#endif
 
 #if os(macOS)
   /// What the helper reads from outside the app; its own test plays the app with the same notification.
