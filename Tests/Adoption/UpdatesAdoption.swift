@@ -89,9 +89,8 @@ import Foundation
   }
 #endif
 
-/// A good moment for an install has come (stories 110 and 111); any thread, also in the background.
-func workoutFinished(at end: Date, log: SessionLog) { BugKitUpdates.endInstallWait(at: end, logger: log.logger) }
-func practiceDone() { BugKitUpdates.endInstallWait() }
+/// What the person waited for is over; any thread, also in the background.
+func workoutFinished(log: SessionLog) { BugKitUpdates.endInstallWait(logger: log.logger) }
 
 /// Work that outlives its view keeps its own mark.
 final class CallModel {

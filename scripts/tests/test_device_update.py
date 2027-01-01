@@ -33,8 +33,7 @@ HOME = "file:///private/var/containers/Bundle/Application/5452EC00-9732-4DDD-9FA
 KEYBOARD, WIDGET = "PlugIns/Keys.appex", "PlugIns/Glance.appex"
 
 # `xcrun devicectl` for the devices in $DEVICES/<udid>.json: `locked`, `apps` {bundle: build}, `running` {path inside the
-# app: pid}, `processes` (the whole list, instead of `running`), `says` (the app's state file), `moment` (the file with its good
-# moment), `moment_error` (what reading that one ends with), `refuses` (what an install ends with),
+# app: pid}, `processes` (the whole list, instead of `running`), `says` (the app's state file), `refuses` (what an install ends with),
 # `silent` (the `device info` that gets no answer) and `opened_at_end` (`running`, from a look during which the copy ends).
 # An install goes on while the file copy-waits exists, and changes the device only at its end.
 XCRUN = r"""#!/usr/bin/env python3
@@ -76,16 +75,12 @@ if what == ["device", "info", "processes"]:
         {"executable": os.environ["APP_URL"] + path.replace(" ", "%20"), "processIdentifier": pid}
         for path, pid in device.get("running", {}).items()]})
 if what == ["device", "copy", "from"]:
-    asked, source = (option("--domain-type"), option("--domain-identifier")), option("--source")
-    held = {"Library/Application Support/BugKit/running.json": "says",
-            "Library/Application Support/BugKit/install-moment.json": "moment"}.get(source)
-    if asked != ("appDataContainer", "com.example.kitchen"):
-        fail(f"no such app {asked}")
-    if held == "moment" and device.get("moment_error"):
-        fail(device["moment_error"])
-    if device.get(held) is None:
-        fail(f"There is nothing at the path \u201c{source}\u201d on the device. (com.apple.dt.CoreDeviceError error 7005 (0x1B5D))")
-    pathlib.Path(option("--destination")).write_text(device[held])
+    asked = option("--domain-type"), option("--domain-identifier"), option("--source")
+    if asked != ("appDataContainer", "com.example.kitchen", "Library/Application Support/BugKit/running.json"):
+        fail(f"no such file {asked}")
+    if device.get("says") is None:
+        fail("The file could not be found.")
+    pathlib.Path(option("--destination")).write_text(device["says"])
     sys.exit(0)
 if what == ["device", "install", "app"]:
     (there / "copy-pid").write_text(str(os.getpid()))
@@ -153,13 +148,12 @@ class Home:
     def build(self, udid=PHONE):
         return json.loads((self.devices / f"{udid}.json").read_text())["apps"].get(APP)
 
-    def offer(self, build, state="released", bundle=APP, holds=None, devices=(PHONE, PAD), info=None, **row):
+    def offer(self, build, state="released", bundle=APP, holds=None, devices=(PHONE, PAD), **row):
         """The Cockpit's newest row, as its docs/builds-contract.md shows it, and the package it names."""
         package = self.web / f"builds/kitchen-{build}.ipa"
         root = "Payload/Kitchen Timer.app/"
         with zipfile.ZipFile(package, "w") as z:
-            z.writestr(root + "Info.plist", plistlib.dumps(
-                {"CFBundleIdentifier": bundle, "CFBundleVersion": holds or build, **(info or {})}))
+            z.writestr(root + "Info.plist", plistlib.dumps({"CFBundleIdentifier": bundle, "CFBundleVersion": holds or build}))
             z.writestr(root + "embedded.mobileprovision", b"\x30\x82signed" + plistlib.dumps(
                 {"ProvisionedDevices": list(devices)}) + b"\x00signature")
             for part, kind in [(KEYBOARD, "com.apple.keyboard-service"), (WIDGET, "com.apple.widgetkit-extension")]:
@@ -180,14 +174,6 @@ class Home:
 def says(pid=4331, build="1363", on_screen=False, busy=()):
     """The app's state file, as BugKitRunningState writes it (RunningStateTests)."""
     return json.dumps({"pid": pid, "build": build, "onScreen": on_screen, "busy": list(busy)})
-
-
-def moment(at, until):
-    """The file with the app's good moment, as BugKitInstallMoment writes it (InstallMomentTests); in hours from now."""
-    return json.dumps({"at": time.time() + at * 3600, "until": time.time() + until * 3600})
-
-
-ASKS = {"BugKitInstallAtGoodMoment": True}
 
 
 @pytest.fixture
@@ -271,43 +257,6 @@ def test_an_app_off_screen_that_says_it_is_idle_gets_the_build(home):
     home.device(PHONE, running={"Kitchen Timer": 4331}, says=says())
     home("run")
     assert home.build() == "1364"
-
-
-# Story 111, bead bug-wqmc: an update takes a watch app away for a while, so its app is replaced only after that day's workout.
-@pytest.mark.parametrize("state, why", [
-    ({}, "hasn't named one yet"),
-    ({"moment": moment(-26, -20)}, "the one it named lasted from "),
-    ({"moment": "{"}, "its answer can't be read (JSONDecodeError)"),
-    ({"moment": '{"at": 1798769100}'}, "its answer can't be read (KeyError)"),
-    ({"moment": '{"at": null, "until": null}'}, "its answer can't be read (TypeError)"),
-    ({"moment_error": "The device disconnected immediately after connecting. (com.apple.dt.CoreDeviceError error 4000 (0xFA0))"},
-     "its answer can't be read (no answer: ERROR: The device disconnected"),
-], ids=["nothing said", "yesterday's", "half a file", "no end", "no times", "no answer"])
-def test_an_app_that_asks_for_a_good_moment_waits_until_it_has_named_one_today(home, state, why):
-    home.offer("1364", info=ASKS)
-    home.device(PHONE, **state)
-    for how in ("check", "run"):
-        out = home(how)
-        assert out.returncode == 0, out.stderr
-        assert "build 1364 waits: the app asks to wait for a good moment, and " in out.stdout and why in out.stdout
-    assert home.build() == "1363" and not home.installs()
-    home.device(PHONE, moment=moment(-1, 5), moment_error=None)
-    home("run")
-    assert home.build() == "1364"
-
-
-def test_a_good_moment_does_not_end_a_call(home):
-    home.offer("1364", info=ASKS)
-    home.device(PHONE, moment=moment(-1, 5), running={"Kitchen Timer": 4331}, says=says(busy=["call"]))
-    assert "waits: the app is busy (call)" in home("run").stdout
-    assert not home.installs()
-
-
-def test_an_app_can_ask_for_a_good_moment_on_the_iphone_only(home):
-    home.device(PAD, "Pad", "iPad", apps={APP: "1363"})
-    home.offer("1364", info={"BugKitInstallAtGoodMoment~iphone": True})
-    home("run")
-    assert (home.build(PHONE), home.build(PAD)) == ("1363", "1364")
 
 
 def test_a_keyboard_in_use_waits_and_a_widget_does_not(home):

@@ -99,23 +99,6 @@ whole whenever one of these changes, and removed when it can't be written:
 
 `scripts/bugkit-device-update.py` reads it. It is no report and is never uploaded.
 
-## Install moment
-
-`Library/Application Support/BugKit/install-moment.json`, beside the running state on an iPhone or iPad (story 111). Written
-when the app calls `BugKitUpdates.endInstallWait`, and kept when the app closes or is updated:
-
-```json
-{"at": 1798769100, "until": 1798790400}
-```
-
-| Field | Meaning |
-|---|---|
-| `at` | When the last good moment for an install was, in seconds since 1970. An earlier one told later doesn't replace it |
-| `until` | The end of that calendar day where the device was |
-
-`scripts/bugkit-device-update.py` reads it for an app that [asks to wait for one](integration.md#let-a-mac-install-only-at-a-good-moment).
-It is no report and is never uploaded.
-
 ## Dictation interruption records
 
 On iOS, each audio-session interruption notification delivered to an active dictation capture produces one
