@@ -55,6 +55,10 @@ COMMENT_TRIES = 10  # a completion comment that keeps failing is given up after 
 EVIDENCE_TRIES = 6  # looks at a report whose evidence does not copy, before it is filed without; a dropped connection needs 2
 EVENT_TIMEOUT = 60  # seconds for one `event_command`; it may have to start the program that takes the event
 FAULT_HOURS = 24  # the same automatic fault is sent at most once in this many hours
+UNREADABLE_HOURS = 24  # a Mac store that could be read and then can't for this long is told, once
+MAC_CRASHES = HOME / "Library" / "Logs" / "DiagnosticReports"  # where macOS writes its own crash files (.ips)
+CRASH_MARGIN = dt.timedelta(seconds=60)  # between a MetricKit payload's whole seconds and macOS's time for the same crash
+SIMULATORS = {7, 8, 9, 12}  # the PLATFORM_*SIMULATOR numbers in mach-o/loader.h: iOS, tvOS, watchOS, visionOS
 ISSUE_LIMIT = 10000  # gh issue list reads at most this many; a full read is treated as a failed lookup
 FIXED = {
     "id", "reported_at", "app", "bundle", "build", "commit", "device", "screen", "note", "log", "screenshot",
@@ -838,6 +842,105 @@ def crash_record(path: Path, a: dict, dev: dict) -> Optional[dict]:
             "files": [f"crashes/{name}"], "context": {"diagnostic_kind": kind, **context}}
 
 
+def mac_crash_files() -> list[Path]:
+    """macOS moves older files to Retired. A folder that can't be read is logged: otherwise it looks like no crash."""
+    found = []
+    for folder in (MAC_CRASHES, MAC_CRASHES / "Retired"):
+        try:
+            found += [folder / name for name in os.listdir(folder) if name.endswith(".ips")]
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            log("mac_crashes_unreadable", folder=tilde(folder), message=str(error))
+    return found
+
+
+def find_mac_crash(diagnostic: dict, began: dt.datetime, ended: dt.datetime) -> Optional[tuple[Path, dict, dict]]:
+    """macOS's own file about a MetricKit crash, as (path, its first line, the rest): same process number, and a time
+    within the payload's. Process numbers come round again, so the number alone could name another crash."""
+    meta = diagnostic.get("diagnosticMetaData") or {}
+    if meta.get("pid") is None:
+        return None
+    matches = []
+    for path in mac_crash_files():
+        try:
+            if path.stat().st_mtime < (began - CRASH_MARGIN).timestamp():
+                continue
+            with path.open(errors="replace") as f:
+                head = json.loads(f.readline())
+                # 309 is a crash. A process that dies early has no bundle id in its file.
+                if head.get("bug_type") != "309" or head.get("bundleID") not in (None, meta.get("bundleIdentifier")):
+                    continue
+                body = json.loads(f.read())
+            at = dt.datetime.strptime(body["captureTime"], "%Y-%m-%d %H:%M:%S.%f %z")
+            if body["pid"] == meta["pid"] and began - CRASH_MARGIN <= at <= ended + CRASH_MARGIN:
+                matches.append((abs(at - ended), path, head, body))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return min(matches, key=lambda match: match[0])[1:] if matches else None
+
+
+def mac_crashes_of(rec: dict, local: Path) -> list[Optional[tuple[Path, dict, dict]]]:
+    """For each crash in a MetricKit payload from this Mac, what macOS wrote about it, or None."""
+    payload = json.loads((local / rec["files"][0]).read_text())
+    ended = parse_time(rec["reported_at"])
+    try:  # both are this Mac's local time without a zone, so only their distance is used
+        begin, end = (dt.datetime.strptime(payload[key], "%Y-%m-%d %H:%M:%S") for key in ("timeStampBegin", "timeStampEnd"))
+        began = ended - max(end - begin, dt.timedelta())
+    except (KeyError, ValueError, TypeError):
+        began = ended
+    return [find_mac_crash(diagnostic, began, ended) for diagnostic in payload.get("crashDiagnostics", [])]
+
+
+def mac_crash_text(head: dict, body: dict) -> str:
+    """The cause and the crashed thread's call stack from a macOS crash file, innermost call first."""
+    images = body.get("usedImages", [])
+
+    def frames(stack: list[dict]) -> list[str]:
+        lines = []
+        for n, frame in enumerate(stack):
+            image = images[frame["imageIndex"]].get("name") or "?"
+            place = (f"{frame['symbol']} + {frame.get('symbolLocation', 0)}" if frame.get("symbol")
+                     else f"+{frame['imageOffset']}")
+            source = f" ({frame['sourceFile']}:{frame['sourceLine']})" if frame.get("sourceLine") else ""
+            lines.append(f"{n:<4}{image:<32}{place}{source}")
+        return lines
+
+    exception, termination = body.get("exception", {}), body.get("termination", {})
+    index = body.get("faultingThread", 0)
+    thread = body["threads"][index]
+    lines = [f"{head.get('name') or body.get('procName')} {head.get('app_version', '')} ({head.get('build_version', '')}), "
+             f"process {body['pid']}, crashed {body['captureTime']}",
+             *(["The program ran in a simulator, not in the Mac app."] if head.get("platform") in SIMULATORS else []),
+             "Exception: " + ", ".join(str(exception[key]) for key in ("type", "signal", "subtype", "message") if exception.get(key)),
+             "Termination: " + ", ".join(str(termination[key]) for key in ("namespace", "indicator") if termination.get(key))]
+    lines += [f"{image}: {said}" for image, messages in body.get("asi", {}).items() for said in messages]
+    if body.get("lastExceptionBacktrace"):
+        lines += ["", "The exception was thrown here:", *frames(body["lastExceptionBacktrace"])]
+    lines += ["", f"Crashed thread {index}{', ' + thread['queue'] if thread.get('queue') else ''}:", *frames(thread["frames"])]
+    for loop in thread.get("recursionInfoArray", []):
+        lines.append(f"macOS left out the middle of {thread.get('originalLength', 'more')} frames: "
+                     f"{loop['keyFrame'].get('symbol', 'one place')} repeats {loop['depth']} times.")
+    return "\n".join(lines) + "\n"
+
+
+def attach_mac_crashes(rec: dict, local: Path, found: list[Optional[tuple[Path, dict, dict]]]) -> None:
+    """Keeps macOS's file and its call stack as text beside the payload. Like every diagnostic they stay on the Mac."""
+    for path, head, body in filter(None, found):
+        name = f"{rec['files'][0]}.mac-{body['pid']}"
+        try:
+            shutil.copy2(path, local / f"{name}.ips")
+            rec["files"].append(f"{name}.ips")
+            (local / f"{name}.txt").write_text(mac_crash_text(head, body))
+            rec["files"].append(f"{name}.txt")
+        except (OSError, KeyError, IndexError, TypeError, AttributeError) as error:
+            log("mac_crash_unreadable", key=rec["id"], file=path.name, message=repr(error))
+    rec["context"]["mac_crash_files"] = f"{sum(f is not None for f in found)} of {len(found)} found by process number and time"
+    simulated = sum(f is not None and f[1].get("platform") in SIMULATORS for f in found)
+    if simulated:
+        rec["context"]["simulator_crashes"] = simulated
+
+
 def attach_crash_session(rec: dict, logs: Path) -> None:
     """Signal/exception epochs can suggest a preceding session. MetricKit delivery time cannot."""
     rec["context"]["session_match"] = "unknown"
@@ -966,6 +1069,8 @@ def event_text(a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Option
                      + (f" ({extra['filing']})" if extra.get("filing") else ""))
     if rec.get("kind") == "crash":
         lines.append(f"Crash file: {local / rec['files'][0]} on {os.uname().nodename}")
+        lines += [f"Call stack: {local / path} on {os.uname().nodename}" for path in rec["files"] if path.endswith(".txt")
+                  and path != rec["files"][0]]
     else:
         lines.append(picture_line(rec, local))
     # A note may hold half of a surrogate pair, which no program's input can carry.
@@ -1387,6 +1492,15 @@ def poll_crashes(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
         logs_ready = None
         logs = Path(tmp) / "logs"
         for rec in fresh:
+            on_mac = dev.get("type") == "Mac" and rec["context"].get("crash_count")
+            found = mac_crashes_of(rec, local) if on_mac else []
+            if found and not rec["context"]["hang_count"] and all(f and f[1].get("platform") in SIMULATORS for f in found):
+                # A simulator's app is a Mac process, and MetricKit hands its crash to the Mac app with the same bundle id.
+                log("simulator_crash", key=rec["id"], file=rec["files"][0], mac_files=[f[0].name for f in found], **ctx)
+                entry["crash_keys"].append(rec["id"])
+                entry.get("pending", {}).pop(rec["id"], None)
+                save_seen(seen)
+                continue
             summary["new"] += 1
             summary["crashes"] += 1
             log("crash", key=rec["id"], file=rec["files"][0], **ctx)
@@ -1403,6 +1517,8 @@ def poll_crashes(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
                 save_seen(seen)
                 continue
             attach_crash_session(rec, logs)
+            if found:
+                attach_mac_crashes(rec, local, found)
             if rec["context"]["session_match"] == "unknown":
                 rec["context"]["logs_directory"] = tilde(local / "logs") if logs.exists() else "unavailable on device"
             metadata = rec["files"][0] + ".report.json"
@@ -1703,6 +1819,45 @@ def poll_cloud_reports(cfg: dict, seen: dict, filer: Filer, summary: dict, backf
             log("cloudkit_report_error", folder=folder.name, message=str(error))
 
 
+def watch_mac_store(a: dict, root: Path, reachable: bool, seen: dict) -> None:
+    """Tells once when a store that could be read can't be for UNREADABLE_HOURS: from then on nothing of the app is filed,
+    and the log alone wakes nobody. A store never read is left to `doctor`: its app may not have run yet."""
+    entry = seen.get(f"{a['bundle']}|local-mac")
+    if entry is None:
+        return
+    if reachable:
+        if entry.pop("unreadable", None):
+            save_seen(seen)
+        return
+    if "unreadable" not in entry:
+        entry["unreadable"] = {"since": now()}
+        save_seen(seen)
+    spell = entry["unreadable"]
+    since = parse_time(spell["since"])
+    if spell.get("told") or dt.datetime.now(dt.timezone.utc) - since < dt.timedelta(hours=UNREADABLE_HOURS):
+        return
+    try:
+        os.listdir(root)
+        why = "macOS refuses it"
+    except OSError as error:
+        why = error.strerror
+    event = None
+    if "since" in seen.get("_events", {}):
+        event = event_id(a, f"mac_store:{spell['since']}")
+        seen["_events"]["queue"][event] = {
+            "text": f"The bug listener on {os.uname().nodename} has not been able to read the folder of {a['name']}'s Mac app "
+                    f"since {since.astimezone():%Y-%m-%d %H:%M %Z}. It could before.\n"
+                    f"Folder: {root} ({why})\n"
+                    "No report or crash the app saves there is filed until the listener can read it again. "
+                    "If other programs can read it, macOS may be keeping it from the listener alone.\n"
+                    "This is said once.",
+            "queued": now(), "tries": 0, "faults": []}
+    spell["told"] = True
+    save_seen(seen)
+    log("mac_store_unreadable", app=a["name"], since=spell["since"], why=why, **({"id": event} if event else {}))
+    notify(f"Can't read {a['name']}'s Mac folder", f"Nothing it saves there is filed. {tilde(root)}: {why}")
+
+
 def poll(cfg: dict, backfill: bool) -> dict:
     t0 = time.monotonic()
     health = read_status()
@@ -1734,6 +1889,7 @@ def poll(cfg: dict, backfill: bool) -> dict:
             reachable = root.is_dir() and os.access(root, os.R_OK | os.X_OK)
             health["mac_stores"].append({"app": a["name"], "reachable": reachable})
             log("mac_store", app=a["name"], reachable=reachable)
+            watch_mac_store(a, root, reachable, seen)
             if not reachable:
                 continue
             summary["reachable"] += 1

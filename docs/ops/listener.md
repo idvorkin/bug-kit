@@ -72,6 +72,13 @@ same order, then check that a newly saved local report reaches the tracker and t
 `mac_store` log events and `status.json.mac_stores` expose root reachability; `doctor` checks local roots
 without filing. A readable Mac store counts as reachable even when no device is paired.
 
+When a store the listener has read before can't be read for 24 hours, it says so once: an event through
+[`event_command`](#tell-an-agent-about-each-new-report), a Herdr notification and a `mac_store_unreadable` log line. The
+24 hours start at the first poll that could not read it, and a poll that can read it ends the spell, so a later spell is
+told again. Without `event_command` only the notification and the log line say it. A store never read is not told; `doctor` names it. `doctor` runs with the rights of the terminal it is started
+from, so it can read a folder that macOS keeps from the installed listener. Compare with the listener's own `mac_store`
+lines.
+
 Set `app_group` to an App Group identifier such as `group.com.example.myapp` when that app stores its evidence in the group's `Documents` directory. Every index, report-folder, log and crash copy then uses `devicectl`'s `appGroupDataContainer` domain with the group identifier. Without it, copies use `appDataContainer` with the bundle ID as before. `bundle` still identifies the app for reports and tracker configuration. The selected group must belong to the installed app and be accessible on the paired device; a wrong group can prevent the listener from reading the index. The listener does not fall back to the app's private Documents. `scripts/pull-reports.sh` reads the same entry: its `--check`, `bugs.jsonl`, report-folder, log, crash and `pull_extra` copies use the group too.
 
 ```json
@@ -100,7 +107,7 @@ For each eligible report the listener queues one event. On each attempt it runs 
 - the app, its version and commit when available, the device and the time the report was made;
 - the reporter's own words, whole;
 - the issue's address, the bead and its repo, or a note that the app has no tracker;
-- where the screenshot is, with the Mac's name, or whether the picture is absent or unavailable on the Mac. If the app left the picture out of a CloudKit upload, the event says the listener will copy it when it next reaches the device. If the device completes the report while the event waits, the listener updates the picture line to describe the device copy. A crash names its diagnostic file instead.
+- where the screenshot is, with the Mac's name, or whether the picture is absent or unavailable on the Mac. If the app left the picture out of a CloudKit upload, the event says the listener will copy it when it next reaches the device. If the device completes the report while the event waits, the listener updates the picture line to describe the device copy. A crash names its diagnostic file instead, and a [Mac crash's call stack](#mac-crashes) when there is one.
 
 Exit code 0 means the program took the event. If the program fails to start, exits with any other code or times out
 after 60 seconds, the listener keeps the event in [the queue in `seen.json`](../report-format.md#listener-evidence-and-delivery-state)
@@ -108,7 +115,8 @@ and retries on later polls, even after a restart. Each poll stops sending at the
 with the events tried least, oldest first among ties, so one refused event does not hold up the others.
 Filing continues and the poll records no error for a failed send. See [status](#doctor-and-status-for-agents) for the waiting count.
 The listener saves the queue before appending the inbox line because that line counts as delivery after a restart.
-The ID comes from the app bundle and report key. Record each ID once and return 0 on repeats to avoid duplicate work
+The ID comes from the app bundle and report key. A [Mac folder that can't be read](#local-mac-apps) also queues an event,
+with its own text and an ID from the app bundle and the time the spell began. Record each ID once and return 0 on repeats to avoid duplicate work
 if the listener retries after a timeout.
 
 Reports made before the first poll with `event_command` are filed as usual and not sent. The same cutoff applies each
@@ -179,7 +187,7 @@ See [first contact](#automatic-crash-discovery) for what the listener files on t
 Every step is a JSON line in `~/tmp/agent/bugs/listener.log`:
 
 - `poll_start`
-- `mac_store` (app, reachable; [local Mac apps](#local-mac-apps))
+- `mac_store` (app, reachable; [local Mac apps](#local-mac-apps)), `mac_store_unreadable` (since, why, and the event ID if one was queued)
 - `devices`
 - `device` (reachable, locked, ms)
 - `copy` (source, ok, ms, locked, stderr on failure; `empty` for a report folder with nothing in it; `missing` and `absent: path|app_not_installed` for expected misses; `error: container_lookup_failed` when the app is installed)
@@ -188,6 +196,7 @@ Every step is a JSON line in `~/tmp/agent/bugs/listener.log`:
 - `baseline` (marked_seen, unfiled), `baseline_deferred` (the GitHub issue list could not be read; no baseline yet)
 - `report`
 - `crash`, `crash_baseline`, `crash_unreadable`
+- `simulator_crash` (key, file, mac_files), `mac_crashes_unreadable`, `mac_crash_unreadable` ([Mac crashes](#mac-crashes))
 - `evidence_pending` (named evidence failed to copy; retries next poll), `evidence_given_up` (`not_copied`). For report evidence, `tries` gives the number of failures per path
 - `file` (outcome: `filed`, `seen_again`, `already_filed`, `would_file`, `filed_by_app`, `none` or `error`)
 - `completed` (key, ref, files: number of paths the CloudKit copy left out)
@@ -244,6 +253,22 @@ Manual reports use `keys` in `seen.json`; crashes use `crash_keys`. Each stream 
 For a new crash, the listener also pulls the configured log directory. Signal and exception timestamps select the latest `session_start.started` at or before the crash and include `session_t_ms`, with `session_match` explicitly marked as inferred. Logs without that metadata and MetricKit payloads have `session_match: unknown`; their available logs remain on the Mac. A failed log copy leaves the crash pending; a confirmed absent log directory allows filing with evidence marked unavailable.
 
 Each filed crash also has a local `<diagnostic-name>.report.json` sidecar containing its ID, evidence paths, inferred session and diagnostic metadata for agents.
+
+### Mac crashes
+
+A MetricKit payload from a Mac app can have no frames for the crashed thread, but macOS writes its own file about the
+same crash. For each new payload in a `mac_dir` store, the listener looks in `~/Library/Logs/DiagnosticReports` and its
+`Retired` folder for the crash file with the same process number, the app's bundle ID and a time within the payload's, give
+or take a minute. A file without a bundle ID also matches, as a process that dies early has none.
+
+- **Found:** it keeps two files beside the payload, named `<payload>.mac-<process number>`: `.ips` is macOS's file and
+  `.txt` has the cause and the crashed thread's call stack. The issue names both paths and the event names the `.txt`.
+- **The program ran in a simulator:** it files nothing, sends nothing and writes one `simulator_crash` log line. A
+  simulator's app is a Mac process, and MetricKit can hand its crash to the Mac app with the same bundle ID. A payload that
+  also holds a hang or another crash is filed, with `simulator_crashes` in its context, and the simulator crash's `.txt`
+  says that it ran in a simulator.
+- **Not found:** the crash is filed as before, and `mac_crash_files` in its context says how many were found. If macOS does
+  not let the listener read the folder, the log has `mac_crashes_unreadable`.
 
 Diagnostic contents and logs stay local. Issues contain their paths, diagnostic kind/counts and available build metadata. A failed fresh copy never scans stale local files.
 

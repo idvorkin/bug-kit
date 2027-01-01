@@ -240,7 +240,7 @@ Part of the [BugKit stories](README.md).
 
 - **Summary:** Discover crash and hang evidence without waiting for a manual report
 - **From:** BugKit agent workflow, 2026-10-10
-- **Status:** Listener host tests cover missing/unreadable manual indexes, independent baselines, backfill, log-copy retries, renamed-file deduplication and MetricKit hangs. Real-device crash discovery remains unverified.
+- **Status:** Listener host tests cover missing/unreadable manual indexes, independent baselines, backfill, log-copy retries, renamed-file deduplication, MetricKit hangs, and Mac crashes with and without macOS's file. Real-device crash discovery remains unverified.
 
 #### Acceptance Criteria:
 - A signal, exception or MetricKit diagnostic is discovered independently of `bugs.jsonl`.
@@ -248,6 +248,13 @@ Part of the [BugKit stories](README.md).
 - Initial snapshots are baselined unless `--backfill` is passed, except for what was reported after the cutoff of `event_command`; absent folders establish an empty baseline, failed copies do not.
 - Preceding session selection is explicitly marked as inferred; an unknown session is never presented as certain.
 - Failed evidence or tracker operations remain pending for later polls.
+- **Scenario:** A Mac app crashed (bug-0ldj)
+- **Given:** a MetricKit payload in the Mac app's store, and macOS's own crash file with the same process number and time
+- **Then:** the macOS file and its call stack as text are kept beside the payload, and the issue and the event name them
+- **And:** without that file the crash is filed all the same, and says that none was found
+- **Scenario:** The crash was in a simulator (bug-0ldj)
+- **Given:** MetricKit handed the Mac app the crash of a simulator's copy, as it did on 2026-12-28
+- **Then:** nothing is filed or sent, and the log has one `simulator_crash` line
 
 ---
 
@@ -648,6 +655,13 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **When:** the listener polls without `event_command` and later polls with it again
 - **Then:** the waiting event is sent. Reports made while sending was off are filed without events. New reports
   made after the first poll with the command again are sent as usual.
+
+- **Scenario:** A Mac app's folder goes silent (bug-0ldj)
+- **Given:** the listener has read a Mac app's folder before, and now can't for 24 hours, as from 2026-12-21 to 31, when
+  ten days of reports waited and nobody knew
+- **Then:** the program gets one event with the app, the folder, the reason and since when. Another comes only after the
+  folder was readable in between. Verified on the host by `test_a_mac_folder_unreadable_for_a_day_is_told_once` and
+  `test_short_gaps_and_a_folder_never_read_are_not_told`.
 
 ---
 

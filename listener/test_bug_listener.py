@@ -452,7 +452,8 @@ def test_report_keys_fall_back_to_reported_at():
 @pytest.fixture
 def listener_state(tmp_path, monkeypatch):
     for name, value in {"STATE": tmp_path, "LOG": tmp_path / "listener.log",
-                        "SEEN": tmp_path / "seen.json", "INBOX": tmp_path / "inbox.jsonl", "DRY": False}.items():
+                        "SEEN": tmp_path / "seen.json", "INBOX": tmp_path / "inbox.jsonl", "DRY": False,
+                        "MAC_CRASHES": tmp_path / "DiagnosticReports"}.items():
         monkeypatch.setattr(bl, name, value)
     monkeypatch.setattr(bl, "notify", lambda *args: None)
     return tmp_path
@@ -2743,6 +2744,167 @@ def test_a_crash_is_sent_once_although_ios_hands_it_over_twice(taker):
     signal(120, MERGE)
     bl.poll(cfg, False)
     assert len(taken(folder)) == 2
+
+
+# --- a Mac app's MetricKit crash gets macOS's call stack, and a simulator's is not a bug (seen 2026-12-28) ------
+
+
+def mac_time(epoch):
+    return bl.dt.datetime.fromtimestamp(epoch + 0.7009, bl.dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-2] + " +0000"
+
+
+def write_mac_crash(pid, epoch, *, symbol="Deck.turnTopCard()", platform=6, folder="."):
+    """A crash file in the shape macOS 27 writes: one line about the file, then the crash."""
+    folder = bl.MAC_CRASHES / folder
+    folder.mkdir(parents=True, exist_ok=True)
+    head = {"app_name": "Cards", "name": "Cards", "app_version": "2.0.0", "build_version": "8515", "platform": platform,
+            "bundleID": "local.fixture", "bug_type": "309", "os_version": "macOS 27.3.1 (26C91)"}
+    body = {"pid": pid, "procName": "Cards", "captureTime": mac_time(epoch), "faultingThread": 1,
+            "exception": {"type": "EXC_BREAKPOINT", "signal": "SIGTRAP", "codes": "0x0000000000000001, 0x000000018e81565c"},
+            "termination": {"code": 5, "namespace": "SIGNAL", "indicator": "Trace/BPT trap: 5", "byProc": "exc handler"},
+            "asi": {"libswiftCore.dylib": ["Cards/Deck.swift:41: Fatal error: Index out of range"]},
+            "threads": [{"id": 7, "frames": [{"imageOffset": 3284, "symbol": "mach_msg2_trap", "symbolLocation": 8, "imageIndex": 2}]},
+                        {"id": 8, "triggered": True, "queue": "com.apple.main-thread", "frames": [
+                            {"imageOffset": 2102876, "symbol": "_assertionFailure", "symbolLocation": 176, "imageIndex": 1},
+                            {"imageOffset": 11975932, "symbol": symbol, "symbolLocation": 40, "imageIndex": 0,
+                             "sourceFile": "Deck.swift", "sourceLine": 41},
+                            {"imageOffset": 204688, "imageIndex": 0}]}],
+            "usedImages": [{"name": "Cards"}, {"name": "libswiftCore.dylib"}, {"name": "libsystem_kernel.dylib"}]}
+    path = folder / f"Cards-{pid}-{epoch}.ips"
+    path.write_text(json.dumps(head) + "\n" + json.dumps(body, indent=2))
+    return path
+
+
+def write_payload(root, epoch, *pids, hang=False):
+    """What MetricKit hands a Mac app: the crash's own second, and often no frame for the crashed thread."""
+    at = bl.dt.datetime.fromtimestamp(epoch, bl.dt.timezone.utc)
+    crashes = [json.loads(metrickit("crash", pid=pid, bundleIdentifier="local.fixture", appVersion="2.0.0",
+                                    appBuildVersion="8515", exceptionType=6, signal=5))["crashDiagnostics"][0] for pid in pids]
+    payload = {"timeStampBegin": f"{at:%Y-%m-%d %H:%M:%S}", "timeStampEnd": f"{at:%Y-%m-%d %H:%M:%S}", "crashDiagnostics": crashes}
+    if hang:
+        payload.update(json.loads(metrickit("hang", *STARTED, "Cards+5211660", bundleIdentifier="local.fixture")))
+    (root / "crashes").mkdir(exist_ok=True)
+    (root / f"crashes/{at:%Y%m%d-%H%M%S}.json").write_text(json.dumps(payload))
+
+
+def logged(event):
+    return [row for row in map(json.loads, bl.LOG.read_text().splitlines()) if row["event"] == event]
+
+
+@pytest.mark.parametrize("folder", [".", "Retired"])
+def test_a_mac_crash_comes_with_the_call_stack_macos_kept(taker, folder):
+    cfg, root, taken_in = taker
+    at = int(bl.time.time()) + 60
+    write_mac_crash(4242, at, folder=folder)
+    write_mac_crash(4242, at - 86400, symbol="Yesterday.sameNumber()")
+    write_mac_crash(4243, at, symbol="Neighbour.sameSecond()")
+    write_payload(root, at, 4242)
+    assert bl.poll(cfg, False)["filed"] == 1
+    [(_, text)] = taken(taken_in)
+    stack = Path(text.split("Call stack: ")[1].split(" on ")[0]).read_text()
+    for said in ("process 4242", "EXC_BREAKPOINT, SIGTRAP", "Fatal error: Index out of range", "Crashed thread 1",
+                 "Deck.turnTopCard() + 40 (Deck.swift:41)", "+204688"):
+        assert said in stack
+    assert "sameNumber" not in stack and "sameSecond" not in stack and "mach_msg2_trap" not in stack
+    [record] = (Path(inbox()[-1]["dir"]) / "crashes").glob("*.report.json")
+    kept = [Path(inbox()[-1]["dir"]) / name for name in json.loads(record.read_text())["files"]]
+    assert all(path.is_file() for path in kept) and [path.suffix for path in kept] == [".json", ".ips", ".txt", ".json"]
+
+
+def test_a_crash_in_a_simulator_files_nothing_and_logs_one_line(taker):
+    cfg, root, taken_in = taker
+    at = int(bl.time.time()) + 60
+    write_mac_crash(4242, at, platform=7)
+    write_payload(root, at, 4242)
+    for _ in range(2):
+        result = bl.poll(cfg, False)
+        assert result["filed"] == result["crashes"] == result["errors"] == 0
+    assert not taken(taken_in) and not bl.INBOX.exists()
+    assert [row["mac_files"] for row in logged("simulator_crash")] == [[f"Cards-4242-{at}.ips"]] and not logged("crash")
+
+
+@pytest.mark.parametrize("others", [{"pids": (4243,)}, {"hang": True}])
+def test_a_simulator_crash_does_not_hide_what_came_with_it(taker, others):
+    cfg, root, _ = taker
+    at = int(bl.time.time()) + 60
+    write_mac_crash(4242, at, platform=7)
+    write_mac_crash(4243, at)
+    write_payload(root, at, 4242, *others.get("pids", ()), hang=others.get("hang", False))
+    assert bl.poll(cfg, False)["filed"] == 1 and not logged("simulator_crash")
+    stacks = {path.name.split(".mac-")[1]: path.read_text() for path in (Path(inbox()[-1]["dir"]) / "crashes").glob("*.mac-*.txt")}
+    assert {name: "ran in a simulator" in text for name, text in stacks.items()} == {
+        "4242.txt": True, **{f"{pid}.txt": False for pid in others.get("pids", ())}}
+
+
+@pytest.mark.parametrize("folder", ["missing", "refused", "another day's"])
+def test_a_mac_crash_without_macos_file_is_filed_and_says_so(taker, folder):
+    cfg, root, taken_in = taker
+    at = int(bl.time.time()) + 60
+    if folder != "missing":
+        write_mac_crash(4242, at if folder == "refused" else at - 86400, platform=7)
+    if folder == "refused":
+        bl.MAC_CRASHES.chmod(0)
+    write_payload(root, at, 4242)
+    try:
+        assert bl.poll(cfg, False)["filed"] == 1
+    finally:
+        if folder == "refused":
+            bl.MAC_CRASHES.chmod(0o700)
+    [(_, text)] = taken(taken_in)
+    assert "Crash file: " in text and "Call stack" not in text
+    [record] = (Path(inbox()[-1]["dir"]) / "crashes").glob("*.report.json")
+    assert json.loads(record.read_text())["context"]["mac_crash_files"].startswith("0 of 1 ")
+    assert bool(logged("mac_crashes_unreadable")) == (folder == "refused")
+
+
+# --- a Mac folder that stays unreadable is told (the Mac app's folder of 2026-12-21 to 31, which nobody heard of) -----
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Hours to add to the real time."""
+    ahead = {"hours": 0}
+
+    class Clock(bl.dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return super().now(tz) + bl.dt.timedelta(hours=ahead["hours"])
+    monkeypatch.setattr(bl.dt, "datetime", Clock)
+    return ahead
+
+
+def test_a_mac_folder_unreadable_for_a_day_is_told_once(taker, clock):
+    cfg, root, taken_in = taker
+
+    def told_after(hours):
+        clock["hours"] = hours
+        bl.poll(cfg, False)
+        return len(taken(taken_in))
+    try:
+        root.chmod(0)
+        assert [told_after(hours) for hours in (1, 24, 26, 60)] == [0, 0, 1, 1]
+        root.chmod(0o700)
+        assert told_after(61) == 1
+        root.chmod(0)
+        assert [told_after(hours) for hours in (62, 80, 87)] == [1, 1, 2]
+    finally:
+        root.chmod(0o700)
+    text = taken(taken_in)[0][1]
+    assert "fixture's Mac app" in text and str(root) in text and "Permission denied" in text
+
+
+def test_short_gaps_and_a_folder_never_read_are_not_told(taker, clock, tmp_path_factory):
+    cfg, root, taken_in = taker
+    cfg["apps"].append({**cfg["apps"][0], "name": "later", "bundle": "local.later",
+                        "mac_dir": str(tmp_path_factory.mktemp("none") / "not made yet")})
+    try:
+        for hours in range(0, 60, 10):  # away at every second look, never for a day at a time
+            root.chmod(0 if hours % 20 else 0o700)
+            clock["hours"] = hours
+            bl.poll(cfg, False)
+    finally:
+        root.chmod(0o700)
+    assert not taken(taken_in) and not logged("mac_store_unreadable")
 
 
 @pytest.mark.parametrize("command", ["take-event", 7, "take '{id}"])
