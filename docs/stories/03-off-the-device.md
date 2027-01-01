@@ -577,8 +577,8 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
   - when the report's ordinary inbox line was never written (the create timed out, or the inbox or the iCloud copy
     failed), that line and its notification come instead;
   - no second issue is filed, and later polls do nothing more;
-  - when a file can't be copied, the comment fails or the inbox can't be written, the next poll tries again; a comment
-    is tried at most 10 times, and one that was posted is not posted again because the inbox failed.
+  - when a file can't be copied, the comment fails or the inbox can't be written, the next poll tries again; a copy
+    is tried at six polls, and then the comment says which files never came; a comment is tried at most 10 times, and one that was posted is not posted again because the inbox failed.
 
 - **Scenario:** What can't be left out is too big
 - **Given:** a report whose state files alone are over the limit
@@ -590,6 +590,62 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Then:** it is tried once more, without its biggest files, and filed like any other; a report the Mac already has is
   not filed twice
 - **And:** when that try fails, for whatever reason, it is the last one: later launches don't ask iCloud for it
+
+---
+
+### The listener: each new report wakes an agent
+
+- **Summary:** An agent hears of each new report by itself, in the reporter's own words, without anyone watching a file
+- **From:** a request of 2026-12-31: reports were filed, but the agent that hands out the work only heard of them while
+  another agent's session happened to watch the inbox
+- **Issues:** bug-gk7k
+- **Status:** `event_command`, `queue_event` and `send_events` in `listener/bug-listener`, verified on the host by the
+  listener tests from `test_a_new_report_is_sent_once_in_the_reporters_own_words` on, with a real program as the taker.
+  One made-up report went through the listener to a real agent's inbox on 2026-12-31 and arrived whole, once.
+
+#### Use Case:
+- **As the** person who shakes the phone to report a problem
+- **I want** the agent that hands out the work to get my report at once, in my own words
+- **so that** I never have to say it a second time
+
+#### Acceptance Criteria:
+- **Scenario:** A new report
+- **Given:** `event_command` is set and the listener has polled once since
+- **When:** a report made after that is filed
+- **Then:** the program gets one event with the app, its version, the whole words, the issue's address and the picture's
+  path on the Mac; later polls send nothing more.
+
+- **Scenario:** Nobody takes the event
+- **When:** the program fails or does not answer
+- **Then:** the report is filed all the same, `status` shows one unsent event, and a later poll sends it, also after a
+  restart; an event that is always refused does not hold up the others.
+
+- **Scenario:** The app reports by itself
+- **Given:** a crash, a hang or a report the app saved without a person
+- **Then:** its event says it is automatic, and the same fault is sent at most once in 24 hours; each one is still filed,
+  and a crash that iOS hands over twice is sent once.
+
+- **Scenario:** Old reports
+- **Given:** a report made before `event_command` was set
+- **Then:** it is filed as usual and not sent.
+
+---
+
+### The listener: a report whose evidence never copies is filed anyway
+
+- **Summary:** One folder that can't be copied no longer keeps a report from being filed
+- **From:** two automatic reports of 2026-12-31 that failed at each of 23 polls: their folders were on the iPhone with
+  nothing in them, and `devicectl` fails to copy an empty folder
+- **Issues:** bug-gk7k
+- **Status:** `empty_on_device` and `EVIDENCE_TRIES` in `listener/bug-listener`, verified on the host by
+  `test_a_report_folder_that_is_empty_on_the_device_is_not_a_failed_copy` (with what `devicectl` answered for the two
+  reports) and the two tests after it.
+
+#### Acceptance Criteria:
+- A report that names no screenshot or file, and whose folder the device says is empty, is filed at the first poll.
+- Other evidence that fails to copy is tried at six polls. Then the report is filed with its words, and the issue and the
+  inbox line name what was not copied.
+- No issue says a file is on the Mac when it is not.
 
 ---
 

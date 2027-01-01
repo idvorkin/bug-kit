@@ -4,6 +4,7 @@ import errno
 import importlib.machinery
 import importlib.util
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -2249,3 +2250,309 @@ def test_a_completion_the_inbox_refuses_does_not_stop_the_devices_later_reports(
     result = bl.poll(cfg, False)
     assert result["filed"] == 1 and result["completed"] == 0 and result["errors"] == 1
     assert inbox()[-1]["key"] == later["id"]
+
+
+# --- each new report reaches the program set as `event_command` (bug-gk7k) --------------------------------------
+
+
+@pytest.fixture
+def taker(mac_fixture, tmp_path_factory):
+    """`event_command` is a program that writes down each event it takes. It fails while the file `down` is beside it,
+    and refuses an event whose text holds what the file `refused` says. The app's empty store was met before."""
+    cfg, root, _ = mac_fixture
+    folder = tmp_path_factory.mktemp("event taker")  # a space, as in many real paths
+    (folder / "taken").mkdir()
+    program = folder / "take"
+    program.write_text("""#!/bin/sh
+cd "$(dirname "$0")" || exit 9
+[ ! -e down ] || { echo "nobody answers" >&2; exit 1; }
+cat > arriving
+[ ! -e refused ] || ! grep -q -f refused arriving || { echo "refused" >&2; exit 2; }
+mv arriving "taken/$(ls taken | wc -l | tr -d ' ') $1"
+""")
+    program.chmod(0o755)
+    path = folder / "apps.json"
+    path.write_text(json.dumps({**cfg, "event_command": f"'{program}' {{id}}"}))
+    cfg = bl.load_config(path)
+    assert bl.poll(cfg, False)["errors"] == 0
+    return cfg, root, folder
+
+
+def taken(folder):
+    """(id, text) of each event, in the order they were taken."""
+    files = sorted((folder / "taken").iterdir(), key=lambda f: int(f.name.split()[0]))
+    return [(f.name.split()[1], f.read_text()) for f in files]
+
+
+def new_report(root, **changes):
+    return write_mac_report(root, **{"reported_at": bl.now(), **changes})
+
+
+def test_a_new_report_is_sent_once_in_the_reporters_own_words(taker):
+    cfg, root, folder = taker
+    cfg["apps"][0]["tracker"] = {"kind": "github", "repo": "owner/app"}
+    note = 'The card turns over twice.\n\nI said "turn it", then it did – and again. Größe 😀 | $(date) `x`'
+    rec = new_report(root, note=note, app="Card Trainer", build="2.0.0 (8614)", commit="c74bba2f1",
+                     device="iPhone18,1 iOS 27.2.1")
+    assert bl.poll(cfg, False)["filed"] == 1
+    bl.poll(cfg, False)
+    [(_, text)] = taken(folder)
+    assert note in text and "Automatic" not in text
+    for said in ("Card Trainer (fixture)", "2.0.0 (8614)", "commit c74bba2f1", "iPhone18,1 iOS 27.2.1",
+                 "Issue: synthetic-ref\n"):
+        assert said in text
+    picture = text.split("Picture: ")[1].rsplit(" on ", 1)[0]
+    assert Path(picture).read_bytes() == b"synthetic screen" and picture.endswith(rec["screenshot"])
+
+
+def test_an_event_nobody_takes_never_stops_the_filing_and_is_sent_later(taker):
+    cfg, root, folder = taker
+    (folder / "down").touch()
+    rec = new_report(root)
+    result = bl.poll(cfg, False)
+    assert result["filed"] == 1 and result["errors"] == 0 and [line["key"] for line in inbox()] == [rec["id"]]
+    status = json.loads(invoke(["status", "--config", str(folder / "apps.json"), "--json"]).output)
+    assert status["unsent"] == 1 and not status["ok"]
+    (folder / "down").unlink()
+    for _ in range(2):  # each poll starts from seen.json alone, as after a restart
+        bl.poll(cfg, False)
+    assert [rec["note"] in text for _, text in taken(folder)] == [True]
+    status = json.loads(invoke(["status", "--config", str(folder / "apps.json"), "--json"]).output)
+    assert status["unsent"] == 0 and status["ok"]
+
+
+def test_a_refused_event_does_not_hold_up_the_others(taker):
+    cfg, root, folder = taker
+    (folder / "refused").write_text("the one it refuses\n")
+    new_report(root, note="the one it refuses")
+    new_report(root, note="the one behind it")
+    for _ in range(3):
+        bl.poll(cfg, False)
+    assert ["the one behind it" in text for _, text in taken(folder)] == [True]
+    (folder / "refused").unlink()
+    bl.poll(cfg, False)
+    assert len(taken(folder)) == 2
+
+
+def test_a_report_from_before_the_setting_is_filed_but_not_sent(taker):
+    cfg, root, folder = taker
+    old = write_mac_report(root, reported_at="2026-10-11T00:00:00Z")
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert [line["key"] for line in inbox()] == [old["id"]] and not taken(folder)
+
+
+@pytest.mark.parametrize("stopped", ["before the inbox line", "after the inbox line"])
+def test_a_listener_stopped_at_the_hand_over_still_sends_the_event_once(taker, monkeypatch, stopped):
+    cfg, root, folder = taker
+    real, rec = bl.hand_over, new_report(root)
+
+    def hand_over(*args):
+        if stopped == "after the inbox line":
+            real(*args)
+        raise KeyboardInterrupt
+    monkeypatch.setattr(bl, "hand_over", hand_over)
+    with pytest.raises(KeyboardInterrupt):
+        bl.poll(cfg, False)
+    assert not taken(folder)
+    monkeypatch.setattr(bl, "hand_over", real)
+    for _ in range(2):
+        bl.poll(cfg, False)
+    assert len(taken(folder)) == 1 and [line["key"] for line in inbox()] == [rec["id"]]
+
+
+def test_an_inbox_line_tried_again_sends_no_second_event(taker, monkeypatch):
+    cfg, root, folder = taker
+    new_report(root)
+    monkeypatch.setattr(bl, "INBOX", BrokenInbox(bl.INBOX, "open", times=1))
+    for _ in range(3):
+        bl.poll(cfg, False)
+    assert len(taken(folder)) == 1 and len(inbox()) == 1
+
+
+def test_the_same_automatic_error_is_sent_at_most_once_a_day(taker):
+    cfg, root, folder = taker
+
+    def error(reason):
+        new_report(root, source="auto", reason=reason, note=f"{reason}: the folder is gone", screenshot=None)
+        return bl.poll(cfg, False)["filed"]
+    assert [error("Cards.read"), error("Cards.read"), error("Cards.write")] == [1, 1, 1]
+    texts = [text for _, text in taken(folder)]
+    assert [next(line for line in text.splitlines() if line.startswith("Reason: ")) for text in texts] == [
+        "Reason: Cards.read.", "Reason: Cards.write."]
+    assert all(text.startswith("Automatic error report, which nobody wrote") and "Picture: none." in text for text in texts)
+    seen = json.loads(bl.SEEN.read_text())
+    yesterday = (bl.dt.datetime.now(bl.dt.timezone.utc) - bl.dt.timedelta(hours=24, minutes=1)).isoformat()
+    seen["_events"]["faults"] = {fault: yesterday for fault in seen["_events"]["faults"]}
+    bl.SEEN.write_text(json.dumps(seen))
+    error("Cards.read")
+    assert len(taken(folder)) == 3
+
+
+# The layout and the system frames are those of crashes an iPad wrote; the app's own frames are made up.
+HANDLER = """0   Cards.debug.dylib                   0x0000000104041188 $s6BugKit15writeSignalFileyys5Int32VF + 1852
+1   Cards.debug.dylib                   0x000000010403fc58 $s6BugKit15writeSignalFileyys5Int32VF + 172
+2   Cards.debug.dylib                   0x000000010403e944 $s6BugKit18crashSignalHandleryys5Int32VF + 96
+3   Cards.debug.dylib                   0x000000010403e8dc $s6BugKit18crashSignalHandleryys5Int32VFTo + 12
+4   libsystem_platform.dylib            0x000000019542121c BE97AAD8-FA2C-35F4-9EA7-E2C41DB756AB + 16924
+"""
+INK = """5   PencilKit                           0x00000001d41a55b0 $s9PencilKit5PKInkV7inkTypeAA12PKInkingToolV03InkE0Ovg + 60
+6   Cards.debug.dylib                   0x00000001039f2c74 $s5Cards10WhiteboardC7strokesSayAA6StrokeVGyF + 5312
+7   libswiftCore.dylib                  0x000000018ae1e008 $sSTsE7flatMapySay7ElementQyd__Gqd__ABQzKXEKSTRd__lF + 948
+8   PaperKit                            0x00000001e682de88 997D9802-D462-3CCF-9A39-024870E5EE7E + 2018952
+"""
+MERGE = """5   libswiftCore.dylib                  0x000000018af2a9a8 $ss17_assertionFailure__4file4line5flagss5NeverOs12StaticStringV + 176
+6   Coherence                           0x00000001c6a250f0 1B8E2C0D-7D9C-3F43-9A55-0A4D3F1C7E21 + 151792
+7   PaperKit                            0x00000001e6b14a14 997D9802-D462-3CCF-9A39-024870E5EE7E + 5070868
+"""
+
+
+def relaunched(frames):
+    """The same crash after another launch: every address moved, every place in the code stayed."""
+    return re.sub(r"0x0000000(\w{9})", lambda m: f"0x0000000{int(m[1], 16) + 0x4C8000:09x}", frames)
+
+
+def metrickit(kind, *frames, **meta):
+    """A payload whose attributed thread has `frames` ("binary+offset") in MetricKit's nested form, first one outermost."""
+    level = []
+    for frame in reversed(frames):
+        binary, offset = frame.rsplit("+", 1)
+        level = [{"binaryName": binary, "offsetIntoBinaryTextSegment": int(offset), "sampleCount": 1, "subFrames": level}]
+    stacks = [{"threadAttributed": False, "callStackRootFrames": [{"binaryName": "libsystem_kernel.dylib",
+                                                                   "offsetIntoBinaryTextSegment": 3284, "sampleCount": 1}]},
+              {"threadAttributed": True, "callStackRootFrames": level}]
+    return json.dumps({f"{kind}Diagnostics": [{"diagnosticMetaData": meta, "callStackTree": {"callStacks": stacks}}]})
+
+
+RAISED = ("libsystem_kernel.dylib+45564", "libsystem_pthread.dylib+29760", "libsystem_c.dylib+498028", "libc++abi.dylib+15772",
+          "libobjc.A.dylib+201748", "CoreFoundation+1123812")
+ASKED = ("HealthKit+1320284", "Cards+2271840", "Cards+2200469")
+STARTED = ("dyld+21943", "Cards+88123", "SwiftUI+268815", "UIKitCore+762315", "GraphicsServices+3875", "CoreFoundation+243699")
+KILLED = ("libsystem_kernel.dylib+3284", "libdispatch.dylib+120988", "libxpc.dylib+105184", "Foundation+228804")
+
+
+@pytest.mark.parametrize("name, one, other, same", [
+    ("signal.txt", "signal 5\n" + HANDLER + INK, "signal 5\n" + relaunched(HANDLER + INK), True),
+    ("signal.txt", "signal 5\n" + HANDLER + INK, "signal 5\n" + HANDLER + MERGE, False),
+    ("signal.txt", "signal 5\n" + HANDLER + INK, "signal 11\n" + HANDLER + INK, False),
+    ("payload.json", metrickit("crash", *RAISED, *ASKED, "SwiftUI+268815", exceptionType=10, signal=6),
+     metrickit("crash", *RAISED, *ASKED, "UIKitCore+762315", "Cards+88123", exceptionType=10, signal=6), True),
+    ("payload.json", metrickit("crash", *RAISED, "HealthKit+1320284", exceptionType=10, signal=6),
+     metrickit("crash", *RAISED, "AVFAudio+459484", exceptionType=10, signal=6), False),
+    ("payload.json", metrickit("crash", *KILLED, "FileProvider+25780", exceptionType=10, signal=9),
+     metrickit("crash", *KILLED, "PhotoLibraryServicesCore+553504", exceptionType=10, signal=9), False),
+    ("payload.json", metrickit("hang", *STARTED, "Cards+5211660", "libsystem_kernel.dylib+3284"),
+     metrickit("hang", *STARTED, "Cards+7331188", "libsystem_kernel.dylib+3284"), False)],
+    ids=["relaunched", "another place", "another signal", "reached another way", "another raise", "another kill", "another hang"])
+def test_crashes_count_as_one_fault_only_when_the_same_place_failed(listener_state, name, one, other, same):
+    faults = []
+    for text in (one, other):
+        (listener_state / name).write_text(text)
+        kind = "metrickit" if name.endswith(".json") else "signal"
+        faults.append(bl.faults_of({"id": text, "files": [name], "context": {"diagnostic_kind": kind}}, listener_state))
+    assert (faults[0] == faults[1]) is same
+    assert not any("unreadable" in fault for fault in faults[0] | faults[1])
+
+
+def test_a_crash_is_sent_once_although_ios_hands_it_over_twice(taker):
+    cfg, root, folder = taker
+    crashes = root / "crashes"
+    crashes.mkdir()
+    at = int(bl.time.time()) + 60  # after the setting, whatever the fraction of this second
+
+    def signal(seconds, frames):
+        (crashes / f"signal-{at + seconds}.txt").write_text("signal 5\n" + HANDLER + frames)
+    signal(0, INK)
+    assert bl.poll(cfg, False)["filed"] == 1
+    stamp = bl.dt.datetime.fromtimestamp(at, bl.dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    (crashes / f"{stamp}.json").write_text(
+        metrickit("crash", "PencilKit+3343824", "Cards.debug.dylib+7335028", exceptionType=6, signal=5))
+    assert bl.poll(cfg, False)["filed"] == 1
+    signal(90, relaunched(INK))
+    assert bl.poll(cfg, False)["filed"] == 1
+    [(_, text)] = taken(folder)
+    assert text.startswith("Automatic crash or hang report, which nobody wrote")
+    crash_file = text.split("Crash file: ")[1].rsplit(" on ", 1)[0]
+    assert Path(crash_file).read_text() == "signal 5\n" + HANDLER + INK
+    signal(120, MERGE)
+    bl.poll(cfg, False)
+    assert len(taken(folder)) == 2
+
+
+@pytest.mark.parametrize("command", ["take-event", 7, "take '{id}"])
+def test_an_event_command_that_cannot_work_is_refused(cli_config, command):
+    cfg = json.loads(cli_config.read_text())
+    cli_config.write_text(json.dumps({**cfg, "event_command": command}))
+    with pytest.raises(ValueError):
+        bl.load_config(cli_config)
+
+
+# --- evidence that can never be copied does not hold a report back for ever (bug-gk7k) --------------------------
+
+
+# What devicectl said at every look about a report folder that was on the iPhone with nothing in it.
+NOTHING_COPIED = ("ERROR: The file “20261231-202348” couldn’t be opened because there is no such file. "
+                  "(NSCocoaErrorDomain error 260 (0x104)) | The operation couldn’t be completed. No such file or directory "
+                  "(NSPOSIXErrorDomain error 2)")
+
+
+@pytest.mark.parametrize("files, listing_rc, screenshot, filed", [
+    ([], 0, None, True),
+    ([{"name": "screen.png"}], 0, None, False),
+    ([], 1, None, False),  # a folder that is not there
+    ([], 0, "bugs/20261231-202348/screen.png", False)],
+    ids=["empty", "not empty", "not there", "should hold a picture"])
+def test_a_report_folder_that_is_empty_on_the_device_is_not_a_failed_copy(
+        listener_state, monkeypatch, files, listing_rc, screenshot, filed):
+    rec = {"id": "1E8E6042-4ED1-4B13-ADAD-0CF8304383B3", "source": "auto", "reason": "Cards.read", "note": "Cards.read failed",
+           "reported_at": "2026-12-31T20:23:48Z", "folder": "bugs/20261231-202348", "files": [], "screenshot": screenshot}
+
+    def run(cmd, **kwargs):
+        source = cmd[cmd.index("--source") + 1] if "--source" in cmd else None
+        if source == "Documents/bugs.jsonl":
+            Path(cmd[cmd.index("--destination") + 1]).write_text(json.dumps(rec) + "\n")
+            return 0, "", ""
+        if source == "Documents/crashes":
+            return 1, "", NO_FILE_NODE
+        if source == "Documents/bugs/20261231-202348":
+            return 1, "", NOTHING_COPIED
+        assert cmd[:5] == ["xcrun", "devicectl", "device", "info", "files"], cmd
+        assert cmd[cmd.index("--subdirectory") + 1] == "Documents/bugs/20261231-202348"
+        Path(cmd[cmd.index("--json-output") + 1]).write_text(json.dumps({"result": {"files": files}}))
+        return listing_rc, "", ""
+    monkeypatch.setattr(bl, "run", run)
+    monkeypatch.setattr(bl, "list_devices", lambda: [{"id": "phone-id", "dir": "iphone", "type": "iPhone", "model": "phone"}])
+    monkeypatch.setattr(bl, "probe", lambda dev: {"locked": False})
+    cfg = {"apps": [{"name": "app", "bundle": "app.bundle", "tracker": {"kind": "none"}}]}
+    assert bl.poll(cfg, True)["errors"] == (0 if filed else 1)
+    assert [line["key"] for line in inbox()] == ([rec["id"]] if filed else [])
+
+
+def test_a_report_whose_evidence_never_copies_is_filed_at_the_sixth_look(mac_fixture, monkeypatch):
+    cfg, root, _ = mac_fixture
+    cfg["apps"][0]["tracker"] = {"kind": "github", "repo": "owner/app"}
+    fake = Tracker("github")
+    monkeypatch.setattr(bl, "Filer", REAL_FILER)
+    monkeypatch.setattr(bl, "run", fake)
+    bl.poll(cfg, False)
+    rec = write_mac_report(root, note="the words must not be lost")
+    bl.shutil.rmtree(root / "bugs/sample")
+    for _ in range(5):
+        assert bl.poll(cfg, False)["errors"] == 1 and not inbox()
+    fake.answers = [127]  # the sixth look gives up on the evidence, but cannot file
+    assert bl.poll(cfg, False)["errors"] == 1 and not fake.issues
+    assert bl.poll(cfg, False)["errors"] == 0
+    assert bl.poll(cfg, False)["new"] == 0
+    [body] = fake.issues
+    assert "the words must not be lost" in body and "| Not copied | `bugs/sample`" in body
+    assert "| Screenshot |" not in body and "| File |" not in body and "pulled to" in body  # the log did copy
+    assert [(line["key"], line["not_copied"]) for line in inbox()] == [(rec["id"], ["bugs/sample"])]
+
+
+def test_a_completion_whose_files_never_copy_ends_at_the_sixth_look(incomplete):
+    cfg, root, rec, fake = incomplete("github")
+    write_mac_report(root, identity=rec["id"])
+    bl.shutil.rmtree(root / "bugs/sample")
+    assert [bl.poll(cfg, False)["completed"] for _ in range(7)] == [0, 0, 0, 0, 0, 1, 0]
+    [(_, comment)] = fake.comments
+    assert "never came" in comment and "`bugs/sample/extra.txt`" in comment and "now on the Mac" not in comment
+    assert len(fake.issues) == 1 and [line.get("not_copied") for line in inbox()] == [None, ["bugs/sample"]]

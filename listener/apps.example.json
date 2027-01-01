@@ -1,5 +1,6 @@
 {
   "poll_seconds": 300,
+  "event_command": "agent-inbox add --source bug-listener --request-id {id} -",
   "cockpit": "https://cockpit.example.com",
   "ota": {
     "host": "developer@builds-host",
