@@ -18,10 +18,12 @@ enum BugKitUpdatesPage {
     static func upToDateLine(
       _ listing: CockpitBuild, running: BugKitRunningBuild, index: CockpitBuildIndex
     ) -> LocalizedStringResource {
-      if BugKitUpdates.builds(for: running, in: index).first == listing {
+      let thisBuild = "\(running.version) (\(running.build))"
+      // The same commit can be listed again under another number, which isn't the build that is running.
+      if listing.versionAndBuild == thisBuild, BugKitUpdates.builds(for: running, in: index).first == listing {
         return "The newest build on the Cockpit, \(listing.versionAndBuild), is this one."
       }
-      return "The Cockpit has nothing newer to install than \("\(running.version) (\(running.build))")."
+      return "The Cockpit has nothing newer to install than \(thisBuild)."
     }
   #endif
 
