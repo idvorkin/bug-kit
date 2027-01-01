@@ -37,6 +37,7 @@ targets:
       - ../BugKitTests/AppleDictationWordsTests.swift
       - ../BugKitTests/BusyTests.swift
       - ../BugKitTests/InstallCautionTests.swift
+      - ../BugKitTests/InstallMomentTests.swift
       - ../BugKitTests/InteractionDiagnosticsTests.swift
       - ../BugKitTests/ReportKeepOutTests.swift
       - ../BugKitTests/ReportSaveDialogTests.swift

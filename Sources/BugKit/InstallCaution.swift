@@ -18,13 +18,25 @@ public struct BugKitInstallCaution: Equatable, Sendable {
 }
 
 extension BugKitUpdates {
-  /// What the person was waiting for when they chose `BugKitInstallCaution.later` is over: the banner may come back,
-  /// and the next opening asks again. Does nothing when nobody waits. Any thread, also in the background.
-  public static func endInstallWait(logger: BugLogger? = nil) {
-    endInstallWait(logger: logger, defaults: .standard)
+  /// A good moment for an install has come, such as the end of a workout. Call it each time, also when nobody waits:
+  /// - the wait that `BugKitInstallCaution.later` began is over: the banner may come back, and the next opening asks;
+  /// - on an iPhone or iPad, a Mac that installs builds by itself may replace an app that asks it to wait for a good
+  ///   moment (`BugKitInstallAtGoodMoment` in its Info.plist), until the calendar day of `moment` ends.
+  ///
+  /// Pass `moment` when the app learns of it late: yesterday's workout is no good moment today. Call it from the app, not
+  /// from an extension. Any thread, also in the background.
+  public static func endInstallWait(at moment: Date = Date(), logger: BugLogger? = nil) {
+    endInstallWait(at: moment, logger: logger, defaults: .standard, file: BugKitInstallMoment.file)
   }
 
-  static func endInstallWait(logger: BugLogger?, defaults: UserDefaults) {
+  static func endInstallWait(at moment: Date, logger: BugLogger?, defaults: UserDefaults, file: URL?) {
+    if let file {
+      do {
+        try BugKitInstallMoment.save(moment, to: file)
+      } catch {
+        logger?("updates", ["action": .string("install_moment_unsaved"), "error": .string("\(error)")])
+      }
+    }
     guard defaults.object(forKey: BugKitUpdateMonitor.waitKey) != nil else { return }
     defaults.removeObject(forKey: BugKitUpdateMonitor.waitKey)
     logger?("updates", ["action": .string("install_wait_over")])

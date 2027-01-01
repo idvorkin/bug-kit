@@ -398,6 +398,10 @@ scripts/bugkit-device-update.py unschedule
   in its own folder ([what it holds](../report-format.md#running-state)), which the script reads with `devicectl`. A running app
   whose file is missing, unreadable or from another launch or build is left alone. So an app's first build with this BugKit
   arrives only while the app is closed, or by hand.
+- **An app can ask to wait for a good moment** (story 111), with `BugKitInstallAtGoodMoment` in the Info.plist of the build on
+  offer. Then a build, a hotfix too, goes on only on a day when the app has said that one has come, from then until that day
+  ends on the device, and by the rule above. Until then, and when the app's word can't be read, the script holds the build and logs why.
+  A day without one brings no update ([what the app does](../integration.md#let-a-mac-install-only-at-a-good-moment)).
 - **An app that seldom stops** may never be found closed. Larry was running at every look of a trial on a real iPad, so it
   gets nothing this way until its installed build writes that file.
 - **Parts of the app** that run by themselves, such as a keyboard or a share sheet, hold an install too. Widgets don't.

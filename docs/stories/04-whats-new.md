@@ -826,6 +826,46 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** a build that didn't pass its round and is no hotfix, with a lower number, of another app, with another checksum or from another address, or not made for this device
 - **Then:** nothing changes, and the log says why
 
+### User Story 111:
+
+- **Summary:** An update that installs itself waits until the app says that a good moment has come
+- **From:** Exercise Analyzer, whose watch app is gone for some minutes after an update, on a day when a workout may still come; bead bug-wqmc
+- **Status:**
+  - `BugKitInstallAtGoodMoment` in an app's Info.plist, off by default; `BugKitUpdates.endInstallWait` names the moment (`BugKitInstallMoment`), and `scripts/bugkit-device-update.py` waits for it. Verified on the host by `InstallMomentTests` and, with a stand-in for `devicectl`, by `scripts/tests/test_device_update.py`; its answer for a missing file is the one a real iPhone and iPad gave (2026-12-31). Still to do: a real moment read from an iPhone, with the first app that asks.
+
+#### Use Case:
+- **As someone** who trains with a watch app that an update takes away for some minutes
+- **I want** the Mac at home to update that app only once the day's workout is done
+- **so that** updates still come by themselves and never cost me a workout
+
+#### Acceptance Criteria:
+- **Scenario:** The day's workout is done
+- **Given:** an app that asks to wait, and a newer tested build
+- **When:** the app says that a good moment has come
+- **Then:** the Mac installs the build that day, by the rules of story 109: never while the app is on screen or busy
+
+- **Scenario:** Not yet
+- **Given:** the app has named no moment, or the last one was on an earlier day
+- **Then:** the build waits, and the log says which
+
+- **Scenario:** No answer
+- **Given:** the app's word can't be read
+- **Then:** the build waits, and the log says why it couldn't be read
+
+- **Scenario:** Told late
+- **Given:** the app learns today of a workout that ended yesterday
+- **Then:** the build still waits
+
+- **Scenario:** A day without a workout
+- **Then:** nothing is installed by itself that day, however long the build has waited; the banner still offers it
+
+- **Scenario:** One kind of device
+- **Given:** the app asks on the iPhone only
+- **Then:** the iPad gets the build as story 109 says
+
+- **Scenario:** An app that doesn't ask
+- **Then:** its builds are installed as story 109 says
+
 ### User Story 038:
 
 - **Summary:** Every app's main is published to the Cockpit after its merges, so an installed build can offer it

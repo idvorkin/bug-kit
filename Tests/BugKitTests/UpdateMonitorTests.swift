@@ -509,7 +509,7 @@ private let new = listed("app-cccc3333", sha: "cccc3333", number: "120", at: "20
   // Updates installs during the wait too; cancelled again, that doesn't use up the question after it.
   check.markAsked(new)
   clock.now += 20 * 60
-  BugKitUpdates.endInstallWait(logger: { log.record($0, $1) }, defaults: store)
+  BugKitUpdates.endInstallWait(at: clock.now, logger: { log.record($0, $1) }, defaults: store, file: nil)
   #expect(log.events.last?["action"] == .string("install_wait_over"))
   #expect(check.banner?.name == new.name)
   #expect(check.nextQuestion(openedAt: clock.now)?.name == new.name)

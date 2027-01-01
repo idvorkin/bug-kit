@@ -17,6 +17,9 @@ while the build is copied, and the copy is stopped when it is opened or becomes 
 opened in the last seconds of the copy can still be closed once. The script never opens, quits or deletes the app, and an
 app's first install is by hand. An older build put back by hand stays until a build newer than the one left is out.
 
+An app whose Info.plist asks for it (BugKitInstallAtGoodMoment) also waits until it has said that a good moment has come. That
+counts for the rest of its day; with no such word, or one that can't be read, nothing is installed (story 111).
+
 Exits: 64 usage or config, 69 the Cockpit or the list of devices is out of reach, 74 this Mac's disk or launchd, 75 another
 run is on, 76 an answer that can't be read. A device or an app that has to wait is no failure: 0, and a line. `run` prints a line only when what it
 says changed.
@@ -49,6 +52,8 @@ LABEL = "com.bugkit.device-update"
 BACKGROUND_ITEM = Path(__file__).resolve().parent / "background-item.sh"
 LOG = HOME / "Library/Logs/bugkit-device-update.log"
 STATE_FILE = "Library/Application Support/BugKit/running.json"  # BugKitRunningState.path
+MOMENT_FILE = "Library/Application Support/BugKit/install-moment.json"  # BugKitInstallMoment.path
+MOMENT_KEY = "BugKitInstallAtGoodMoment"
 CALL_LIMIT = 60
 WATCH_LIMIT = 10  # for each call while a build is copied: the copy goes on until the look has its answers
 INSTALL_LIMIT = FETCH_LIMIT = 900
@@ -62,6 +67,10 @@ class Stop(Exception):
     def __init__(self, why, code=0):
         super().__init__(why)
         self.code = code
+
+
+class NoFile(Stop):
+    pass
 
 
 # ---- The Cockpit (its docs/builds-contract.md) ----
@@ -140,8 +149,9 @@ def package_path(bundle):
     return FOLDER / f"{bundle}.ipa"
 
 
-def contents(ipa, bundle, build):
-    """(the devices it may be installed on, the folders of extensions that are idle by nature)."""
+def contents(ipa, bundle, build, device):
+    """(the devices it may be installed on, the folders of extensions that are idle by nature, whether the app asks to wait
+    for a good moment on this kind of device)."""
     try:
         with zipfile.ZipFile(ipa) as z:
             names = z.namelist()
@@ -165,7 +175,9 @@ def contents(ipa, bundle, build):
     found = facts.get("CFBundleIdentifier"), number(facts.get("CFBundleVersion"))
     if found != (bundle, build):
         raise Stop(f"its package holds {found[0]} build {found[1]}")
-    return profile.get("ProvisionedDevices") or [], idle
+    # iOS's own suffix for a key that counts on one kind of device. Anything but a plain false asks.
+    asks = facts.get(f"{MOMENT_KEY}~{device.lower()}", facts.get(MOMENT_KEY, False)) is not False
+    return profile.get("ProvisionedDevices") or [], idle, asks
 
 
 # ---- The devices ----
@@ -183,6 +195,8 @@ def devicectl(*args, listing=None, limit=CALL_LIMIT):
         if done.returncode != 0:
             if "error 10003 " in done.stderr:
                 raise Stop("it hasn't been unlocked for a while")
+            if "error 7005 " in done.stderr:
+                raise NoFile("there is no such file")
             raise Stop("no answer: " + ((done.stderr.strip().splitlines() or ["devicectl failed"])[0])[:160])
         if listing is None:
             return None
@@ -196,10 +210,11 @@ def devicectl(*args, listing=None, limit=CALL_LIMIT):
 
 
 def paired():
-    """[(name, udid)] of the real iPhones and iPads, whether they can be reached now or not."""
+    """[(name, udid, "iPhone" or "iPad")] of the real iPhones and iPads, whether they can be reached now or not."""
     try:
         found = devicectl("list", "devices", listing="devices")
-        return [(d["deviceProperties"]["name"], d["hardwareProperties"]["udid"]) for d in found
+        return [(d["deviceProperties"]["name"], d["hardwareProperties"]["udid"], d["hardwareProperties"]["deviceType"])
+                for d in found
                 if d["hardwareProperties"].get("reality") == "physical"
                 and d["hardwareProperties"].get("deviceType") in ("iPhone", "iPad")
                 and d["connectionProperties"].get("pairingState") == "paired"]
@@ -215,6 +230,32 @@ def installed(udid, limit=CALL_LIMIT):
 
 def folder(url):
     return urllib.parse.unquote(urllib.parse.urlsplit(url).path).rstrip("/")
+
+
+def app_file(udid, bundle, path, limit=CALL_LIMIT):
+    """The JSON in a file of the app's own folder."""
+    with tempfile.TemporaryDirectory() as there:
+        copy = Path(there) / "file.json"
+        devicectl("device", "copy", "from", "--device", udid, "--domain-type", "appDataContainer",
+                  "--domain-identifier", bundle, "--source", path, "--destination", str(copy), limit=limit)
+        return json.loads(copy.read_text())
+
+
+def moment_to_come(udid, bundle):
+    """Why an app that asks to wait for a good moment still waits; None on the day it named one. In doubt it waits."""
+    try:
+        said = app_file(udid, bundle, MOMENT_FILE)
+        since, until = said["at"], said["until"]
+        # The device worked out the end of its day, so its time zone may differ from this Mac's.
+        if since <= time.time() < until:
+            return None
+        since, until = (time.strftime("%F %H:%M", time.localtime(t)) for t in (since, until))
+    except NoFile:
+        return "the app asks to wait for a good moment, and hasn't named one yet"
+    except (Stop, OSError, ValueError, KeyError, TypeError, OverflowError) as e:
+        why = str(e) if isinstance(e, Stop) else type(e).__name__
+        return f"the app asks to wait for a good moment, and its answer can't be read ({why})"
+    return f"the app asks to wait for a good moment, and the one it named lasted from {since} to {until}"
 
 
 def holds(udid, bundle, idle_extensions, limit=CALL_LIMIT):
@@ -239,16 +280,11 @@ def holds(udid, bundle, idle_extensions, limit=CALL_LIMIT):
             return f"{inside.split('/')[-1]}, a part of the app, is in use"
     if not mains:
         return None
-    with tempfile.TemporaryDirectory() as there:
-        copy = Path(there) / "running.json"
-        try:
-            devicectl("device", "copy", "from", "--device", udid, "--domain-type", "appDataContainer",
-                      "--domain-identifier", bundle, "--source", STATE_FILE, "--destination", str(copy),
-                      limit=limit)
-            state = json.loads(copy.read_text())
-            pid, of, on_screen, busy = state["pid"], state["build"], state["onScreen"], state["busy"]
-        except (Stop, OSError, ValueError, KeyError, TypeError):
-            return "the app is running and doesn't say whether it is busy"
+    try:
+        state = app_file(udid, bundle, STATE_FILE, limit)
+        pid, of, on_screen, busy = state["pid"], state["build"], state["onScreen"], state["busy"]
+    except (Stop, OSError, ValueError, KeyError, TypeError):
+        return "the app is running and doesn't say whether it is busy"
     if mains != [pid] or of != build or on_screen not in (True, False) or not isinstance(busy, list):
         return "the app is running and doesn't say whether it is busy"
     if on_screen:
@@ -309,7 +345,7 @@ def held(name):
         yield
 
 
-def update(cockpit, bundle, udid, there, offer, note, dry):
+def update(cockpit, bundle, udid, kind, there, offer, note, dry):
     """What came of it, in words. `note` is what is remembered of this app on this device."""
     have = number(there[0])
     if have is None:
@@ -327,11 +363,15 @@ def update(cockpit, bundle, udid, there, offer, note, dry):
         return failed["said"]
 
     ipa = package(cockpit, bundle, offer)
-    devices, idle_extensions = contents(ipa, bundle, build)
+    devices, idle_extensions, asks = contents(ipa, bundle, build, kind)
     if udid not in devices:
         return f"{words} isn't made for this device; it has to be registered first (deploy-all.sh --register)"
+
+    def waits():
+        return (asks and moment_to_come(udid, bundle)) or holds(udid, bundle, idle_extensions)
+
     if dry:
-        why = holds(udid, bundle, idle_extensions)
+        why = waits()
         return f"{words} waits: {why}" if why else f"would install {words} over build {have}"
     with held(f"install-{bundle}.lock"), held(f"device-{udid}.lock"):
         # Both may have changed since: the package and other installs take minutes.
@@ -341,7 +381,7 @@ def update(cockpit, bundle, udid, there, offer, note, dry):
         if number(installed(udid).get(bundle, (None, None))[0]) != have:
             return f"{words} waits: the installed build just changed"
         # The last look, right before the copy.
-        why = holds(udid, bundle, idle_extensions)
+        why = waits()
         if why:
             return f"{words} waits: {why}"
         stopped, why = install(udid, ipa, lambda: holds(udid, bundle, idle_extensions, WATCH_LIMIT))
@@ -421,7 +461,7 @@ def passes(cockpit, apps, dry):
             code = max(code, e.code)
     wanted = set()
     if offers:
-        for device, udid in paired():
+        for device, udid, kind in paired():
             note = notes.setdefault(udid, {})
             try:
                 there = installed(udid)
@@ -435,7 +475,7 @@ def passes(cockpit, apps, dry):
                     continue
                 note = notes.setdefault(f"{bundle} {udid}", {})
                 try:
-                    line = update(cockpit, bundle, udid, there[bundle], offers[bundle], note, dry)
+                    line = update(cockpit, bundle, udid, kind, there[bundle], offers[bundle], note, dry)
                 except (Stop, OSError) as e:
                     line = f"build {offers[bundle]['build']} waits: {e}"
                     code = max(code, getattr(e, "code", 74))
