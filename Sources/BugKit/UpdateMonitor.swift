@@ -11,6 +11,8 @@ import Foundation
 /// What started a check, for the log.
 public enum BugKitUpdateTrigger: String, Sendable {
   case launch, foreground, background
+  /// The app's Build row came on screen.
+  case entry
 }
 
 extension BugKitUpdates {
@@ -65,6 +67,28 @@ extension BugKitUpdates {
     index.builds.contains { build in
       build.bundleID == running.bundleID && !build.isMain && sameCommit(commit(of: build), running.commit)
     }
+  }
+
+  /// Whether `build` is known to be older than `running`, so that installing it goes back: by build number, or else
+  /// listed after this build's own commit.
+  static func isOlder(_ build: CockpitBuild, than running: BugKitRunningBuild, in index: CockpitBuildIndex) -> Bool {
+    if let mine = buildNumber(running.build), let theirs = buildNumber(build.build) { return theirs < mine }
+    let listed = builds(for: running, in: index)
+    guard let own = listed.firstIndex(where: { sameCommit(commit(of: $0), running.commit) }),
+      let other = listed.firstIndex(of: build)
+    else { return false }
+    return other > own
+  }
+
+  /// Whether build numbers alone say that nothing listed is newer, also for a build the Cockpit doesn't list.
+  static func comparesByNumber(_ running: BugKitRunningBuild, in index: CockpitBuildIndex) -> Bool {
+    buildNumber(running.build) != nil
+      && builds(for: running, in: index).allSatisfy { $0.installURL == nil || buildNumber($0.build) != nil }
+  }
+
+  /// What a build's button says: "Go back to 5204" for an older one.
+  static func installTitle(_ build: CockpitBuild, older: Bool, otherwise title: String) -> String {
+    older ? "Go back to \(shortName(build))" : title
   }
 
   /// A build number that can be compared: a whole number other than 1, the Xcode template's placeholder that an
@@ -146,16 +170,63 @@ public final class BugKitUpdateMonitor {
   private let interval: TimeInterval
   private let busy: BugKitBusy
 
-  /// Posted (on the main actor) when the offer, its dismissal or a caution's wait changes, so every
-  /// window's banner follows.
+  /// Posted (on the main actor) when the Cockpit answers, a banner is closed or a caution's wait changes, so every
+  /// window's banner, Build row and open page follow.
   public static let changed = Notification.Name("BugKitUpdateMonitorChanged")
 
-  static let lastCheckKey = "bugkit.updates.lastCheck"
-  static let offerKey = "bugkit.updates.offer.main"
+  struct Source: Codable, Hashable {
+    let cockpit: URL?
+    let bundleID: String
+  }
+
+  struct Cache: Codable {
+    struct Answer: Codable {
+      let confirmed: Date
+      let commit: String?
+      let number: String
+      let offer: CockpitBuild?
+    }
+
+    let source: Source
+    var lastCheck: Date?
+    var answer: Answer?
+  }
+
+  static let cacheKey = "bugkit.updates.cache"
+  private final class Reads {
+    var next = 0
+    var lastWriter = 0
+    var latest: [Source: (order: Int, index: CockpitBuildIndex)] = [:]
+    var automatic: [Source: Int] = [:]
+  }
+
+  private static let stores = NSMapTable<UserDefaults, Reads>.weakToStrongObjects()
+
+  private var reads: Reads {
+    if let shared = Self.stores.object(forKey: defaults) { return shared }
+    let shared = Reads()
+    Self.stores.setObject(shared, forKey: defaults)
+    return shared
+  }
+
+  var source: Source { Source(cockpit: cockpit, bundleID: running.bundleID) }
+
+  private var stored: Cache? {
+    guard let data = defaults.data(forKey: Self.cacheKey) else { return nil }
+    return try? JSONDecoder().decode(Cache.self, from: data)
+  }
+
+  private var cache: Cache {
+    guard let stored, stored.source == source else { return Cache(source: source) }
+    return stored
+  }
+
+  private func save(_ cache: Cache) {
+    defaults.set(try? JSONEncoder().encode(cache), forKey: Self.cacheKey)
+  }
+
   static let dismissedKey = "bugkit.updates.dismissedCommit"
   static let announcedKey = "bugkit.updates.announcedCommit"
-  /// The last check that got an answer.
-  static let confirmedKey = "bugkit.updates.lastAnswer"
   /// The commits iOS's question was opened for, newest last.
   static let askedKey = "bugkit.updates.askedCommits"
   /// When the person chose a caution's later choice (story 110); removed when the app says the wait is over.
@@ -183,9 +254,12 @@ public final class BugKitUpdateMonitor {
   /// The newest build the last answered check found, while it is still newer than this build. Closing the banner, a
   /// busy app and a caution's later choice leave it: they hold back the offer, not the fact.
   public var newest: CockpitBuild? {
-    guard cockpit != nil, let data = defaults.data(forKey: Self.offerKey),
-      let build = try? JSONDecoder().decode(CockpitBuild.self, from: data),
-      BugKitUpdates.isOfferable(build, running: running)
+    guard cockpit != nil, let answer = cache.answer, let build = answer.offer,
+      build.bundleID == running.bundleID, BugKitUpdates.isOfferable(build, running: running)
+    else { return nil }
+    if answer.commit == running.commit, answer.number == running.build { return build }
+    guard let mine = BugKitUpdates.buildNumber(running.build), let theirs = BugKitUpdates.buildNumber(build.build),
+      theirs > mine
     else { return nil }
     return build
   }
@@ -196,34 +270,26 @@ public final class BugKitUpdateMonitor {
   /// Whether a check is due: the app names a Cockpit and none ran in the last `interval` (or the clock went back).
   public var isDue: Bool {
     guard cockpit != nil else { return false }
-    guard let last = defaults.object(forKey: Self.lastCheckKey) as? Date else { return true }
+    guard let last = cache.lastCheck else { return true }
     let since = now().timeIntervalSince(last)
     return since >= interval || since < 0
   }
 
   /// Check the Cockpit if due; otherwise do nothing. Returns the offer to show afterwards. A failed check counts
-  /// toward the interval and leaves the remembered offer alone.
+  /// toward the interval and leaves the remembered offer alone; a cancelled one doesn't count.
   @discardableResult
   public func checkIfDue(_ trigger: BugKitUpdateTrigger) async -> CockpitBuild? {
     guard isDue else { return offer }
-    // Stamped before the read, so another window's check in the meantime sees it and waits.
-    defaults.set(now(), forKey: Self.lastCheckKey)
-    let outcome = await BugKitUpdates.fetchIndex(cockpit: cockpit, running: running, load: load)
+    guard let outcome = await check(automatic: true) else { return offer }
     var fields: [String: JSONValue] = [
       "action": .string("auto_check"), "trigger": .string(trigger.rawValue), "build": .string(running.buildLine),
     ]
     switch outcome {
     case .success(let index):
-      defaults.set(now(), forKey: Self.confirmedKey)
       fields.merge(Self.fields(BugKitUpdates.status(running: running, index: index)), uniquingKeysWith: { $1 })
-      if let found = BugKitUpdates.offer(running: running, index: index),
-        let data = try? JSONEncoder().encode(found)
-      {
-        defaults.set(data, forKey: Self.offerKey)
+      if let found = newest {
         fields["offer"] = .string(found.name)
         fields["dismissed"] = .bool(isDismissed(found))
-      } else {
-        defaults.removeObject(forKey: Self.offerKey)
       }
     case .failure(let failure):
       // The copyable error Updates shows, in the session log: a background check never shows one on screen.
@@ -235,8 +301,52 @@ public final class BugKitUpdateMonitor {
       if let url = failure.url { fields["url"] = .string(url) }
     }
     logger?("updates", fields)
-    NotificationCenter.default.post(name: Self.changed, object: nil)
     return offer
+  }
+
+  /// The page and automatic checks share the order in which reads started, even across windows.
+  func check(automatic: Bool = false) async -> Result<CockpitBuildIndex, BugKitUpdatesFailure>? {
+    let reads = reads
+    reads.next += 1
+    let order = reads.next
+    if automatic {
+      reads.automatic[source] = order
+      reads.lastWriter = order
+      var current = cache
+      current.lastCheck = now()
+      save(current)
+    }
+    let outcome = await BugKitUpdates.fetchIndex(cockpit: cockpit, running: running, load: load)
+    if Task.isCancelled {
+      if automatic, reads.automatic[source] == order, var current = stored, current.source == source {
+        current.lastCheck = nil
+        save(current)
+      }
+      return nil
+    }
+    if let latest = reads.latest[source], latest.order > order {
+      return automatic ? nil : .success(latest.index)
+    }
+    if case .success(let index) = outcome {
+      reads.latest[source] = (order, index)
+      if order >= reads.lastWriter || stored?.source == source {
+        reads.lastWriter = max(reads.lastWriter, order)
+        var current = cache
+        current.answer = Cache.Answer(
+          confirmed: now(), commit: running.commit, number: running.build,
+          offer: BugKitUpdates.offer(running: running, index: index))
+        save(current)
+      }
+      NotificationCenter.default.post(name: Self.changed, object: self)
+    }
+    return outcome
+  }
+
+  func index(from notification: Notification) -> CockpitBuildIndex? {
+    guard let sender = notification.object as? BugKitUpdateMonitor, sender.defaults === defaults,
+      sender.source == source
+    else { return nil }
+    return reads.latest[source]?.index
   }
 
   /// Close the banner for this build only; a later build shows again.
@@ -263,7 +373,7 @@ public final class BugKitUpdateMonitor {
   func nextQuestion(openedAt: Date?) -> CockpitBuild? {
     guard !isWaiting, let openedAt, let build = offer, let sha = BugKitUpdates.commit(of: build), !wasAsked(sha)
     else { return nil }
-    guard let confirmed = defaults.object(forKey: Self.confirmedKey) as? Date,
+    guard let confirmed = cache.answer?.confirmed,
       (0..<interval).contains(now().timeIntervalSince(confirmed)),
       (0...BugKitUpdates.questionWindow).contains(now().timeIntervalSince(openedAt))
     else { return nil }

@@ -120,6 +120,8 @@
               .accessibilityIdentifier("bugkit-install-from-safari")
           }
         }
+        // A container of its own, or its identifier takes the place of the buttons' inside it.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bugkit-install-problem")
       }
     }

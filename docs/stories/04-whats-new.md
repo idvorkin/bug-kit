@@ -338,7 +338,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - Lists main's builds only, ordered by build number (bug-e2b): see story 036's "Only main's builds".
   - Still to do: a device check (one app behind, one up to date) once an app adopts it.
   - About merged into the page, opt-in: `BugKitUpdatesPage` (its title, order and row) verified on the host by `UpdatesWithAboutTests`; the page and its row looked at in the simulator (behind, offline, with and without About), the banner by typecheck.
-  - The facts for one Build entry per app (no screen uses them yet): one rule for which build is newer, the newest build remembered after the banner is closed, the entry's words, and the built date. Host: `UpdateMonitorTests` (`closingTheBannerKeepsTheRowSaying415IsReady`, `rowBannerAndPageNameTheSameBuild`), `BugKitAboutTests`, `test_release_scripts.py`.
+  - The facts for one Build entry per app: one rule for which build is newer, the newest build remembered after the banner is closed, the entry's words, and the built date. Host: `UpdateMonitorTests` (`closingTheBannerKeepsTheRowSaying415IsReady`, `rowBannerAndPageNameTheSameBuild`), `BugKitAboutTests`, `test_release_scripts.py`.
+  - One Build entry on iPhone and iPad: `BugKitBuildEntry`, `BugKitBuildLink`, `BugKitBuildView` and `.bugKitUpdates(_:)`. Order, folding and words on the host: `BuildEntryTests`. On a simulator (iPhone, 2027-01-01) with a sample app: a newer build waiting, the newest installed, ahead of the Cockpit, offline, busy with a caution, a refused install and the largest text size; the newest build's Install is found by its identifier on both pages. Still to do: a device check once an app adopts it.
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -349,7 +350,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** Up to date
 - **Given:** the Cockpit lists this build's commit, and no build newer than this one by story 036's rule
 - **When:** I open Updates (from the app's settings, next to About)
-- **Then:** it says "Up to date", with this build's version, build number and commit
+- **Then:** it says "Up to date", or "There is nothing newer to install" when a higher main build lacks a link or commit, with this build's version, build number and commit
 - **And:** it calls this build the newest on the Cockpit only when it is; otherwise (a newer one has no install link, or this commit is listed again under another number) it says the Cockpit has nothing newer to install than this build
 
 - **Scenario:** Behind
@@ -361,13 +362,13 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** This build isn't on the Cockpit
 - **Given:** no listed build has this build's commit (a local build, or one older than the page keeps)
-- **Then:** it says so, and lists every build the Cockpit has, newest first, with Install
+- **Then:** it says so, and lists every build the Cockpit has, newest first, with Install ("Go back to N" for an older one)
 
 - **Scenario:** No commit to compare
 - **Given:** this build's Info.plist names no commit, or a listed build has no `sha` (its ipa named none)
 - **Then:**
   - a build with no commit is never counted as newer: it is left out of the newer builds, and where every build is listed (this build not on the Cockpit, or no commit to compare) it shows "Commit unknown";
-  - when this build names no commit, Updates says it can't tell which builds are newer, and lists them all with Install
+  - when this build names no commit, Updates compares by number where possible. If it can't tell which builds are newer it says so. It lists all the builds with Install where available
 
 - **Scenario:** The app names its Cockpit by a setting
 - **Given:** an app that sets only `BugKitCockpitURL` in its Info.plist (its Cockpit's http or https address) and shows the settings-only Updates row
@@ -383,6 +384,33 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - the page is *About and updates*: whether a newer build waits, with Install, comes first, then the newer builds, and About's rows (name, version, commit, repository, the app's own) last, shown whether or not the Cockpit answers;
   - an app that names no Cockpit by its setting still has a row that opens About alone;
   - an app that gives no About keeps *Updates* as it was
+
+- **Scenario:** One Build entry on iPhone and iPad
+- **Given:** an app that shows BugKit's one Build entry in place of About, Updates and What's new
+- **When:** I look at its row
+- **Then:** it says "Build 412", or "Build 412 · 415 is ready" in the app's tint while a newer build waits, also after I closed the banner
+- **And when:** I open it, or the banner's *What's new*
+- **Then:** the page is "Build 412" and has, in order:
+  - this build's version, number and built date (without a stamp, the matching commit and number's Cockpit date for a clean build, otherwise "Unknown"), also when the Cockpit doesn't list it;
+  - "Build 415 is ready" with Install, and beside it the app's caution, what an install waits for and any install problem; with nothing newer "You have the newest", or "There is nothing newer to install" when a higher main build lacks a link or commit;
+  - what's new: all that was added since my build; with nothing newer my build's latest day; "Everything new this month" opens the full list;
+  - Details, closed until I tap it: commit, repository, the app's own rows, the other builds the Cockpit keeps with their Install, and licences
+- **And given:** the Cockpit can't be reached
+- **Then:** the second part is the copyable error with Retry, and the rest of the page still shows
+- **And given:** the app names no Cockpit by its setting
+- **Then:** the page has this build, what's new and Details only
+
+- **Scenario:** This build is newer than all the Cockpit has
+- **Given:** I run build 8614, which the Cockpit doesn't list, and its highest is 8587
+- **When:** I open the Build page or Updates
+- **Then:** it says "You have the newest", no button is called *Install the newest*, and the one for 8587 says "Go back to 8587"
+- **And given:** it can't be told which is newer (no build number to compare, and this commit isn't listed)
+- **Then:** it says so, and calls none the newest
+
+- **Scenario:** The row, the banner and the page name the same build
+- **Given:** the row says 415 is ready
+- **When:** I open the page and the Cockpit has 416 by then
+- **Then:** the page offers 416, and so do the row and the banner from then on
 
 - **Scenario:** Only branch builds, or this is one (bug-0fb)
 - **Given:** the Cockpit lists builds of this app but none of main's, or this build is one it lists as a branch's
@@ -415,7 +443,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** A newer build is offered
 - **Given:** an app that names its Cockpit, and the Cockpit lists a build of this app's bundle id with a higher build number than this one
 - **When:** the app launches, or comes back to the foreground
-- **Then:** a banner at the top says "Build N is ready" with What's new (opens Updates), Install (opens the build's install link, so iOS asks and installs over the web) and a close button
+- **Then:** a banner at the top says "Build N is ready" with What's new (opens Updates, or the Build page of an app with one Build entry), Install (opens the build's install link, so iOS asks and installs over the web) and a close button
 
 - **Scenario:** Install does nothing (bug-cz4)
 - **Given:** I tap Install, on the banner or in Updates
@@ -426,15 +454,16 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **And:** every tap logs `install_open` with the link and whether iOS took it, then `install_prompt` with whether the app left the foreground (a tap that supersedes another's wait logs the earlier one first)
 
 - **Scenario:** Checked at most every 30 minutes
-- **Given:** a check ran, whatever its outcome, less than 30 minutes ago
+- **Given:** a check for this Cockpit and bundle ID ran, whatever its outcome (one cancelled before its answer doesn't count), less than 30 minutes ago
 - **When:** the app comes back to the foreground, or another window opens
 - **Then:** it doesn't check again, and the banner it last found (if any) still shows, across a relaunch too
+- **And:** another Cockpit or bundle ID starts without that offer, confirmation or throttle. An earlier request finishing after a later answer leaves the page and the remembered answer alone.
 
 - **Scenario:** Dismissed per build
 - **Given:** I closed the banner for build N
 - **When:** a later check finds build N again, or the app relaunches
 - **Then:** no banner; once a build with another commit and a higher number is listed, the banner offers it
-- **And:** the app still knows that build N waits, until it is installed
+- **And:** the app still knows that build N waits while it runs the same commit and number or can compare N as higher
 
 - **Scenario:** Only a truly newer build
 - **Given:** the newest-sorting build on the Cockpit is an older build re-published later, or this build was installed by cable and is ahead of every listed build

@@ -46,6 +46,23 @@
     }
   }
 
+  extension View {
+    /// Story 036 for an app with one Build entry: *What's new* on the banner opens the page that `BugKitBuildLink`
+    /// opens. `backgroundRefresh` and `asksOnOpen`: see the settings-only form.
+    public func bugKitUpdates(
+      _ entry: BugKitBuildEntry, backgroundRefresh: String? = nil, asksOnOpen: Bool = false
+    ) -> some View {
+      #if os(iOS) && !targetEnvironment(macCatalyst)
+        return modifier(
+          BugKitUpdatesBanner(
+            cockpit: entry.cockpit, running: entry.running, logger: entry.logger, backgroundRefresh: backgroundRefresh,
+            about: nil, extraRows: [], asksOnOpen: asksOnOpen, caution: entry.caution, entry: entry))
+      #else
+        return self
+      #endif
+    }
+  }
+
   extension Scene {
     /// Story 037: when iOS gives the app background refresh time under `identifier`, check the Cockpit and post one
     /// notification per newer build. Needs `identifier` in the app's `BGTaskSchedulerPermittedIdentifiers`, `fetch` in
@@ -92,6 +109,8 @@
     let extraRows: [BugKitAboutRow]
     let asksOnOpen: Bool
     let caution: BugKitInstallCaution?
+    /// The app's one Build entry, whose page *What's new* then opens in place of Updates.
+    var entry: BugKitBuildEntry?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var offer: CockpitBuild?
@@ -104,7 +123,6 @@
     /// How far a caution's banner moves the app down; measured, since its text wraps with the width and the text size.
     @State private var cautionHeight: CGFloat = 0
 
-    /// Holds no state of its own (it is all in UserDefaults), so one per call is the same as a shared one.
     @MainActor private var monitor: BugKitUpdateMonitor {
       BugKitUpdateMonitor(cockpit: cockpit, running: running, logger: logger)
     }
@@ -135,15 +153,21 @@
         .background { if caution != nil { BugKitCautionDialog.Anchor(dialog: dialog, onWindow: ask) } }
         .sheet(isPresented: $showingWhatsNew) {
           NavigationStack {
-            BugKitUpdatesView(
-              cockpit: cockpit, running: running, logger: logger, about: about, extraRows: extraRows, caution: caution
-            )
+            Group {
+              if let entry {
+                BugKitBuildView(entry)
+              } else {
+                BugKitUpdatesView(
+                  cockpit: cockpit, running: running, logger: logger, about: about, extraRows: extraRows,
+                  caution: caution)
+              }
+            }
             .toolbar {
               ToolbarItem(placement: .confirmationAction) { Button("Done") { showingWhatsNew = false } }
             }
           }
         }
-        .task {
+        .task(id: monitor.source) {
           // No change of phase comes for a view that appears once the app is in front, as behind a loading screen.
           if scenePhase == .active { openedAt = BugKitOpening.shared.window(inFront: true) }
           await check(.launch)
@@ -175,6 +199,7 @@
     @MainActor private func check(_ trigger: BugKitUpdateTrigger) async {
       follow()
       await monitor.checkIfDue(trigger)
+      guard !Task.isCancelled else { return }
       follow()
       ask()
     }

@@ -14,6 +14,7 @@
     private let extraRows: [BugKitAboutRow]
     private let caution: BugKitInstallCaution?
     @Environment(\.openURL) private var openURL
+    @State private var source: BugKitUpdateMonitor.Source?
     @State private var result: Result<BugKitUpdateStatus, BugKitUpdatesFailure>?
     /// The list the status came from, for the branch-build wording (bug-0fb).
     @State private var index: CockpitBuildIndex?
@@ -34,6 +35,10 @@
       self.about = about; self.extraRows = extraRows; self.caution = caution
     }
 
+    private var monitor: BugKitUpdateMonitor {
+      BugKitUpdateMonitor(cockpit: cockpit, running: running, load: load)
+    }
+
     public var body: some View {
       List {
         ForEach(BugKitUpdatesPage.parts(withAbout: about != nil), id: \.self) { part($0) }
@@ -41,7 +46,19 @@
       .navigationTitle(BugKitUpdatesPage.titleKey(withAbout: about != nil))
       .accessibilityIdentifier("bugkit-updates")
       .refreshable { await refresh() }
-      .task { await refresh() }
+      .task(id: monitor.source) {
+        if source != monitor.source {
+          source = monitor.source
+          result = nil
+          index = nil
+        }
+        await refresh()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { change in
+        if source == monitor.source, let index = monitor.index(from: change) {
+          show(.success(index))
+        }
+      }
       .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in
         waitLine = BugKitBusy.shared.waitLine
       }
@@ -67,7 +84,7 @@
         if let waitLine {
           Section { Text(waitLine).accessibilityIdentifier("bugkit-updates-waits") }
         }
-        switch result {
+        switch source == monitor.source ? result : nil {
         case nil:
           Section {
             HStack {
@@ -87,55 +104,62 @@
       }
     }
 
+    // No identifier on a Section: it would take the place of those of the rows inside it, Install's too.
     @ViewBuilder private func statusSections(_ status: BugKitUpdateStatus, index: CockpitBuildIndex) -> some View {
       switch status {
       case .upToDate(let listing):
         Section {
-          Label("Up to date", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+          let title = BugKitUpdatesPage.upToDateTitle(running: running, index: index, ordinary: "Up to date")
+          Label(LocalizedStringKey(title), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            .accessibilityIdentifier("bugkit-updates-up-to-date")
           Text(BugKitUpdatesPage.upToDateLine(listing, running: running, index: index))
             .font(.caption).foregroundStyle(.secondary)
         }
-        .accessibilityIdentifier("bugkit-updates-up-to-date")
       case .behind(let newer):
         Section {
           Label(
             newer.count == 1 ? "A newer build is on the Cockpit" : "\(newer.count) newer builds are on the Cockpit",
-            systemImage: "arrow.down.circle")
+            systemImage: "arrow.down.circle"
+          )
+          .accessibilityIdentifier("bugkit-updates-behind")
           Text("The Cockpit keeps one build a day for a week, so this counts kept builds, not commits.")
             .font(.caption).foregroundStyle(.secondary)
           installNewest(newer, index: index)
         }
-        .accessibilityIdentifier("bugkit-updates-behind")
-        buildList(newer, title: "Newer builds")
+        buildList(newer, title: "Newer builds", index: index)
       case .notListed(let builds):
         Section {
-          if BugKitUpdates.isBranchBuild(running: running, index: index) {
-            Text("This is a branch build. Updates offers main's builds only.")
-          } else {
-            Text(
-              "This build isn't one of main's builds on the Cockpit (a local or branch build, or older than its page keeps)."
-            )
+          Group {
+            if BugKitUpdates.isBranchBuild(running: running, index: index) {
+              Text("This is a branch build. Updates offers main's builds only.")
+            } else {
+              Text(
+                "This build isn't one of main's builds on the Cockpit (a local or branch build, or older than its page keeps)."
+              )
+            }
           }
+          .accessibilityIdentifier("bugkit-updates-not-listed")
           installNewest(builds, index: index)
         }
-        .accessibilityIdentifier("bugkit-updates-not-listed")
-        buildList(builds, title: "Builds on the Cockpit")
+        buildList(builds, title: "Builds on the Cockpit", index: index)
       case .cantCompare(let builds):
         Section {
-          Text("This build names no commit, so Updates can't tell which builds are newer.")
+          Text(LocalizedStringKey(BugKitUpdatesPage.comparisonLine(running: running, index: index)))
+            .accessibilityIdentifier("bugkit-updates-cant-compare")
           installNewest(builds, index: index)
         }
-        .accessibilityIdentifier("bugkit-updates-cant-compare")
-        buildList(builds, title: "Builds on the Cockpit")
+        buildList(builds, title: "Builds on the Cockpit", index: index)
       case .noBuilds:
         Section {
-          if BugKitUpdates.onlyBranchBuilds(running: running, index: index) {
-            Text("The Cockpit has only branch builds of this app; Updates offers main's builds only.")
-          } else {
-            Text("The Cockpit has no builds of this app.")
+          Group {
+            if BugKitUpdates.onlyBranchBuilds(running: running, index: index) {
+              Text("The Cockpit has only branch builds of this app; Updates offers main's builds only.")
+            } else {
+              Text("The Cockpit has no builds of this app.")
+            }
           }
+          .accessibilityIdentifier("bugkit-updates-no-builds")
         }
-        .accessibilityIdentifier("bugkit-updates-no-builds")
       }
     }
 
@@ -143,12 +167,18 @@
       if let line = BugKitUpdatesPage.cautionLine(caution, above: builds) {
         Text(line)
       }
-      if let newest = BugKitUpdatesPage.newestToInstall(builds, running: running, index: index) {
+      if let newest = BugKitUpdatesPage.newestToInstall(running: running, index: index) {
         installButton(newest, title: "Install the newest", id: "bugkit-updates-install-newest")
+      } else if BugKitUpdates.comparesByNumber(running, in: index),
+        !BugKitUpdates.isBranchBuild(running: running, index: index)
+      {
+        Text(LocalizedStringKey(BugKitUpdatesPage.upToDateTitle(running: running, index: index)))
       }
     }
 
-    @ViewBuilder private func buildList(_ builds: [BugKitNewerBuild], title: String) -> some View {
+    @ViewBuilder private func buildList(
+      _ builds: [BugKitNewerBuild], title: String, index: CockpitBuildIndex
+    ) -> some View {
       Section(title) {
         ForEach(builds) { entry in
           VStack(alignment: .leading, spacing: 4) {
@@ -178,7 +208,12 @@
                 }
               }
             }
-            installButton(entry.build, title: "Install this build").font(.caption)
+            installButton(
+              entry.build,
+              title: BugKitUpdates.installTitle(
+                entry.build, older: BugKitUpdates.isOlder(entry.build, than: running, in: index),
+                otherwise: "Install this build")
+            ).font(.caption)
           }
           .padding(.vertical, 2)
         }
@@ -191,7 +226,7 @@
       if build.installURL != nil {
         Button(title) {
           logger?("ui", ["action": .string("install_update"), "build": .string(build.name)])
-          BugKitUpdateMonitor(cockpit: cockpit, running: running).markAsked(build)
+          monitor.markAsked(build)
           installs.install(build, cockpit: cockpit, running: running, openURL: openURL) { logger?("ui", $0) }
         }
         .buttonStyle(.borderless)
@@ -200,12 +235,22 @@
       }
     }
 
-    private func refresh() async {
-      waitLine = BugKitBusy.shared.waitLine
-      let fetched = await BugKitUpdates.fetchIndex(cockpit: cockpit, running: running, load: load)
+    @discardableResult
+    private func show(
+      _ fetched: Result<CockpitBuildIndex, BugKitUpdatesFailure>
+    ) -> Result<
+      BugKitUpdateStatus, BugKitUpdatesFailure
+    > {
       index = try? fetched.get()
       let outcome = fetched.map { BugKitUpdates.status(running: running, index: $0) }
       result = outcome
+      return outcome
+    }
+
+    private func refresh() async {
+      waitLine = BugKitBusy.shared.waitLine
+      guard let fetched = await monitor.check(), source == monitor.source else { return }
+      let outcome = show(fetched)
       var fields: [String: JSONValue] = ["action": .string("check_updates")]
       switch outcome {
       case .success(.upToDate): fields["status"] = .string("up_to_date")

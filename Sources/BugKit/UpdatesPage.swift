@@ -16,11 +16,13 @@ enum BugKitUpdatesPage {
     static func titleKey(withAbout: Bool) -> LocalizedStringKey { LocalizedStringKey(title(withAbout: withAbout)) }
 
     static func upToDateLine(
-      _ listing: CockpitBuild, running: BugKitRunningBuild, index: CockpitBuildIndex
+      _ listing: CockpitBuild?, running: BugKitRunningBuild, index: CockpitBuildIndex
     ) -> LocalizedStringResource {
       let thisBuild = "\(running.version) (\(running.build))"
       // The same commit can be listed again under another number, which isn't the build that is running.
-      if listing.versionAndBuild == thisBuild, BugKitUpdates.builds(for: running, in: index).first == listing {
+      if let listing, listing.versionAndBuild == thisBuild,
+        BugKitUpdates.builds(for: running, in: index).first == listing
+      {
         return "The newest build on the Cockpit, \(listing.versionAndBuild), is this one."
       }
       return "The Cockpit has nothing newer to install than \(thisBuild)."
@@ -32,10 +34,30 @@ enum BugKitUpdatesPage {
     withAbout ? [.installProblem, .status, .about] : [.thisBuild, .installProblem, .status]
   }
 
-  static func newestToInstall(
-    _ builds: [BugKitNewerBuild], running: BugKitRunningBuild, index: CockpitBuildIndex
-  ) -> CockpitBuild? {
-    BugKitUpdates.newer(than: running, in: index).first ?? builds.first?.build
+  static func upToDateTitle(
+    running: BugKitRunningBuild, index: CockpitBuildIndex, ordinary: String = "You have the newest"
+  ) -> String {
+    if let mine = BugKitUpdates.buildNumber(running.build),
+      BugKitUpdates.builds(for: running, in: index).contains(where: { build in
+        guard let number = BugKitUpdates.buildNumber(build.build), number > mine else { return false }
+        return build.installURL == nil || BugKitUpdates.commit(of: build) == nil
+      })
+    {
+      return "There is nothing newer to install"
+    }
+    return ordinary
+  }
+
+  static func comparisonLine(running: BugKitRunningBuild, index: CockpitBuildIndex) -> String {
+    if BugKitUpdates.comparesByNumber(running, in: index) || newestToInstall(running: running, index: index) != nil {
+      return "This build names no commit. Updates compares build numbers."
+    }
+    return "This build names no commit, so Updates can't tell which builds are newer."
+  }
+
+  /// Nil when none is newer: an older build is never called the newest.
+  static func newestToInstall(running: BugKitRunningBuild, index: CockpitBuildIndex) -> CockpitBuild? {
+    BugKitUpdates.newer(than: running, in: index).first
   }
 
   /// What an app wants said above the Install buttons (story 110): nothing when none of these builds has one.
