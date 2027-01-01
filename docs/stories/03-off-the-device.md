@@ -616,7 +616,8 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **When:** a report made after that is filed
 - **Then:** the program gets one event with the app, its version, the whole words, the issue's address and the picture's
   path on the Mac. If the app left the picture out of a CloudKit upload, the event says the listener will copy it
-  when it next reaches the device. Later polls send nothing more.
+  when it next reaches the device. If the device completes the report while the event waits, the picture line
+  describes the device copy. Later polls send nothing more.
 
 - **Scenario:** Nobody takes the event
 - **When:** the program fails or does not answer
@@ -629,7 +630,7 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Then:** its event says it is automatic. Each report is filed. While an event waits, the same fault queues no
   second event. Once the program takes it, the listener waits 24 hours before sending the same fault again.
   The listener remembers a crash for 30 days so a late MetricKit payload still counts as the same crash.
-  A new hang in that payload still triggers an event. The event names each distinct version and build in the
+  A new hang in that payload still triggers an event and starts a day for the hang alone. The event names each distinct version and build in the
   diagnostics.
 
 - **Scenario:** Old reports
@@ -639,6 +640,8 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Scenario:** A phone that was away
 - **Given:** the listener reaches a phone or an app for the first time after the first poll with `event_command`
 - **Then:** the reports and crashes made since that poll are filed and sent; older ones are treated as at any first contact.
+  The listener uses the full timestamp when it includes fractions of a second. For whole-second timestamps, the
+  cutoff second counts. A new repeat of an older GitHub issue gets a comment on that issue and an event.
 
 - **Scenario:** Sending is turned off and back on
 - **Given:** an event is waiting for the program to take it
@@ -662,7 +665,8 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - A report that names no screenshot or file, and whose folder the device says is empty, is filed at the first poll.
 - The listener counts failed copies separately for the folder and the log, even when they fail in turn.
   Once each path missing at this poll has failed six times, the report is filed with its words. The issue
-  and the inbox line name what was not copied.
+  and the inbox line name what was not copied. If filing or completion needs another poll, the listener keeps
+  the same list of missing paths and skips further copies for that report.
 - No issue says a file is on the Mac when it is not.
 
 ---

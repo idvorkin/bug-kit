@@ -871,7 +871,8 @@ def pending(entry: dict, rec: dict, reason: str, a: dict, dev: dict, tries: Opti
     first, tries = before.get("first_seen", now()), tries or before.get("tries")
     items[rec["id"]] = {"key": rec["id"], "app": a["name"], "device": dev["dir"],
                         "kind": rec.get("kind", "report"), "reason": reason,
-                        "first_seen": first, "last_attempt": now(), **({"tries": tries} if tries else {})}
+                        "first_seen": first, "last_attempt": now(), **({"tries": tries} if tries else {}),
+                        **({"not_copied": rec["not_copied"]} if rec.get("not_copied") else {})}
 
 
 # Code that carries a call or a failure to whoever made it: shared by crashes that have nothing else in common.
@@ -922,6 +923,22 @@ def faults_of(rec: dict, local: Path) -> set[str]:
         return {f"unreadable: {rec.get('id')}"}
 
 
+def event_id(a: dict, key: str) -> str:
+    return "bug-" + hashlib.sha256(f"{a['bundle']}:{key}".encode()).hexdigest()[:32]
+
+
+def picture_line(rec: dict, local: Path) -> str:
+    shot = rec.get("screenshot")
+    if shot:
+        if not not_copied(rec, shot) and (local / shot).is_file():
+            return f"Picture: {local / shot} on {os.uname().nodename}"
+        return "Picture: the report has one, but it is not on the Mac."
+    if any(Path(path).name == "screen.png" and isinstance(size, dict)
+           and "bytes" in size and "kept_end_bytes" not in size for path, size in left_out(rec).items()):
+        return "Picture: the app left it out of the upload. The listener copies it when it next reaches the device."
+    return "Picture: none."
+
+
 def event_text(a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Optional[str], extra: dict) -> str:
     """What `event_command` reads. Its reader may show it as one line, so every line stands on its own."""
     name = rec.get("app") or a["name"]
@@ -931,7 +948,7 @@ def event_text(a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Option
                                             f"commit {rec['commit']}" if rec.get("commit") else None,
                                             f"on {rec.get('device') or dev['model']}",
                                             f"made {made.astimezone():%Y-%m-%d %H:%M %Z}" if made else None) if part)
-    note, mac = (rec.get("note") or "").strip(), os.uname().nodename
+    note = (rec.get("note") or "").strip()
     if is_auto(rec) or rec.get("kind") == "crash":
         kind = "error report" if is_auto(rec) else "crash or hang report"
         lines = [f"Automatic {kind}, which nobody wrote, from {about}.",
@@ -948,17 +965,9 @@ def event_text(a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Option
         lines.append(where + (", a known issue this report repeats" if extra.get("seen_again") else "")
                      + (f" ({extra['filing']})" if extra.get("filing") else ""))
     if rec.get("kind") == "crash":
-        lines.append(f"Crash file: {local / rec['files'][0]} on {mac}")
+        lines.append(f"Crash file: {local / rec['files'][0]} on {os.uname().nodename}")
     else:
-        shot = rec.get("screenshot")
-        copied = shot and not not_copied(rec, shot) and (local / shot).is_file()
-        omitted = not shot and any(Path(path).name == "screen.png" and isinstance(size, dict)
-                                   and "bytes" in size and "kept_end_bytes" not in size
-                                   for path, size in left_out(rec).items())
-        lines.append(f"Picture: {local / shot} on {mac}" if copied else
-                     "Picture: the report has one, but it is not on the Mac." if shot else
-                     "Picture: the app left it out of the upload. The listener copies it when it next reaches the device."
-                     if omitted else "Picture: none.")
+        lines.append(picture_line(rec, local))
     # A note may hold half of a surrogate pair, which no program's input can carry.
     return "\n".join(line for line in lines if line).encode("utf-8", "replace").decode()
 
@@ -966,7 +975,9 @@ def event_text(a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Option
 def events_cover(seen: dict, rec: dict) -> bool:
     """Whether the report was made after events were set up. Crash files hold whole seconds, so that second counts."""
     since, made = parse_time(seen.get("_events", {}).get("since")), parse_time(rec.get("reported_at"))
-    return bool(since and made and made >= since.replace(microsecond=0))
+    if since and made and not re.search(r"[.,]\d", rec["reported_at"]):
+        since = since.replace(microsecond=0)
+    return bool(since and made and made >= since)
 
 
 def queue_event(seen: dict, a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Optional[str], extra: dict,
@@ -997,10 +1008,12 @@ def queue_event(seen: dict, a: dict, rec: dict, dev: dict, local: Path, key: str
         # iOS hands one crash over twice: BugKit's own file, and a MetricKit payload stamped with the same second.
         crash = f"{a['bundle']} {dev['id']} {rec['reported_at']}" if rec.get("kind") == "crash" and crash_faults else None
         fresh = faults.difference(sent)
-        if not fresh:
+        if crash in crashes and len(crash_faults) == 1:
+            fresh.difference_update(crash_faults)
+            if not fresh:
+                skipped = "this crash was already reported"
+        elif not fresh:
             skipped = f"this fault is waiting or was sent in the last {FAULT_HOURS} hours"
-        elif crash in crashes and len(crash_faults) == 1 and fresh <= crash_faults:
-            skipped = "this crash was already reported"
         if not skipped:
             sent.update(dict.fromkeys(fresh, now()))
         if crash:
@@ -1009,7 +1022,7 @@ def queue_event(seen: dict, a: dict, rec: dict, dev: dict, local: Path, key: str
         log("event_skipped", key=key, app=a["name"], device=dev["dir"], reason=skipped)
     else:
         # Derived from the report, so an event sent twice has the same id and its taker can tell.
-        event = "bug-" + hashlib.sha256(f"{a['bundle']}:{key}".encode()).hexdigest()[:32]
+        event = event_id(a, key)
         events["queue"][event] = {"text": event_text(a, rec, dev, local, key, ref, extra), "queued": now(), "tries": 0,
                                   "faults": sorted(fresh)}
         log("event_queued", key=key, app=a["name"], device=dev["dir"], id=event)
@@ -1130,6 +1143,9 @@ def complete(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: di
         return
     filing = {"filing": prior["filing"]} if prior.get("filing") else {}
     tries = prior.get("comment", 0)
+    waiting = seen.get("_events", {}).get("queue", {}).get(event_id(a, key))
+    if waiting:
+        waiting["text"] = waiting["text"].rsplit("\n", 1)[0] + "\n" + picture_line(rec, local)
     try:
         INBOX.open("a").close()
         if tries != "done" and tries < COMMENT_TRIES:
@@ -1278,7 +1294,7 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
                 summary["errors"] += 1
                 log("baseline_deferred", reason="tracker_lookup", **ctx)
                 return
-            if stop is None:
+            if stop is None or (stop[0] == "seen_again" and events_cover(seen, rec)):
                 unfiled.add(key)
         for key, (rec, ref) in app_refs.items():
             record_app_receipt(a, rec, key, ref, seen)
@@ -1299,27 +1315,33 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
             continue
         if not owed and already_filed(filer, a, rec, dev, entry, "keys", seen, summary, key):
             continue
-        folder = folder_of(rec)
-        lost = []
-        # BugKit makes the folder before it has anything to put in it, and a report may end up with nothing.
-        names_nothing = not rec.get("screenshot") and not rec.get("files")
-        if folder and not copy(dev, a, under_documents(folder), local / folder, locked, empty_folder=names_nothing):
-            lost.append(folder)
-        src = log_source(rec, a)
-        if src and not copy(dev, a, src, local / "logs" / Path(src).name, locked):
-            lost.append(rec["log"])
-        if lost:
-            tries = entry.get("pending", {}).get(key, {}).get("tries", {})
-            for path in lost:
-                tries[path] = tries.get(path, 0) + 1
-            if any(tries[path] < EVIDENCE_TRIES for path in lost):
-                summary["errors"] += 1
+        before = entry.get("pending", {}).get(key, {})
+        if before.get("not_copied"):
+            rec = {**rec, "not_copied": before["not_copied"]}
+        else:
+            folder = folder_of(rec)
+            lost = []
+            # BugKit makes the folder before it has anything to put in it, and a report may end up with nothing.
+            names_nothing = not rec.get("screenshot") and not rec.get("files")
+            if folder and not copy(dev, a, under_documents(folder), local / folder, locked, empty_folder=names_nothing):
+                lost.append(folder)
+            src = log_source(rec, a)
+            if src and not copy(dev, a, src, local / "logs" / Path(src).name, locked):
+                lost.append(rec["log"])
+            if lost:
+                tries = before.get("tries", {})
+                for path in lost:
+                    tries[path] = tries.get(path, 0) + 1
+                if any(tries[path] < EVIDENCE_TRIES for path in lost):
+                    summary["errors"] += 1
+                    pending(entry, {**rec, "id": key}, "evidence", a, dev, tries)
+                    log("evidence_pending", key=key, tries=tries, **ctx)
+                    save_seen(seen)
+                    continue
+                log("evidence_given_up", key=key, tries=tries, not_copied=lost, **ctx)
+                rec = {**rec, "not_copied": lost}
                 pending(entry, {**rec, "id": key}, "evidence", a, dev, tries)
-                log("evidence_pending", key=key, tries=tries, **ctx)
                 save_seen(seen)
-                continue
-            log("evidence_given_up", key=key, tries=tries, not_copied=lost, **ctx)
-            rec = {**rec, "not_copied": lost}
         if owed_files(seen, a, key):
             complete(filer, a, rec, dev, local, entry, seen, summary, key)
         else:

@@ -46,7 +46,8 @@ report evidence. This array lists the report folder and/or session log paths tha
 relative to the storage root. A missing folder covers its screenshot and extra files. The device's `bugs.jsonl`
 stays intact. For a CloudKit copy, `not_uploaded` carries the upload omissions from `context.not_uploaded`.
 
-In `seen.json`, a pending report's `tries` maps each evidence path to its failed copy count. The optional
+In `seen.json`, a pending report's `tries` maps each evidence path to its failed copy count. Once the listener
+gives up on copying, the pending entry keeps the missing paths in `not_copied` for every retry through delivery. The optional
 `_events` object holds the agent delivery state.
 
 - `since` is the active cutoff timestamp. A poll with sending disabled removes it.

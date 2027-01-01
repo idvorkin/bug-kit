@@ -100,7 +100,7 @@ For each eligible report the listener queues one event. On each attempt it runs 
 - the app, its version and commit when available, the device and the time the report was made;
 - the reporter's own words, whole;
 - the issue's address, the bead and its repo, or a note that the app has no tracker;
-- where the screenshot is, with the Mac's name, or whether the picture is absent or unavailable on the Mac. If the app left the picture out of a CloudKit upload, the event says the listener will copy it when it next reaches the device. A crash names its diagnostic file instead.
+- where the screenshot is, with the Mac's name, or whether the picture is absent or unavailable on the Mac. If the app left the picture out of a CloudKit upload, the event says the listener will copy it when it next reaches the device. If the device completes the report while the event waits, the listener updates the picture line to describe the device copy. A crash names its diagnostic file instead.
 
 Exit code 0 means the program took the event. If the program fails to start, exits with any other code or times out
 after 60 seconds, the listener keeps the event in [the queue in `seen.json`](../report-format.md#listener-evidence-and-delivery-state)
@@ -113,8 +113,9 @@ The ID comes from the app bundle and report key. Record each ID once and return 
 if the listener retries after a timeout.
 
 Reports made before the first poll with `event_command` are filed as usual and not sent. The same cutoff applies each
-time the listener starts sending again. A report made in the same second as that poll is sent, because a crash file holds
-whole seconds only. A phone or app reached for the first time later keeps its [baseline](#automatic-crash-discovery), but
+time the listener starts sending again. The listener compares fractional timestamps with the exact cutoff. For timestamps
+in whole seconds, such as those in crash filenames, the entire second of the cutoff counts. A phone or app reached for
+the first time later keeps its [baseline](#automatic-crash-discovery), but
 what it reported after the cutoff is filed and sent. A report somebody else filed is
 not sent either, just as it gets no inbox line. Weekly usage and the line that [completes](#what-one-poll-does) a report are
 not reports.
@@ -125,7 +126,8 @@ of the same fault are filed without queuing another event. A fault is the app pl
 its signal or exception and the first three frames that are not system plumbing. iOS hands one crash over twice, as BugKit's
 own file and as a MetricKit payload with the same second in its name. The listener remembers that second for 30 days
 after the first report, so only the first is sent even if the other arrives days later. The match applies only to a
-single crash fault. A new hang still triggers an event, even in the same payload. A payload with only hangs never
+single crash fault. A new hang still triggers an event, even in the same payload. Only the hang counts toward the
+24-hour limit in that case. A payload with only hangs never
 marks a crash. MetricKit events use the [diagnostic builds](../report-format.md#listener-evidence-and-delivery-state).
 Two different faults that fail in the same three places count as one.
 
@@ -155,6 +157,7 @@ files reports without queuing events. Events already kept wait for the next poll
    any path that failed this poll has fewer than six failures. Once all paths that failed this poll reach six,
    the listener files the report with the evidence it has. The issue lists each missing path under "Not copied"
    and the [inbox line](../report-format.md#listener-evidence-and-delivery-state) records `not_copied`.
+   If filing or completion needs another poll, the listener keeps that decision and skips further copies for the report.
    [Crash session logs](#automatic-crash-discovery) keep their own retry rule. Repeated index lines are handled once per poll.
 
    BugKit creates a report folder before writing any files. If the report names no screenshot or file and a

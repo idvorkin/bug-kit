@@ -2355,6 +2355,33 @@ def test_a_cloudkit_event_names_the_picture_left_on_the_device(taker, listener_s
     assert "Picture: the app left it out of the upload" in text and "next reaches the device" in text
 
 
+def test_a_waiting_cloudkit_event_gets_the_device_picture_on_completion(taker, listener_state, monkeypatch):
+    cfg, root, folder = taker
+    cfg["apps"][0]["tracker"] = {"kind": "github", "repo": "owner/app"}
+    monkeypatch.setattr(bl, "Filer", REAL_FILER)
+    monkeypatch.setattr(bl, "run", Tracker("github"))
+    cloud, rec, picture = cloud_fixture(listener_state)
+    cfg["cloudkit"] = cloud["cloudkit"]
+    monkeypatch.setattr(bl, "sync_cloudkit", lambda cfg, summary, health: None)
+    rec.update(reported_at=bl.now(), context={"not_uploaded": {rec.pop("screenshot"): {"bytes": 31_000_000}}})
+    picture.unlink()
+    download = Path(cfg["cloudkit"]["inbox"]) / rec["id"]
+    (download / "report.json").write_text(json.dumps(rec))
+    (download / "files.json").write_text("{}")
+    (folder / "down").touch()
+    assert bl.poll(cfg, False)["unsent"] == 1
+    [(identity, waiting)] = bl.load_seen()["_events"]["queue"].items()
+    write_mac_report(root, identity=rec["id"], note="device copy")
+    assert bl.poll(cfg, False)["completed"] == 1
+    updated = bl.load_seen()["_events"]["queue"][identity]
+    assert updated["tries"] == 2 and updated["queued"] == waiting["queued"] and updated["faults"] == waiting["faults"]
+    (folder / "down").unlink()
+    bl.poll(cfg, False)
+    [(sent_id, text)] = taken(folder)
+    assert sent_id == identity and text.splitlines()[:-1] == waiting["text"].splitlines()[:-1]
+    assert text.splitlines()[-1] == f"Picture: {bl.STATE / 'fixture/mac/bugs/sample/screen.png'} on {bl.os.uname().nodename}"
+
+
 def test_a_taker_that_prints_invalid_utf8_still_takes_the_event_once(taker):
     cfg, root, folder = taker
     with (folder / "take").open("a") as program:
@@ -2421,6 +2448,25 @@ def test_first_contact_after_the_setting_sends_only_what_was_made_since(taker, t
     assert [line["note"] for line in inbox() if line["kind"] == "crash"] == [f"Automatic signal crash: signal-{since}.txt"]
 
 
+def test_first_contact_comments_only_on_repeats_since_activation(taker, tmp_path, monkeypatch):
+    cfg, _, folder = taker
+    store = tmp_path / "reached-later"
+    cfg["apps"].append({**cfg["apps"][0], "name": "later", "bundle": "local.later", "mac_dir": str(store),
+                        "tracker": {"kind": "github", "repo": "owner/app"}})
+    fake = LateTracker("github", answer=(0, "https://example.com/c/1", ""), opened="2026-01-01T00:00:00Z")
+    fake.issues.append(LONG_NOTE)
+    monkeypatch.setattr(bl, "Filer", REAL_FILER)
+    monkeypatch.setattr(bl, "run", fake)
+    write_mac_report(store, note=LONG_NOTE, reported_at="2026-01-02T00:00:00Z")
+    rec = new_report(store, note=LONG_NOTE)
+    assert bl.poll(cfg, False)["seen_again"] == 1
+    bl.poll(cfg, False)
+    assert (fake.comments, fake.creates) == (1, 0)
+    assert [(line["key"], line["seen_again"]) for line in inbox()] == [(rec["id"], True)]
+    [(_, text)] = taken(folder)
+    assert LONG_NOTE in text and "https://example.com/c/1" in text
+
+
 def test_a_refused_event_does_not_hold_up_the_others(taker):
     cfg, root, folder = taker
     (folder / "refused").write_text("the one it refuses\n")
@@ -2432,6 +2478,18 @@ def test_a_refused_event_does_not_hold_up_the_others(taker):
     (folder / "refused").unlink()
     bl.poll(cfg, False)
     assert len(taken(folder)) == 2
+
+
+def test_reactivation_respects_milliseconds_in_the_same_second(taker, monkeypatch):
+    cfg, root, folder = taker
+    bl.poll({**cfg, "event_command": None}, False)
+    monkeypatch.setattr(bl, "now", lambda: "2026-12-31T12:00:00.800Z")
+    bl.poll(cfg, False)
+    for fraction in ("000", "100", "800", "900"):
+        write_mac_report(root, note=fraction, reported_at=f"2026-12-31T12:00:00.{fraction}Z")
+    assert bl.poll(cfg, False)["filed"] == 4
+    assert [text.splitlines()[1] for _, text in taken(folder)] == [
+        'The reporter\'s own words: "800"', 'The reporter\'s own words: "900"']
 
 
 def test_a_report_from_before_the_setting_is_filed_but_not_sent(taker):
@@ -2599,8 +2657,14 @@ def test_a_paired_crash_does_not_hide_a_new_hang(taker, known_crash):
     payload.update(json.loads(metrickit("hang", *STARTED, "Cards+5211660")))
     write(0)
     assert len(taken(folder)) == before + 1
+    (crashes / f"signal-{at + 30}.txt").write_text("signal 5\n" + HANDLER + INK)
+    assert bl.poll(cfg, False)["filed"] == 1
+    assert len(taken(folder)) == before + 1
     write(30)
     assert len(taken(folder)) == before + 1
+    del payload["hangDiagnostics"]
+    write(60)
+    assert len(taken(folder)) == before + (1 if known_crash else 2)
 
 
 def test_a_hang_alone_does_not_pair_with_a_signal(taker):
@@ -2768,6 +2832,46 @@ def test_a_report_whose_evidence_never_copies_is_filed_at_the_sixth_look(mac_fix
     assert "the words must not be lost" in body and "| Not copied | `bugs/sample`" in body
     assert "| Screenshot |" not in body and "| File |" not in body and "pulled to" in body  # the log did copy
     assert [(line["key"], line["not_copied"]) for line in inbox()] == [(rec["id"], ["bugs/sample"])]
+
+
+def test_a_late_create_keeps_the_evidence_outcome_even_if_the_folder_returns(taker, monkeypatch):
+    cfg, root, folder = taker
+    cfg["apps"][0]["tracker"] = {"kind": "github", "repo": "owner/app"}
+    fake = Tracker("github")
+    fake.answers = [124]
+    monkeypatch.setattr(bl, "Filer", REAL_FILER)
+    monkeypatch.setattr(bl, "run", fake)
+    rec = new_report(root)
+    missing = root / "bugs/sample"
+    missing.rename(root / "away")
+    for _ in range(6):
+        assert bl.poll(cfg, False)["errors"] == 1 and not inbox()
+    [body] = fake.issues
+    assert "| Not copied | `bugs/sample`" in body
+    (root / "away").rename(missing)
+    (root / rec["log"]).unlink()
+    assert bl.poll(cfg, False)["errors"] == 0
+    assert [(line["key"], line["not_copied"]) for line in inbox()] == [(rec["id"], ["bugs/sample"])]
+    [(_, text)] = taken(folder)
+    assert "Picture: the report has one, but it is not on the Mac." in text
+    assert not bl.load_seen()["local.fixture|local-mac"]["pending"]
+
+
+def test_a_completion_keeps_the_missing_files_after_a_failed_inbox_write(incomplete, monkeypatch):
+    cfg, root, rec, fake = incomplete("github")
+    write_mac_report(root, identity=rec["id"])
+    missing = root / "bugs/sample"
+    missing.rename(root / "away")
+    for _ in range(5):
+        assert bl.poll(cfg, False)["errors"] == 1
+    with monkeypatch.context() as patch:
+        patch.setattr(bl, "INBOX", BrokenInbox(bl.INBOX, "write"))
+        assert bl.poll(cfg, False)["errors"] == 1
+    (root / "away").rename(missing)
+    assert bl.poll(cfg, False)["completed"] == 1
+    [(_, comment)] = fake.comments
+    assert "never came" in comment
+    assert inbox()[-1]["not_copied"] == ["bugs/sample"]
 
 
 def test_a_completion_whose_files_never_copy_ends_at_the_sixth_look(incomplete):
