@@ -64,7 +64,8 @@
     }
 
     private static func seed(_ offer: CockpitBuild?) {
-      let source = BugKitUpdateMonitor.Source(cockpit: URL(string: "https://cockpit.example"), bundleID: "com.example.app")
+      let source = BugKitUpdateMonitor.Source(
+        cockpit: URL(string: "https://cockpit.example"), bundleID: "com.example.app")
       let answer = BugKitUpdateMonitor.Cache.Answer(confirmed: Date(), commit: "aaaa1111", number: "100", offer: offer)
       let cache = BugKitUpdateMonitor.Cache(source: source, lastCheck: Date(), answer: answer)
       UserDefaults.standard.set(try! JSONEncoder().encode(cache), forKey: BugKitUpdateMonitor.cacheKey)

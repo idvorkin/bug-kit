@@ -236,7 +236,9 @@
     }
 
     @discardableResult
-    private func show(_ fetched: Result<CockpitBuildIndex, BugKitUpdatesFailure>) -> Result<
+    private func show(
+      _ fetched: Result<CockpitBuildIndex, BugKitUpdatesFailure>
+    ) -> Result<
       BugKitUpdateStatus, BugKitUpdatesFailure
     > {
       index = try? fetched.get()

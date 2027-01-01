@@ -372,7 +372,8 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
   let build = running("aaaa1111", number: "100")
   let later = monitor(Server([old, new]), running: build, defaults: store, clock: Clock())
   let earlier = BugKitUpdateMonitor(
-    cockpit: cockpit, running: build, load: { _ in
+    cockpit: cockpit, running: build,
+    load: { _ in
       _ = await later.check()
       return json([old, mid])
     }, defaults: store)
@@ -388,7 +389,8 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
   let server = Server([old, new])
   let automatic = monitor(server, running: build, defaults: store, clock: Clock())
   let page = BugKitUpdateMonitor(
-    cockpit: cockpit, running: build, load: { _ in
+    cockpit: cockpit, running: build,
+    load: { _ in
       server.serve([old])
       await automatic.checkIfDue(.foreground)
       throw URLError(.notConnectedToInternet)
@@ -412,7 +414,8 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
   let later = monitor(server, running: build, defaults: store, clock: clock)
   for superseded in [false, true] {
     let first = BugKitUpdateMonitor(
-      cockpit: cockpit, running: build, load: { _ in
+      cockpit: cockpit, running: build,
+      load: { _ in
         if superseded {
           clock.now += BugKitUpdates.checkInterval
           await later.checkIfDue(.foreground)
@@ -434,7 +437,8 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
   let address = monitor(
     Server([old, new]), running: build, defaults: store, clock: clock, cockpit: URL(string: "https://other.example"))
   let page = BugKitUpdateMonitor(
-    cockpit: cockpit, running: build, load: { _ in
+    cockpit: cockpit, running: build,
+    load: { _ in
       _ = await other.check()
       await address.checkIfDue(.foreground)
       return json([old, mid])
@@ -461,7 +465,8 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
     let store = defaults()
     let automatic = monitor(server, running: build, defaults: store, clock: Clock(), cockpit: url)
     let page = BugKitUpdateMonitor(
-      cockpit: cockpit, running: build, load: { _ in
+      cockpit: cockpit, running: build,
+      load: { _ in
         await automatic.checkIfDue(.foreground)
         return json([old, mid])
       }, defaults: store)
