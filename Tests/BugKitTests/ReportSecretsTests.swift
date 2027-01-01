@@ -15,6 +15,9 @@ import Testing
     ("-----BEGIN PRIVATE KEY-----\nMIIfake\n-----END PRIVATE KEY-----\nafter", "[left out]\nafter"),
     ("app://pair?code=ABC234&host=box", "app://pair?code=[left out]&host=box"),
     ("Secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY ok", "Secret [left out] ok"),
+    ("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "AWS_SECRET_ACCESS_KEY=[left out]"),
+    ("My key is wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY.", "My key is [left out]."),
+    ("https://example.com/a?access_token=abcd1234", "https://example.com/a?access_token=[left out]"),
     ("Secret q7Zt/4Lm+Xc2Vb8Nk/0PwRs5Yd+Ue1Gh3JfA6iO9aQ== ok", "Secret [left out] ok"),
   ])
   func aKeyIsLeftOut(typed: String, kept: String) {
