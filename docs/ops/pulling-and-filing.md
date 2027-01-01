@@ -73,7 +73,7 @@ Each issue body carries `<!-- bug:<reported_at> -->`. BugKit reports also carry 
 
 - **A failed look at the existing issues stops the filing.** Otherwise everything would be filed again (CG 6fed157).
 - **The title** is the note's first line that has words, with list bullets stripped and cut to 80 characters (CG 002e088).
-- **Never upload the screenshot to a public repo.** Name its path on the Mac (CG 509da33). EA's older script hosted images on a gist.
+- **Never upload the screenshot to a public repo, or anywhere it opens without a sign-in.** Name its path on the Mac (CG 509da33). EA's older script hosted images on a gist. The listener shows it in a private project's issue ([the picture in the issue](listener.md#the-picture-in-the-issue)).
 - **The same report pulled from two folders is filed once.** Add each filed marker to the in-memory list straight away (CG `file-bugs.sh`).
 - **The apps' marker dedupe has holes:**
   - An issue filed by hand, or by an older script, without the marker is invisible to it. CG's report of 2026-10-08T04:00:59Z still shows as unfiled although an issue was said to cover it (#233).

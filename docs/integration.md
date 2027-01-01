@@ -240,15 +240,20 @@ options.auto.maxBytes = 5_000_000
 reporter.autoReport(reason: "call_failed", context: ["stage": .string("transcribe")], files: [callLog])
 ```
 
-`autoReport` flushes the app's log hook, captures screen/log position, and schedules a save without a dialog or
-screenshot. It does not await delivery. The saved report carries `source: "auto"` and `reason`; manual reports
+`autoReport` flushes the app's log hook, captures screen/log position, and schedules a save without a dialog,
+with a picture of the screen. It does not await delivery. The saved report carries `source: "auto"` and `reason`; manual reports
 omit both keys. A persistent per-reason window limits repeat triggers across relaunches. Use stable reason codes
 so unique call IDs do not defeat the limit. Attachments share the configured byte budget, including
-`session.jsonl` when `copySessionLog` is on (copied once, even if also passed in `files`); `report.json` and the
-bugs.jsonl line are outside it. Oversized text logs keep their tail from a line start (`bug_report_auto_cut`); a
+`session.jsonl` when `copySessionLog` is on (copied once, even if also passed in `files`); the picture, `report.json`
+and the bugs.jsonl line are outside it. Oversized text logs keep their tail from a line start (`bug_report_auto_cut`); a
 file that fails is logged as an `error` (`bug_auto_file`) and the rest are still attached; files with the same name
 are kept as `call.jsonl`, `call-2.jsonl`. Manual reports still copy the whole session log. A Mac or Foundation-only caller can retain `BugAutoReporter(writer:options:)` and await
-`report(reason:context:files:)`; provide its own logger flush before calling.
+`report(reason:context:files:picture:)`; provide its own logger flush before calling, and a `picture` closure that
+returns a `BugScreenPicture` if it can draw its window. The closure runs only for a report that is saved.
+
+The picture is the window in front, taken once the report is sure to be saved. There is none when
+`captureScreenshots` is off. When the app is not in front, or the screen [keeps itself out](#keep-one-screen-out),
+`context.screenshot` says so.
 
 The updated Mac listener files an automatic report with a reason-based title and `bug,auto` labels (beads:
 `from-app,auto`), deduplicated by report ID. If GitHub labels do not exist, filing retries without labels.
@@ -263,7 +268,8 @@ changes (story 019, #119). Nothing at the call site changes: a `BugReporter` set
 `BugProblemFiler.current` when it is created, and the view hands its problem to it. The report has `reason` set to
 the problem's `context`, the note is the problem's `copyText`, and its context holds the message, `where`, `build` and
 each extra field. The screen and session log come from the reporter's hooks, and with `richDiagnostics` the recent
-interactions and the accessibility tree are attached; there is no screenshot. What the person sees does not change.
+interactions and the accessibility tree are attached. It has a picture of the screen like any automatic report. What
+the person sees does not change.
 
 The per-reason window limits it: a context files at most once per `options.auto.window` (10 minutes), whatever its
 message, and a skip is logged as `bug_report_auto_skipped`. Use a stable context ("Screen.operation"), never one with
@@ -274,7 +280,7 @@ BugProblem(message: "The Mac is not reachable", context: "Chat.offline", build: 
 ```
 
 An opted-out problem saves nothing and logs `bug_report_auto_skipped` with `auto_file: false`. A Foundation-only
-caller can await `BugAutoReporter.report(problem:screen:log:diagnostics:)` itself.
+caller can await `BugAutoReporter.report(problem:screen:log:diagnostics:picture:)` itself.
 
 **Extensions.** A share or keyboard extension has no `BugReporter`, so it sets the filer itself, on a reporter whose
 store is in the app group (see [App Group storage](#app-group-storage)). The app takes those reports at launch and
@@ -318,7 +324,7 @@ options.interactionLimit = 200  // 1...1,000 events retained per report
 
 Pass `options` to `BugReporter(hooks:options:)` and attach `.bugReporting(reporter)` to the app's root view. Interaction events go to the existing logger and a bounded in-memory buffer. At report opening, BugKit freezes the buffer and the accessibility snapshot alongside the screenshot. `.keepMoment` reports reuse this evidence; `.recapture` takes a fresh snapshot. The report's log position now names the captured moment rather than the later save time.
 
-The report folder gains `interactions.jsonl` and `accessibility.json`, also listed in the report's `files`. These files are independent of the app's `extraFiles` hook. Their contents stay local when the listener files an issue; the issue lists their paths.
+The report folder gains `interactions.jsonl` and `accessibility.json`, also listed in the report's `files`. These files are independent of the app's `extraFiles` hook. Their contents stay on the Mac when the listener files an issue, in a private project too; the issue lists their paths. Don't paste typed text from them into a public project's issue, or dictated text into any issue.
 
 | Event | Evidence |
 |---|---|
@@ -338,7 +344,7 @@ reporter.recordInteraction("open_settings", fields: ["source": "keyboard"])
 
 Add stable `.accessibilityIdentifier("settings-button")` values to views wherever possible. Automatic interaction events record identifiers and view classes, not entered text or accessibility labels. App-supplied semantic fields go through the app's logger as provided.
 
-`accessibility.json` is a bounded traversal of UIKit subviews and [public accessibility containers](https://developer.apple.com/documentation/uikit/uiaccessibilitycontainer), with parent IDs, classes, frames, identifiers, labels, hints and traits. It marks truncation after 500 nodes or depth 30. It omits accessibility values and skips text-field/text-view subtrees. Other visible labels and hints can contain app content, just as the screenshot can. This is not the private VoiceOver/XCTest AX tree; some virtual SwiftUI elements may be absent. The file describes its scope and redaction explicitly. A window with a screen that [keeps itself out](#keep-one-screen-out) gives no nodes.
+`accessibility.json` is a bounded traversal of UIKit subviews and [public accessibility containers](https://developer.apple.com/documentation/uikit/uiaccessibilitycontainer), with parent IDs, classes, frames, identifiers, labels, hints, values and traits, and the `text` of text fields and text views. It marks truncation after 500 nodes or depth 30. These stay out: a secure field, a password or one-time-code field, and a field whose identifier, label or placeholder names a secret (password, PIN, key, token, pairing code), which has only `redacted: true`; and in any other text, whatever looks like a key or sign-in token, and the codes BugKit's own pairing uses, each replaced by `[left out]`. A code the app shows some other way is not recognised: [keep that screen out](#keep-one-screen-out). This is not the private VoiceOver/XCTest AX tree; some virtual SwiftUI elements may be absent. The file describes its scope and what is left out. A window with a screen that [keeps itself out](#keep-one-screen-out) gives no nodes.
 
 For a custom UIKit flow, `AccessibilitySnapshot.capture(view)` exposes the same JSON snapshot. The lower-level writer accepts `BugDiagnosticsSnapshot` to attach pre-captured data.
 
@@ -647,19 +653,24 @@ For memory-constrained keyboard extensions, link BugKit into the **host target o
 
 An extension that does have room can link BugKit: `BugReport`, `BugStore`, `BugReportWriter` and `SessionLog` compile with `APPLICATION_EXTENSION_API_ONLY = YES`. `BugReporter`, `BugReportSheet`, `BugReportButton` and `.bugReporting` use `UIApplication` and are unavailable in iOS application extensions, so using them there is a compile error. CI compiles an extension consumer of the model and store, and checks that one constructing `BugReporter` is rejected. Extension-safe does not mean small: host-only linking is still the setup for a 20 MB keyboard budget.
 
-## Private-text apps
+## What a report shows
 
-An app displaying transcripts or other private text can disable automatic screen images while keeping the issue note and its app-supplied state:
+Leave pictures and rich diagnostics on, also in an app that shows private text. A report goes from the owner's device to
+the owner's Mac, and what was on screen is what settles most bugs. Where the picture goes from there is the listener's
+decision, not the app's:
 
-```swift
-var options = BugReporterOptions()
-options.captureScreenshots = false
-options.dictation = false
-options.richDiagnostics = false
-let reporter = BugReporter(hooks: hooks, options: options, store: store)
-```
+- A private GitHub project's issue shows the picture. Any other issue names its place on the Mac
+  ([listener](ops/listener.md#the-picture-in-the-issue)).
+- An app whose screens show dictated text keeps its pictures on the Mac with one
+  [listener setting](ops/listener.md#keep-an-apps-screen-out-of-its-issues).
+- A screen that shows a key or a pairing code [keeps itself out](#keep-one-screen-out) of every report.
 
-`captureScreenshots` defaults to `true`. Turning it off skips the renderer for the sheet, “Log it and another” recapture, and launch-hook reports. No screenshot is displayed or written by those paths. Automatic reports already have no screenshot. Rich diagnostics default to `true`, so a private-text app must turn them off as shown: breadcrumbs and the accessibility snapshot can name what is on screen. Dictation defaults to `false`; it is set here so the configuration is easy to audit. These options do not redact the user's note, app-provided context, session logs or `extraFiles`: the app must keep dictated text out of those hooks and logs. Apps calling `BugReportWriter` directly (`save` or `saveChecked`) own their `screenshotPNG` argument.
+The note, the app's context and the problem's fields are written into the issue as they are. Keep keys out of them,
+and dictated text too; in a public project, also typed text.
+
+`captureScreenshots` (default `true`) is the switch for an app that can't have pictures at all: off, the renderer is
+skipped for the sheet, “Log it and another” recapture, automatic reports and launch-hook reports. Apps calling
+`BugReportWriter` directly (`save` or `saveChecked`) own their `screenshotPNG` argument.
 
 ## A sheet of your own
 
@@ -690,7 +701,7 @@ To keep a single screen out, and only while it shows, mark it:
 PrivateScreen().keptOutOfBugReports()  // or .keptOutOfBugReports(isPrivate)
 ```
 
-While it is in its window, and for a second after it closed, reports from that window have no picture and an empty accessibility tree. A report opened by a person or saved by a launch hook says why in its context; an automatic report never has a picture, so only its tree file says why ([report fields](report-format.md)). The whole window is left out, so a sheet over the marked screen is too. The interaction breadcrumbs stay (touch positions, view classes and accessibility identifiers), as do the session log and whatever the app's own hooks attach: keep private words out of those.
+While it is in its window, and for a second after it closed, reports from that window have no picture and an empty accessibility tree. A report opened by a person or saved by a launch hook says why in its context, and so does an automatic report ([report fields](report-format.md)). The whole window is left out, so a sheet over the marked screen is too. The interaction breadcrumbs stay (touch positions, view classes and accessibility identifiers), as do the session log and whatever the app's own hooks attach: keep private words out of those.
 
 ## Private CloudKit delivery
 

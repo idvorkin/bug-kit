@@ -96,19 +96,24 @@
     /// Saves reports the app makes by itself; see `autoReport`.
     public private(set) lazy var auto = BugAutoReporter(writer: writer, options: options.auto)
 
-    /// Saves a report without a dialog or a screenshot, when the app's own check says something went wrong. The
+    /// Saves a report without a dialog, when the app's own check says something went wrong, with a picture of the
+    /// screen unless `options.captureScreenshots` is off, the screen keeps itself out or the app isn't in front. The
     /// screen and session log come from the hooks; `files` (a big log) are copied in within `options.auto.maxBytes`.
     /// At most one report per reason per `options.auto.window`; a skip is logged as `bug_report_auto_skipped`.
     public func autoReport(reason: String, context: [String: JSONValue] = [:], files: [URL] = []) {
       hooks.flushLog()
       let auto = auto, screen = hooks.screen(), log = hooks.sessionLog()
-      Task { await auto.report(reason: reason, screen: screen, context: context, files: files, log: log) }
+      let picture = automaticPicture
+      Task {
+        await auto.report(
+          reason: reason, screen: screen, context: context, files: files, log: log, picture: picture)
+      }
     }
 
     /// Saves the automatic report for an error shown on screen (story 019): what `BugProblemView` files through
     /// `BugProblemFiler.current`, which this reporter sets when it is created. The screen and session log come from
     /// the hooks, and with `richDiagnostics` the recent interactions and the screen's accessibility tree are attached.
-    /// No screenshot.
+    /// It has a picture of the screen as `autoReport(reason:)` does.
     public func autoReport(problem: BugProblem) async {
       hooks.flushLog()
       let auto = auto, screen = hooks.screen(), log = hooks.sessionLog()
@@ -116,7 +121,24 @@
       if options.richDiagnostics {
         tree = { [weak self] in self?.diagnosticsSnapshot(in: Self.keyWindow()) ?? BugDiagnosticsSnapshot() }
       }
-      await auto.report(problem: problem, screen: screen, log: log, diagnostics: tree)
+      await auto.report(problem: problem, screen: screen, log: log, diagnostics: tree, picture: automaticPicture)
+    }
+
+    /// Nil when pictures are off: that is the app's setting, not something a report has to explain.
+    private var automaticPicture: BugScreenCapture? {
+      guard options.captureScreenshots else { return nil }
+      return { [weak self] in
+        let window = Self.keyWindow()
+        let state = window?.windowScene?.activationState
+        guard let self, state == .foregroundActive || state == .foregroundInactive else {
+          return BugScreenPicture(png: nil, missing: "no screenshot: the app was not in front")
+        }
+        guard let image = self.picture(of: window) else {
+          return BugScreenPicture(png: nil, missing: ReportKeepOutRule.note)
+        }
+        // Encoding a full screen takes long enough to be felt, and nobody asked for this report.
+        return BugScreenPicture(png: await Task.detached { image.pngData() }.value)
+      }
     }
 
     /// Set false to ignore shakes (EA's instrumented run, story 037: a phone in a pocket shakes).

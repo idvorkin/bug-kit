@@ -253,7 +253,7 @@ Part of the [BugKit stories](README.md).
 
 - **Summary:** A report carries recent interactions and the app's accessibility metadata
 - **From:** BugKit agent debugging workflow, 2026-10-10
-- **Status:** Host tests verify bounded JSON Lines, frozen evidence and independent attachment failures. Five diagnostic tests passed on the iOS 27 simulator, including redaction, traversal limits, cyclic accessibility containers, control-action capture and detachment. Physical touch/gesture behavior still needs verification in a consuming app.
+- **Status:** Host tests verify bounded JSON Lines, frozen evidence and independent attachment failures. Diagnostic tests passed on the iOS 27 simulator, including what the list holds and leaves out, traversal limits, cyclic accessibility containers, control-action capture and detachment. Physical touch/gesture behavior still needs verification in a consuming app.
   - Several windows (bead bug-xuxv): the last window to report its phase decided for the whole app, so one going to the
     background stopped the touch lines and the gentle shake in the one in use. Which windows are active is decided by
     `WindowActivity`, verified on the host by `WindowActivityRuleTests`; the touch observer staying in the window in use
@@ -267,7 +267,7 @@ Part of the [BugKit stories](README.md).
 - Before the report UI opens, recent breadcrumbs and public view/accessibility metadata are frozen with the screenshot.
 - The files are named in the index and preserved alongside the app's own attachments.
 - Capturing does not cancel/delay touches or replace app control handlers.
-- Structured capture excludes text-entry values/subtrees, bounds the tree/buffer and describes incomplete SwiftUI AX coverage.
+- Structured capture holds typed text and values, leaves out password fields, keys and pairing codes, bounds the tree/buffer and describes incomplete SwiftUI AX coverage.
 - Agent-specific semantic actions can be logged directly by identifier.
 
 - **Scenario:** Several windows (bead bug-xuxv)
@@ -288,12 +288,13 @@ Part of the [BugKit stories](README.md).
 - **From:** CG's diagnostics gist (`docs/DEBUGGING.md:12,21-22`: a call that went wrong uploads its log as a secret
   gist). An automatic report that the listener picks up replaces gist delivery.
 - **Status:**
-  - `BugAutoReporter`, with `BugReporter.autoReport` on iOS. On the host, `AutoReportTests` (5) verify:
+  - `BugAutoReporter`, with `BugReporter.autoReport` on iOS. On the host, `AutoReportTests` verify:
     - the report's line, folder, files and event;
     - one report per reason per window, held across a relaunch;
     - a person's report gaining no new keys;
     - the tail kept under the size cap.
-  - `autoReport` itself is verified by typecheck.
+  - `autoReport` and its picture are verified on the simulator by `bothKindsOfAutomaticReportShowTheScreen`; the
+    picture taken only for a saved report, and the reason when there is none, by `AutoReportTests` on the host.
   - The listener's title, body, `auto` label and id dedupe are verified by `listener/test_bug_listener.py`.
   - CG calling it from its went-wrong path is still to do, and so is a real failed call on the phone.
 
@@ -307,7 +308,7 @@ Part of the [BugKit stories](README.md).
 - **Given:** the app's check decides the call failed
 - **When:** it calls `autoReport(reason: "call_failed", files: [callLog])`
 - **Then:**
-  - `bugs.jsonl` gets a line with `source: "auto"`, `reason: "call_failed"`, no screenshot, and the call log in `files`;
+  - `bugs.jsonl` gets a line with `source: "auto"`, `reason: "call_failed"`, a picture of the screen, and the call log in `files`;
   - the log has `bug_report_auto`;
   - the listener files "Automatic report: call_failed" with the labels `bug` and `auto`.
 
@@ -348,7 +349,7 @@ Part of the [BugKit stories](README.md).
 - **Given:** the app shows an error with its message, where it happened (its context) and the state then
 - **When:** it first appears on screen
 - **Then:**
-  - a report is saved with no dialog and no screenshot, `source: "auto"` and `reason` set to the context;
+  - a report is saved with no dialog, with a picture of the screen, `source: "auto"` and `reason` set to the context;
   - its note is what Copy error would have copied (the message, the context, the build and the state), and its
     context holds the same fields;
   - it carries the screen's name, its session log and, when rich diagnostics are on, the screen's accessibility tree;

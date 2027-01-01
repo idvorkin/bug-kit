@@ -69,32 +69,62 @@ import Testing
 #if canImport(UIKit) && os(iOS)
   import UIKit
 
-  @Test @MainActor func accessibilitySnapshotRedactsTextAndTraversesContainersWithoutCycles() throws {
+  /// The owner's choice of 2026-12-31 (story 017): typed text and values are in the list; password fields, keys and
+  /// pairing codes are not.
+  @Test @MainActor func accessibilitySnapshotHoldsTypedTextAndValuesButNoSecrets() throws {
+    let root = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+    func field(_ text: String, _ set: (UITextField) -> Void = { _ in }) {
+      let field = UITextField()
+      field.text = text
+      set(field)
+      let child = UILabel()
+      child.accessibilityLabel = text
+      field.addSubview(child)
+      root.addSubview(field)
+    }
+    field("typed words") { $0.accessibilityIdentifier = "title" }
+    field("made-up-secret-1") { $0.isSecureTextEntry = true }
+    field("made-up-secret-2") { $0.textContentType = .password }
+    field("made-up-secret-3") { $0.textContentType = .oneTimeCode }
+    field("made-up-secret-4") { $0.placeholder = "Pairing code" }
+    field("use sk-or-v1-0a1b2c3d4e5f60718293a4b5c6d7e8f9 here")
+    let note = UITextView()
+    note.text = "a longer note"
+    root.addSubview(note)
+    let slider = UISlider()
+    slider.accessibilityValue = "42 %"
+    root.addSubview(slider)
+    let data = AccessibilitySnapshot.capture(root)
+    let record = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    let nodes = record["nodes"] as! [[String: Any]]
+    #expect(nodes.contains { $0["identifier"] as? String == "title" && $0["text"] as? String == "typed words" })
+    #expect(nodes.contains { $0["text"] as? String == "a longer note" })
+    #expect(nodes.contains { $0["text"] as? String == "use [left out] here" })
+    #expect(nodes.contains { $0["value"] as? String == "42 %" })
+    let text = String(decoding: data, as: UTF8.self)
+    #expect(!text.contains("made-up-secret") && !text.contains("0a1b2c3d"))
+    #expect(nodes.filter { $0["redacted"] as? Bool == true }.count == 4)
+  }
+
+  @Test @MainActor func accessibilitySnapshotTraversesContainersWithoutCycles() throws {
     let root = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
     let button = UIButton(type: .system)
     button.accessibilityIdentifier = "save-button"
     button.accessibilityLabel = "Save"
     root.addSubview(button)
-    let field = UITextField()
-    field.text = "private-typed-text"
-    field.accessibilityLabel = "private-typed-text"
-    field.accessibilityValue = "private-typed-text"
-    let child = UILabel()
-    child.accessibilityLabel = "private-typed-text"
-    field.addSubview(child)
-    root.addSubview(field)
     let element = UIAccessibilityElement(accessibilityContainer: root)
     element.accessibilityLabel = "Custom element"
-    element.accessibilityValue = "private-ax-value"
-    root.accessibilityElements = [element, root]
+    element.accessibilityValue = "three of five"
+    let code = UIAccessibilityElement(accessibilityContainer: root)
+    code.accessibilityLabel = "Pairing code"
+    code.accessibilityValue = "7Q4Z"
+    root.accessibilityElements = [element, code, root]
     let data = AccessibilitySnapshot.capture(root)
     let text = String(decoding: data, as: UTF8.self)
-    #expect(text.contains("save-button") && text.contains("Custom element"))
-    #expect(!text.contains("private-typed-text") && !text.contains("private-ax-value"))
+    #expect(text.contains("save-button") && text.contains("Custom element") && text.contains("three of five"))
+    #expect(!text.contains("7Q4Z"))
     let record = try JSONSerialization.jsonObject(with: data) as! [String: Any]
     #expect(record["truncated"] as? Bool == false)
-    let nodes = record["nodes"] as! [[String: Any]]
-    #expect(nodes.contains { $0["redacted"] as? Bool == true })
     let bounded =
       try JSONSerialization.jsonObject(with: AccessibilitySnapshot.capture(root, maxNodes: 1)) as! [String: Any]
     #expect(bounded["truncated"] as? Bool == true)

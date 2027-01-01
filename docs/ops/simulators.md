@@ -135,4 +135,4 @@ Log events cannot show a tile's width or an iPad's landscape layout. Two cheap w
   - Pass the variable as `TEST_RUNNER_<PREFIX>_SHOTS=<dir> xcodebuild … test`: xcodebuild strips `TEST_RUNNER_` for the test runner, as simctl strips `SIMCTL_CHILD_` (CG's `GRABBER_SHOTS`).
   - A green run then leaves pictures for a person, or for an agent that reads images, to check.
 
-Screenshots show the person's data. They stay on the Mac and never go into a public repo or an issue (principle 13).
+Screenshots show the person's data. They stay on the Mac and never go into a public repo or its issues (principle 13).

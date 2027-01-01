@@ -24,10 +24,10 @@ struct ReportKeepOutRule {
   import UIKit
 
   extension View {
-    /// Keeps this screen out of BugKit's reports while it is in its window: no picture in a report the person opens or a
-    /// launch hook saves, and an empty accessibility tree in every report, automatic ones too. The report's context
-    /// says "no screenshot: this screen keeps itself out". The whole window is left out, and for a second after the
-    /// screen closed, since the picture is the last frame drawn. Pass false while there is nothing to keep out.
+    /// Keeps this screen out of BugKit's reports while it is in its window: no picture and an empty accessibility
+    /// tree in every report, automatic ones too. The report's context says "no screenshot: this screen keeps itself
+    /// out". The whole window is left out, and for a second after the screen closed, since the picture is the last
+    /// frame drawn. Pass false while there is nothing to keep out.
     ///
     /// The note, the app's context and files, the session log and the interaction breadcrumbs are still attached.
     public func keptOutOfBugReports(_ keptOut: Bool = true) -> some View {

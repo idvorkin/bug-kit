@@ -6,7 +6,7 @@ public struct BugAutoReportOptions: Equatable, Sendable {
   /// `bug_report_auto_skipped` instead of filling the device and the tracker.
   public var window: TimeInterval = 600
   /// The most bytes of attachments copied into one report's folder, all files together, including `session.jsonl`
-  /// when the writer copies the session log; `report.json` and the bugs.jsonl line are outside it. A file that does
+  /// when the writer copies the session log; the picture, `report.json` and the bugs.jsonl line are outside it. A file that does
   /// not fit keeps its tail (the newest lines of a log), starting at a line, and the cut is logged as
   /// `bug_report_auto_cut`.
   public var maxBytes = 5_000_000
@@ -15,6 +15,18 @@ public struct BugAutoReportOptions: Equatable, Sendable {
     self.window = window; self.maxBytes = maxBytes
   }
 }
+
+/// The screen for an automatic report: `png`, or `missing`, why there is none, which the report's context then says.
+public struct BugScreenPicture: Equatable, Sendable {
+  public var png: Data?
+  public var missing: String?
+
+  public init(png: Data?, missing: String? = nil) { self.png = png; self.missing = missing }
+}
+
+/// Takes the picture once the report is sure to be saved. On the main actor and async, so the capture happens there
+/// and the PNG can be made elsewhere.
+public typealias BugScreenCapture = @MainActor @Sendable () async -> BugScreenPicture
 
 /// Saves a report with no person and no dialog, when the app decides something went wrong (a call that failed, a
 /// sync that stalled). It is a normal report: its own folder, a locked line in bugs.jsonl with `source: "auto"` and
@@ -41,25 +53,26 @@ public actor BugAutoReporter {
 
   /// Saves one report for `reason`, unless one was saved for it within `options.window`; returns nil then.
   /// `files` are copied into the report's folder, then the session log when the writer copies it, within
-  /// `options.maxBytes`.
+  /// `options.maxBytes`. `picture` is taken only for a report that is saved.
   @discardableResult
   public func report(
     reason: String, note: String? = nil, screen: String = "", context: [String: JSONValue] = [:], files: [URL] = [],
-    log: (path: String, tMs: Int)? = nil
+    log: (path: String, tMs: Int)? = nil, picture: BugScreenCapture? = nil
   ) async -> BugReport? {
     await save(
       reason: reason, note: note ?? "Automatic report: \(reason)", screen: screen, context: context, files: files,
-      log: log, diagnostics: nil)
+      log: log, diagnostics: nil, picture: picture)
   }
 
   /// Saves the report for an error shown on screen (story 019): `reason` is the problem's context, the note is what
   /// Copy error copies, and the context holds the problem's fields and its build. Nil when the problem opts out
   /// (`autoFile: false`, logged as `bug_report_auto_skipped` with `auto_file: false`) or its context already filed
-  /// within the window. `diagnostics` (the screen's accessibility tree) is captured only for a report that is saved.
+  /// within the window. `diagnostics` (the screen's accessibility tree) and `picture` are captured only for a report that
+  /// is saved.
   @discardableResult
   public func report(
     problem: BugProblem, screen: String = "", log: (path: String, tMs: Int)? = nil,
-    diagnostics: (@MainActor @Sendable () -> BugDiagnosticsSnapshot)? = nil
+    diagnostics: (@MainActor @Sendable () -> BugDiagnosticsSnapshot)? = nil, picture: BugScreenCapture? = nil
   ) async -> BugReport? {
     guard problem.autoFile else {
       writer.logger("bug_report_auto_skipped", ["reason": .string(problem.context), "auto_file": false])
@@ -69,12 +82,13 @@ public actor BugAutoReporter {
     context["build"] = .string(problem.build)
     return await save(
       reason: problem.context, note: problem.copyText, screen: screen, context: context, files: [], log: log,
-      diagnostics: diagnostics)
+      diagnostics: diagnostics, picture: picture)
   }
 
   private func save(
     reason: String, note: String, screen: String, context: [String: JSONValue], files: [URL],
-    log: (path: String, tMs: Int)?, diagnostics: (@MainActor @Sendable () -> BugDiagnosticsSnapshot)?
+    log: (path: String, tMs: Int)?, diagnostics: (@MainActor @Sendable () -> BugDiagnosticsSnapshot)?,
+    picture: BugScreenCapture?
   ) async -> BugReport? {
     let date = now()
     if let previous = last[reason], date.timeIntervalSince(previous) < options.window, date >= previous {
@@ -97,11 +111,14 @@ public actor BugAutoReporter {
     }
     var snapshot = BugDiagnosticsSnapshot()
     if let diagnostics { snapshot = await MainActor.run(body: diagnostics) }
+    let screenPicture = await picture?()
+    var context = context
+    if let missing = screenPicture?.missing { context["screenshot"] = .string(missing) }
     let maxBytes = options.maxBytes, logger = writer.logger
     let copy: BugExtraFiles = { [sources] folder in Self.copy(sources, into: folder, maxBytes: maxBytes, logger: logger)
     }
     return await writer.save(
-      note: note, screen: screen, context: context, screenshotPNG: nil, log: log,
+      note: note, screen: screen, context: context, screenshotPNG: screenPicture?.png, log: log,
       extraFiles: sources.isEmpty ? nil : copy, date: date, diagnostics: snapshot, source: "auto", reason: reason,
       event: "bug_report_auto", copySessionLog: false)
   }

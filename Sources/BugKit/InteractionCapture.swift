@@ -2,8 +2,9 @@
   import UIKit
   import UIKit.UIGestureRecognizerSubclass
 
-  /// Public UIKit metadata, not the system's private VoiceOver/XCTest tree. Text-entry subtrees are redacted, and a
-  /// window with a screen that keeps itself out (`keptOutOfBugReports`) gives no nodes.
+  /// Public UIKit metadata, not the system's private VoiceOver/XCTest tree: what was on screen, with the text typed in
+  /// it and the values shown. Password fields, keys and pairing codes are left out, and a window with a screen that
+  /// keeps itself out (`keptOutOfBugReports`) gives no nodes.
   @MainActor
   public enum AccessibilitySnapshot {
     public static func capture(_ root: UIView, maxNodes: Int = 500, maxDepth: Int = 30) -> Data {
@@ -30,10 +31,13 @@
           if let identifier = view.accessibilityIdentifier {
             node["identifier"] = .string(String(identifier.prefix(256)))
           }
-          if view is UITextField || view is UITextView {
+          if isSecret(view) {
             node["redacted"] = .bool(true)
             nodes.append(node)
             return  // Text can leak through child labels and accessibility elements too.
+          }
+          if let text = (view as? UITextField)?.text ?? (view as? UITextView)?.text, !text.isEmpty {
+            node["text"] = words(text, 4_096)
           }
         } else if let element = object as? UIAccessibilityElement {
           let frame = element.accessibilityFrame
@@ -42,11 +46,18 @@
             node["identifier"] = .string(String(identifier.prefix(256)))
           }
         }
-        if let label = object.accessibilityLabel { node["label"] = .string(String(label.prefix(512))) }
-        if let hint = object.accessibilityHint { node["hint"] = .string(String(hint.prefix(512))) }
+        if let label = object.accessibilityLabel { node["label"] = words(label, 512) }
+        if let hint = object.accessibilityHint { node["hint"] = words(hint, 512) }
+        if let value = object.accessibilityValue, !value.isEmpty {
+          // SwiftUI's elements are no text fields, so what they are called is all that tells a typed secret.
+          let named = ReportSecrets.isNamed(by: [
+            object.accessibilityLabel, (object as? any UIAccessibilityIdentification)?.accessibilityIdentifier,
+          ])
+          node["value"] = named ? .string(ReportSecrets.leftOut) : words(value, 4_096)
+        }
         node["traits"] = .string(String(object.accessibilityTraits.rawValue))
-        // Never read accessibilityValue: it may contain entered or secure text.
         nodes.append(node)
+        if object is UITextField || object is UITextView { return }  // its children only repeat its text
         if let view = object as? UIView {
           for child in view.subviews {
             if nodes.count >= limit { truncated = true; break }
@@ -77,14 +88,32 @@
       let keptOut = ReportKeepOut.keepsOut(root as? UIWindow ?? root.window)
       if !keptOut { walk(root, parent: nil, depth: 0, relation: "root") }
       var record: [String: JSONValue] = [
-        "schema_version": 1, "captured_at": .string(BugReport.formatDate(Date())),
+        "schema_version": 2, "captured_at": .string(BugReport.formatDate(Date())),
         "scope": "app UIKit views and public accessibility containers; SwiftUI virtual elements may be absent",
-        "values_redacted": true, "truncated": .bool(truncated), "nodes": .array(nodes.map(JSONValue.object)),
+        "left_out": "password fields, keys and pairing codes", "truncated": .bool(truncated),
+        "nodes": .array(nodes.map(JSONValue.object)),
       ]
       if keptOut { record["kept_out"] = "this screen keeps itself out" }
       let encoder = JSONEncoder()
       encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
       return (try? encoder.encode(record.mapValues(SessionLog.sanitize))) ?? Data("{}".utf8)
+    }
+
+    /// Scrubbed before it is cut, or a key across the cut would keep its first half.
+    private static func words(_ text: String, _ limit: Int) -> JSONValue {
+      .string(String(ReportSecrets.scrub(text).prefix(limit)))
+    }
+
+    private static func isSecret(_ view: UIView) -> Bool {
+      guard let traits = view as? any UITextInputTraits else { return false }
+      if traits.isSecureTextEntry ?? false { return true }
+      if let type = traits.textContentType ?? nil, [.password, .newPassword, .oneTimeCode].contains(type) {
+        return true
+      }
+      guard view is UITextField || view is UITextView else { return false }
+      return ReportSecrets.isNamed(by: [
+        view.accessibilityIdentifier, view.accessibilityLabel, (view as? UITextField)?.placeholder,
+      ])
     }
   }
 
