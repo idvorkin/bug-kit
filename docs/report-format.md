@@ -36,6 +36,27 @@ no lock: an append is one `O_APPEND` write and a rewrite is an atomic rename.
 
 Automatic listener crash records use a stable `crash:<sha256>` ID, `kind: crash`, and a local diagnostic-file path; they do not modify the device’s `bugs.jsonl`. See [listener operations](ops/listener.md#automatic-crash-discovery).
 
+## Listener evidence and delivery state
+
+A MetricKit record's `build` lists distinct `appVersion (appBuildVersion)` pairs from crash and hang diagnostics
+in order, separated by commas. The field is omitted when no diagnostic supplies both values.
+
+An ordinary or completion line in the Mac's `inbox.jsonl` includes `not_copied` when the listener gives up on
+report evidence. This array lists the report folder and/or session log paths that failed on the final attempt,
+relative to the storage root. A missing folder covers its screenshot and extra files. The device's `bugs.jsonl`
+stays intact. For a CloudKit copy, `not_uploaded` carries the upload omissions from `context.not_uploaded`.
+
+In `seen.json`, a pending report's `tries` maps each evidence path to its failed copy count. The optional
+`_events` object holds the agent delivery state.
+
+- `since` is the active cutoff timestamp. A poll with sending disabled removes it.
+- `queue` maps each event ID to its plain-text `text`, the `queued` timestamp, the number of send attempts
+  (`tries`) and the list of automatic `faults` reserved by that event.
+- `faults` maps app-scoped fault names to timestamps. `crashes` maps the bundle, device ID and reported
+  crash time to the timestamp when the listener first recorded that crash.
+
+See [listener operations](ops/listener.md#tell-an-agent-about-each-new-report) for delivery and retry rules.
+
 ## UI diagnostics
 
 UI diagnostics, on by default (`richDiagnostics = false` turns them off), add `interactions.jsonl` and `accessibility.json` to the report folder and `files` array. When a screen keeps itself out, `accessibility.json` has an empty `nodes` array and `kept_out: "this screen keeps itself out"`, in automatic reports too.

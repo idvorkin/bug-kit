@@ -136,7 +136,7 @@ Part of the [BugKit stories](README.md).
   - within one poll the report's folder, its session log and the crash folder are on the Mac;
   - an issue exists, a line is in `inbox.jsonl`, and a Herdr notification is shown.
 
-- **Scenario:** Named evidence fails to copy
+- **Scenario:** A report folder or session log fails to copy for the first time
 - **Then:** the report stays unseen, `evidence_pending` is logged, and the next poll retries before filing
 - **And:** an absent crash directory does not block filing when an app has never crashed
 - **Verification:** host pytest `test_poll_retries_required_evidence_and_files_duplicate_lines_once`
@@ -572,13 +572,15 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **When:** it next pulls that device, over the cable or the network, even if it never met the device before, or met it
   before the iCloud copy came
 - **Then:**
-  - the whole report is copied to the Mac;
+  - the listener tries to copy the whole report to the Mac;
   - the same issue gets one comment naming the files that came, and the inbox one line with `completes: true`;
   - when the report's ordinary inbox line was never written (the create timed out, or the inbox or the iCloud copy
     failed), that line and its notification come instead;
   - no second issue is filed, and later polls do nothing more;
-  - when a file can't be copied, the comment fails or the inbox can't be written, the next poll tries again; after six failed copies
-    for each missing path the comment says which files never came; a comment is tried at most 10 times, and one that was posted is not posted again because the inbox failed.
+  - the [report evidence retry rules](../ops/listener.md#what-one-poll-does) apply to the device pull. If the listener
+    gives up on a path, the comment names the files that never came and the inbox line records `not_copied`;
+  - when the comment fails or the inbox can't be written, the next poll tries again. A comment is tried at most
+    10 times, and one that was posted is not posted again because the inbox failed.
 
 - **Scenario:** What can't be left out is too big
 - **Given:** a report whose state files alone are over the limit
