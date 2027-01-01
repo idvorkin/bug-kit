@@ -2824,6 +2824,9 @@ def test_a_report_whose_evidence_never_copies_is_filed_at_the_sixth_look(mac_fix
     bl.shutil.rmtree(root / "bugs/sample")
     for _ in range(5):
         assert bl.poll(cfg, False)["errors"] == 1 and not inbox()
+    with monkeypatch.context() as patch:  # an unread issue list stops a look before it copies; the count goes on after it
+        patch.setattr(bl, "run", lambda cmd, **kwargs: (1, "", "no network"))
+        assert bl.poll(cfg, False)["errors"] == 1 and not inbox()
     fake.answers = [127]  # the sixth look gives up on the evidence, but cannot file
     assert bl.poll(cfg, False)["errors"] == 1 and not fake.issues
     assert bl.poll(cfg, False)["errors"] == 0
