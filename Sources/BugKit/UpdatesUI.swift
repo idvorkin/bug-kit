@@ -12,6 +12,7 @@
     private let load: @Sendable (URL) async throws -> Data
     private let about: BugKitAboutInfo?
     private let extraRows: [BugKitAboutRow]
+    private let caution: BugKitInstallCaution?
     @Environment(\.openURL) private var openURL
     @State private var result: Result<BugKitUpdateStatus, BugKitUpdatesFailure>?
     /// The list the status came from, for the branch-build wording (bug-0fb).
@@ -23,13 +24,14 @@
     /// `cockpit`: the Cockpit's base URL (the app's own setting); nil shows "Can't reach the Cockpit".
     /// `about`: merges About into this page, for an app that wants one page rather than two: the update first, then
     /// About's rows and `extraRows` in place of "This build". Without it `extraRows` are not shown.
+    /// `caution` (story 110): its sentence stands above the Install buttons.
     public init(
       cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
       load: @escaping @Sendable (URL) async throws -> Data = BugKitUpdates.urlSessionLoad,
-      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = []
+      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = [], caution: BugKitInstallCaution? = nil
     ) {
       self.cockpit = cockpit; self.running = running; self.logger = logger; self.load = load
-      self.about = about; self.extraRows = extraRows
+      self.about = about; self.extraRows = extraRows; self.caution = caution
     }
 
     public var body: some View {
@@ -101,9 +103,7 @@
             systemImage: "arrow.down.circle")
           Text("The Cockpit keeps one build a day for a week, so this counts kept builds, not commits.")
             .font(.caption).foregroundStyle(.secondary)
-          if let newest = newer.first {
-            installButton(newest.build, title: "Install the newest", id: "bugkit-updates-install-newest")
-          }
+          installNewest(newer)
         }
         .accessibilityIdentifier("bugkit-updates-behind")
         buildList(newer, title: "Newer builds")
@@ -116,18 +116,14 @@
               "This build isn't one of main's builds on the Cockpit (a local or branch build, or older than its page keeps)."
             )
           }
-          if let newest = builds.first {
-            installButton(newest.build, title: "Install the newest", id: "bugkit-updates-install-newest")
-          }
+          installNewest(builds)
         }
         .accessibilityIdentifier("bugkit-updates-not-listed")
         buildList(builds, title: "Builds on the Cockpit")
       case .cantCompare(let builds):
         Section {
           Text("This build names no commit, so Updates can't tell which builds are newer.")
-          if let newest = builds.first {
-            installButton(newest.build, title: "Install the newest", id: "bugkit-updates-install-newest")
-          }
+          installNewest(builds)
         }
         .accessibilityIdentifier("bugkit-updates-cant-compare")
         buildList(builds, title: "Builds on the Cockpit")
@@ -140,6 +136,15 @@
           }
         }
         .accessibilityIdentifier("bugkit-updates-no-builds")
+      }
+    }
+
+    @ViewBuilder private func installNewest(_ builds: [BugKitNewerBuild]) -> some View {
+      if let line = BugKitUpdatesPage.cautionLine(caution, above: builds) {
+        Text(line)
+      }
+      if let newest = builds.first {
+        installButton(newest.build, title: "Install the newest", id: "bugkit-updates-install-newest")
       }
     }
 
@@ -224,26 +229,28 @@
     private let hideWithoutCockpit: Bool
     private let about: BugKitAboutInfo?
     private let extraRows: [BugKitAboutRow]
+    private let caution: BugKitInstallCaution?
 
     /// `about` and `extraRows`: one row and one page for About and Updates (`BugKitUpdatesView`), in place of
-    /// `BugKitAboutLink`.
+    /// `BugKitAboutLink`. `caution`: the one `.bugKitUpdates(…)` gets.
     public init(
       cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
-      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = []
+      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = [], caution: BugKitInstallCaution? = nil
     ) {
       self.cockpit = cockpit; self.running = running; self.logger = logger; self.hideWithoutCockpit = false
-      self.about = about; self.extraRows = extraRows
+      self.about = about; self.extraRows = extraRows; self.caution = caution
     }
 
     /// Settings-only: the Cockpit comes from the app's Info.plist key `BugKitCockpitURL`
     /// (`BugKitUpdates.cockpitURL(infoDictionary:)`); without a usable value it shows no Updates row,
     /// and with `about` a plain About row.
     public init(
-      logger: BugLogger? = nil, bundle: Bundle = .main, about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = []
+      logger: BugLogger? = nil, bundle: Bundle = .main, about: BugKitAboutInfo? = nil,
+      extraRows: [BugKitAboutRow] = [], caution: BugKitInstallCaution? = nil
     ) {
       self.cockpit = BugKitUpdates.cockpitURL(infoDictionary: bundle.infoDictionary ?? [:])
       self.running = BugKitRunningBuild(bundle: bundle); self.logger = logger; self.hideWithoutCockpit = true
-      self.about = about; self.extraRows = extraRows
+      self.about = about; self.extraRows = extraRows; self.caution = caution
     }
 
     public var body: some View {
@@ -252,7 +259,8 @@
       case .aboutOnly(let info): BugKitAboutLink(info: info, extraRows: extraRows)
       case .updates:
         NavigationLink {
-          BugKitUpdatesView(cockpit: cockpit, running: running, logger: logger, about: about, extraRows: extraRows)
+          BugKitUpdatesView(
+            cockpit: cockpit, running: running, logger: logger, about: about, extraRows: extraRows, caution: caution)
         } label: {
           Label(
             BugKitUpdatesPage.titleKey(withAbout: about != nil),

@@ -21,6 +21,11 @@ enum BugKitUpdatesPage {
     withAbout ? [.installProblem, .status, .about] : [.thisBuild, .installProblem, .status]
   }
 
+  /// What an app wants said above the Install buttons (story 110): nothing when none of these builds has one.
+  static func cautionLine(_ caution: BugKitInstallCaution?, above builds: [BugKitNewerBuild]) -> String? {
+    builds.contains { $0.build.installURL != nil } ? caution?.sentence : nil
+  }
+
   /// A row that hides without a Cockpit still opens About when it carries it: it is the app's only way there.
   static func row(hidesWithoutCockpit: Bool, hasCockpit: Bool, about: BugKitAboutInfo?) -> Row {
     if hasCockpit || !hidesWithoutCockpit { return .updates }

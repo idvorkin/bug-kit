@@ -1,6 +1,6 @@
-// Stories 036, 037, 103 and 104: the automatic update check. Expectations come from the stories' scenarios: the
+// Stories 036, 037, 103, 104 and 110: the automatic update check. Expectations come from the stories' scenarios: the
 // 30-minute throttle, which build is offered, dismissal per build, the log, the once-only announcement, nothing while
-// the app is busy, and iOS's install question once per build.
+// the app is busy, iOS's install question once per build, and the wait that a caution's later choice starts.
 
 import Foundation
 import Testing
@@ -464,4 +464,142 @@ private let new = listed("app-cccc3333", sha: "cccc3333", number: "120", at: "20
   opening.leave()
   clock.now += 60
   #expect(check.takeQuestion(openedAt: opening.window(inFront: true, now: clock.now))?.name == new.name)
+}
+
+// MARK: Story 110: a caution and its later choice
+
+@MainActor @Test func theLaterChoiceHoldsBackEveryOfferAlsoOfANewerBuildUntilTheNextDay() async {
+  let server = Server([old, mid])
+  let clock = Clock()
+  clock.now = Calendar.current.startOfDay(for: clock.now) + 10 * 3600
+  let store = defaults()
+  let build = running("aaaa1111", number: "100")
+  let check = monitor(server, running: build, defaults: store, clock: clock)
+  await check.checkIfDue(.launch)
+  check.installLater(mid)
+  #expect(check.banner == nil)
+  #expect(check.nextQuestion(openedAt: clock.now) == nil)
+  // 11:30 PM, with a newer build, after a relaunch.
+  server.serve([old, mid, new])
+  clock.now += 13 * 3600 + 30 * 60
+  let relaunched = monitor(server, running: build, defaults: store, clock: clock)
+  #expect(await relaunched.backgroundCheck() == nil)
+  #expect(relaunched.banner == nil)
+  #expect(relaunched.nextQuestion(openedAt: clock.now) == nil)
+  // 12:10 AM.
+  clock.now += 40 * 60
+  #expect(await relaunched.backgroundCheck()?.name == new.name)
+  #expect(relaunched.banner?.name == new.name)
+  #expect(relaunched.nextQuestion(openedAt: clock.now)?.name == new.name)
+}
+
+@MainActor @Test func onceTheWaitIsOverTheNextOpeningAsksAgainAboutABuildAskedAboutBefore() async {
+  let clock = Clock()
+  clock.now = Calendar.current.startOfDay(for: clock.now) + 10 * 3600
+  let log = Log()
+  let store = defaults()
+  let check = monitor(
+    Server([old, new]), running: running("aaaa1111", number: "100"), defaults: store, clock: clock, log: log)
+  await check.checkIfDue(.launch)
+  // Install now, then Cancel in iOS's question: the banner stays, and its later choice is tapped.
+  check.markAsked(new)
+  #expect(check.nextQuestion(openedAt: clock.now) == nil)
+  check.installLater(new)
+  #expect(log.events.last?["action"] == .string("install_later"))
+  // Updates installs during the wait too; cancelled again, that doesn't use up the question after it.
+  check.markAsked(new)
+  clock.now += 20 * 60
+  BugKitUpdates.endInstallWait(logger: { log.record($0, $1) }, defaults: store)
+  #expect(log.events.last?["action"] == .string("install_wait_over"))
+  #expect(check.banner?.name == new.name)
+  #expect(check.nextQuestion(openedAt: clock.now)?.name == new.name)
+}
+
+/// A window's dialog, open or not, as `BugKitCautionDialog` keeps it.
+@MainActor private final class CautionWindow {
+  var isOpen = false
+  var isUnderAReport = false
+  var closed = 0
+
+  func asks(_ opening: BugKitOpening) -> Bool {
+    let may = opening.takeCaution(for: self) { [self] in
+      guard isOpen else { return true }
+      guard !isUnderAReport else { return false }
+      isOpen = false
+      closed += 1
+      return true
+    }
+    if may { isOpen = true }
+    return may
+  }
+}
+
+@MainActor @Test func aCautionIsShownOncePerOpeningAndAgainAtTheNextWhenNobodyAnswered() async {
+  let clock = Clock()
+  let check = monitor(
+    Server([old, new]), running: running("aaaa1111", number: "100"), defaults: defaults(), clock: clock)
+  let opening = BugKitOpening()
+  let first = CautionWindow()
+  let second = CautionWindow()
+  #expect(!first.asks(opening))
+  await check.checkIfDue(.launch)
+  #expect(check.nextQuestion(openedAt: opening.window(inFront: true, now: clock.now))?.name == new.name)
+  #expect(first.asks(opening))
+  // A second window that came back with the first.
+  #expect(!second.asks(opening))
+  // The app left the screen before anyone answered, and is opened again.
+  opening.leave()
+  clock.now += 60
+  #expect(check.nextQuestion(openedAt: opening.window(inFront: true, now: clock.now))?.name == new.name)
+  #expect(first.asks(opening))
+}
+
+@MainActor @Test func theWindowInFrontTakesOverADialogLeftOpenInAnotherWindow() {
+  let start = Date(timeIntervalSince1970: 1_800_000_000)
+  let opening = BugKitOpening()
+  let first = CautionWindow()
+  let second = CautionWindow()
+  _ = opening.window(inFront: true, now: start)
+  #expect(first.asks(opening))
+  // Left unanswered; the same window comes back and keeps its dialog.
+  opening.leave()
+  _ = opening.window(inFront: true, now: start + 60)
+  _ = first.asks(opening)
+  #expect(first.isOpen)
+  #expect(first.closed == 0)
+  // Left again; now the other window comes to the front.
+  opening.leave()
+  _ = opening.window(inFront: true, now: start + 120)
+  #expect(second.asks(opening))
+  #expect(!first.isOpen)
+  #expect(second.isOpen)
+  // The first window comes to the front too, in the same opening.
+  #expect(!first.asks(opening))
+  #expect(!first.isOpen)
+  #expect(second.isOpen)
+}
+
+@MainActor @Test func aDialogUnderAReportStaysAndNoOtherWindowShowsOneInThatOpening() {
+  let start = Date(timeIntervalSince1970: 1_800_000_000)
+  let opening = BugKitOpening()
+  let first = CautionWindow()
+  let second = CautionWindow()
+  _ = opening.window(inFront: true, now: start)
+  #expect(first.asks(opening))
+  first.isUnderAReport = true
+  opening.leave()
+  _ = opening.window(inFront: true, now: start + 60)
+  #expect(!second.asks(opening))
+  #expect(first.isOpen)
+  #expect(!second.isOpen)
+  // The report is sent within the same opening.
+  first.isUnderAReport = false
+  #expect(!second.asks(opening))
+  #expect(first.isOpen)
+  // The next opening moves the dialog to the window in front.
+  opening.leave()
+  _ = opening.window(inFront: true, now: start + 120)
+  #expect(second.asks(opening))
+  #expect(!first.isOpen)
+  #expect(second.isOpen)
 }

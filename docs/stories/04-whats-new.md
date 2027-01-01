@@ -519,6 +519,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **From:** apps that install their own updates; bead bug-4wqy
 - **Status:**
   - `BugKitUpdateMonitor.takeQuestion`, `BugKitOpening` and `.bugKitUpdates(asksOnOpen:)`, off by default. The rules are verified on the host by `UpdateMonitorTests`. On an iPhone simulator (iOS 27.3, 2026-12-29) a sample app opened the install link by itself once, not again after a relaunch, and not while a draft was written; brought back from the background once the draft was gone, it did. iOS took the link, but the simulator shows no install question. Still to do: iOS's own question on a real device, with the first app that turns it on.
+  - A question held back because the app was busy for a moment comes in the same opening, and an app whose first view appears when it is already in front is asked too (bug-sked): `UpdateQuestionTests`, with the real modifier in a window on a simulator.
 
 #### Use Case:
 - **As someone** whose builds are tested before I am offered them
@@ -543,7 +544,15 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** Busy when opened
 - **Given:** the app is busy (story 103) when I open it
-- **Then:** no question, also not when it stops being busy; the next time I open it idle, it asks
+- **Then:** no question while it is busy
+- **And when:** it is idle again within 10 seconds of the opening, such as an app that first has to find out whether something is going on
+- **Then:** the question opens then
+- **And when:** it is busy for longer
+- **Then:** no question in this opening; the next time I open it idle, it asks
+
+- **Scenario:** The first view comes late
+- **Given:** the app shows a loading screen first, and the view with the banner when it is already in front
+- **Then:** the question opens as at any launch
 
 - **Scenario:** Another window (iPad)
 - **Given:** one window is in use
@@ -556,6 +565,48 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 
 - **Scenario:** iOS refuses the link
 - **Then:** the copyable error of story 036 shows under the banner, and Safari doesn't open by itself
+
+### User Story 110:
+
+- **Summary:** An app can say what an install costs before it is offered, and I can put it off until I'm done
+- **From:** an update that took Exercise Analyzer's watch app away for some minutes at the gym; bead bug-sked
+- **Status:**
+  - `BugKitInstallCaution`, `caution:` on `.bugKitUpdates(…)`, `BugKitUpdatesLink` and `BugKitUpdatesView`, and `BugKitUpdates.endInstallWait`, off by default. The wait, the once-per-opening rule and the move from one window to another are verified on the host by `UpdateMonitorTests`, the line in Updates by `InstallCautionTests`. On an iPhone simulator (iOS 27.3, 2026-12-31) `InstallCautionTests` and `UpdateQuestionTests` cover the dialog and the banner's place, and a sample app went through the flow: put off, nothing offered after a relaunch, asked again once the wait was over, and *Install now* opened the install link. Still to do: a real device with iOS's own question, with the first app that passes a caution.
+
+#### Use Case:
+- **As someone** whose watch app is gone for some minutes while its iPhone app is replaced
+- **I want** to be told before I say yes, and to put the update off until after my workout
+- **so that** an update never takes away what I came to use
+
+#### Acceptance Criteria:
+- **Scenario:** Off until the app passes one
+- **Given:** an app that passes no caution
+- **Then:** the banner, iOS's question, the notification and Updates are as stories 035–037 and 104 say
+
+- **Scenario:** Opened with a newer build waiting
+- **Given:** the app passes a caution and turned on iOS's question (story 104)
+- **When:** I open it
+- **Then:**
+  - a dialog says "Build N is ready" and the app's sentence, with the later choice as the main button and *Install now*;
+  - *Install now* opens iOS's question; the dialog doesn't come back for that build unless I put it off later;
+  - a dialog that closed unanswered comes back, within 10 seconds of the opening at once and otherwise at the next one; with several windows only one shows it, and a dialog left open in another window moves to the one in front
+
+- **Scenario:** The banner
+- **Then:** it shows the same sentence and the same two choices, next to What's new and the close button
+- **And:** the app moves down below it, so its title and first rows aren't covered
+
+- **Scenario:** Put off
+- **Given:** I tapped the later choice, in the dialog or on the banner
+- **Then:** no banner, no dialog and no notification, also for a newer build and after a relaunch
+- **And when:** the app says that what I waited for is over, or the next calendar day begins
+- **Then:** the banner is back, and the next opening asks again, even about a build it asked about before
+
+- **Scenario:** Updates
+- **Then:** the sentence stands above the Install buttons, which also work while the update is put off
+
+- **Scenario:** Busy
+- **Given:** the app is busy (story 103)
+- **Then:** nothing is offered; a dialog that is open closes, but never together with a bug report written on top of it
 
 ### User Story 105:
 

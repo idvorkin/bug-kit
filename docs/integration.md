@@ -1248,14 +1248,52 @@ install link, so iOS asks "… would like to install …" without a tap on *Inst
 
 - **Once per build.** After Cancel the banner stays and the question doesn't come back for that build. A tap on
   *Install* counts as asked, and a closed banner is never asked about.
-- **Only when idle.** A busy app isn't asked, not even when it stops being busy: the next time it is opened it is.
+- **Only when idle.** A busy app isn't asked. When its last mark clears within 10 seconds of opening, the question opens
+  then, so an app may mark itself busy for a moment at each opening, until it knows whether something is going on. A
+  mark that lasts longer puts the question off to the next opening.
 - **Opened means the whole app.** On an iPad, a second window that opens or comes back while another is in use doesn't
-  ask; the first window in front after the whole app was in the background does.
+  ask; the first window in front after the whole app was in the background does. A root view that appears later, as
+  behind a loading screen, asks when it appears.
 - **Only right after opening, about a build just confirmed.** The Cockpit has to have named the build in the last 30
   minutes and answered within 10 seconds of opening; otherwise it waits for the next opening.
 - **If iOS refuses**, the copyable error shows under the banner with *Install from Safari*; Safari doesn't open by itself.
 - **Logged** as `updates` events: `ask_install`, or `ask_install_waits` with `busy`, then `install_open` and
   `install_prompt` as for a tap.
+
+#### Say something before an install
+
+Story 110, off by default. For an app that costs the person something while iOS replaces it, such as a watch app that is
+gone for some minutes. Give the same caution to the root view and to the Settings row; nil is the same as none, so an
+app can pass one only when it applies.
+
+```swift
+let caution = BugKitInstallCaution(
+  "The watch app is gone for some minutes while iOS replaces it.", later: "After my workout")
+
+ContentView().bugKitUpdates(logger: log.logger, asksOnOpen: true, caution: caution)
+BugKitUpdatesLink(logger: log.logger, caution: caution)
+
+// Wherever the app learns that the workout is over. Any thread, also in the background.
+BugKitUpdates.endInstallWait(logger: log.logger)
+```
+
+- **When the app is opened** (with `asksOnOpen`), BugKit's own dialog comes before iOS's question: "Build N is ready",
+  the sentence, the later choice as the main button and *Install now*, which opens iOS's question. The rules are those of
+  [the question](#ioss-install-question-by-itself-once-per-build), except that a dialog that closes without an answer
+  isn't settled: it comes back when the app is idle again within those 10 seconds, or at the next opening.
+- **The banner** shows the same sentence and the same two choices in place of *Install*. *What's new* and the close
+  button stay. The app moves down below it, navigation bar included.
+- **The later choice** hides the banner, the dialog and the notification, for newer builds too, until the app calls
+  `endInstallWait` or the next calendar day begins, whichever comes first. The next opening then asks again, also about a
+  build that was asked about before. The wait is kept across launches.
+- **Updates** shows the sentence above its Install buttons. They work during the wait too, and a tap there then doesn't
+  count as asked: the opening after the wait still asks.
+- **While the app is busy** nothing is offered, as without a caution; a dialog that is open closes.
+- **Logged** as `updates` events: `ask_caution` when the dialog opens, `install_later`, `install_update` for *Install
+  now* and `install_wait_over`.
+
+A Mac that [installs tested builds](ops/deploying.md#iphone-and-ipad-with-no-tap-bugkit-device-updatepy) by itself doesn't
+know about the caution or the wait: it asks nobody, and goes by the busy state alone.
 
 **Optional: a notification when a build lands while the app is in the background** (story 037, off by default). It
 needs background refresh, so three pieces rather than one line:
@@ -1273,10 +1311,12 @@ WindowGroup {
 ```
 
 The first time the app goes to the background it asks to notify and asks iOS for refresh time; each refresh checks
-(same 30 minutes) and posts "Build N of <app> is ready" once per build, never for a dismissed one.
+(same 30 minutes) and posts "Build N of <app> is ready" once per build, never for a dismissed one or during a
+[caution's wait](#say-something-before-an-install).
 
 `BugKitUpdateMonitor` and `BugKitUpdates.offer(running:index:)` are the same logic without the view. Host tests:
-`UpdateMonitorTests`.
+`UpdateMonitorTests`, and `InstallCautionTests` for a caution; its dialog in a real window: the simulator run of
+`scripts/test-ios-diagnostics.sh`.
 
 ### Mac apps that update themselves
 
