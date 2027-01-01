@@ -116,7 +116,7 @@ The order is EA first (CG's copy came from it), then CG, then MM. Each app keeps
    - `sessionLog`: `("logs/" + log.url.lastPathComponent, ms)`.
 3. Set `launchHookPrefix: "SWING"`, so `SWING_BUG` keeps working (`a|b` included).
 4. Keep `CrashReports.swift`, or swap in BugKit's `CrashReports.shared.install(logger:)`. They are the same design, but BugKit's signal handler does not allocate and writes one file per crash, as CG's does. Swap `pruneOldLogs` for `BugStore().pruneLogs(logger:)`.
-5. Point `just bugs-check` at `scripts/pull-reports.sh --check <app>`. Stop hosting screenshots on gists if the repo is public.
+5. Point `just bugs-check` at `scripts/pull-reports.sh --check <app>`. Stop hosting screenshots on gists, also for a private repo: a gist opens without a sign-in.
 6. Add What's new: `scripts/whats-new.sh` as a build phase, plus `WhatsNewRow` and `WhatsNewView`.
 7. Wrap `run-device` in the [app's install lock](ops/deploying.md#which-lock-a-build-takes), or use `scripts/deploy-all.sh <app> --watch`.
 

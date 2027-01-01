@@ -232,7 +232,7 @@ Every step is a JSON line in `~/tmp/agent/bugs/listener.log`:
 - `simulator_crash` (key, file, mac_files), `mac_crashes_unreadable`, `mac_crash_unreadable` ([Mac crashes](#mac-crashes))
 - `evidence_pending` (named evidence failed to copy; retries next poll), `evidence_given_up` (`not_copied`). For report evidence, `tries` gives the number of failures per path
 - `file` (outcome: `filed`, `seen_again`, `already_filed`, `would_file`, `filed_by_app`, `none` or `error`)
-- `picture` (ref, shown; `reason` when it stays on the Mac by rule, rc and stderr when the upload failed)
+- `picture` (ref, shown; `reason` when it stays on the Mac by rule, rc and stderr when asking GitHub or the upload failed)
 - `completed` (key, ref, files: number of paths the CloudKit copy left out)
 - `complete_error` (the inbox or `seen.json` could not be written; retries next poll)
 - `tracker_error`
