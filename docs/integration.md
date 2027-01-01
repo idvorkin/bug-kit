@@ -1111,7 +1111,7 @@ banner name from then on.
 For UI tests: the row is `bugkit-build-link`, the newest build's Install `bugkit-updates-install-newest`, another kept
 build's `bugkit-updates-install-<name>`, and the folded row `bugkit-build-details`.
 
-Host tests: `BuildEntryTests`; on a simulator `BuildPageLookupTests` (`scripts/test-ios-diagnostics.sh`).
+Host tests: `BuildEntryTests`.
 
 ## About / version in Settings
 

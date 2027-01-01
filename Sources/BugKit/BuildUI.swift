@@ -130,6 +130,7 @@
     private let entry: BugKitBuildEntry
     private let load: @Sendable (URL) async throws -> Data
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var fetched: Result<CockpitBuildIndex, BugKitUpdatesFailure>?
     @State private var remembered: CockpitBuild?
     @StateObject private var installs = BugKitInstallTracker()
@@ -181,16 +182,9 @@
           ProgressView(); Text("Checking the Cockpit…")
         }
       case .ready(let build):
-        ViewThatFits(in: .horizontal) {
-          HStack {
-            readyLabel(build).lineLimit(1)
-            Spacer()
-            installButton(build, id: "bugkit-updates-install-newest").buttonStyle(.borderedProminent)
-          }
-          VStack(alignment: .leading, spacing: 8) {
-            readyLabel(build)
-            installButton(build, id: "bugkit-updates-install-newest").buttonStyle(.borderedProminent)
-          }
+        buttonRow {
+          readyLabel(build).frame(maxWidth: .infinity, alignment: .leading)
+          installButton(build, id: "bugkit-updates-install-newest").buttonStyle(.borderedProminent)
         }
         if let caution = entry.caution {
           Text(caution.sentence).accessibilityIdentifier("bugkit-build-caution")
@@ -218,6 +212,14 @@
       if installs.problem != nil, !page.keeps(asked) { installProblem }
     }
 
+    /// A build with its button beside it, or under it at the largest text sizes.
+    private func buttonRow(@ViewBuilder _ content: () -> some View) -> some View {
+      let row =
+        textSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout())
+      return row { content() }
+    }
+
     private func readyLabel(_ build: CockpitBuild) -> some View {
       Label {
         Text(verbatim: BugKitUpdates.readyLine(build))
@@ -236,14 +238,14 @@
 
     private func keptBuild(_ build: CockpitBuild, older: Bool) -> some View {
       VStack(alignment: .leading, spacing: 4) {
-        HStack {
+        buttonRow {
           VStack(alignment: .leading, spacing: 1) {
             Text(verbatim: BugKitUpdates.label(build))
             if let date = build.builtDate {
               Text(date, format: .dateTime.month().day().hour().minute()).font(.caption).foregroundStyle(.secondary)
             }
           }
-          Spacer()
+          .frame(maxWidth: .infinity, alignment: .leading)
           if build.installURL != nil {
             installButton(build, older: older, id: "bugkit-updates-install-\(build.name)").buttonStyle(.borderless)
           }

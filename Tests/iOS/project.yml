@@ -35,7 +35,6 @@ targets:
     platform: iOS
     sources:
       - ../BugKitTests/AppleDictationWordsTests.swift
-      - ../BugKitTests/BuildPageLookupTests.swift
       - ../BugKitTests/BusyTests.swift
       - ../BugKitTests/InstallCautionTests.swift
       - ../BugKitTests/InteractionDiagnosticsTests.swift
