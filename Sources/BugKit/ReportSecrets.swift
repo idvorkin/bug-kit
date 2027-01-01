@@ -62,32 +62,20 @@ enum ReportSecrets {
     return result
   }
 
-  private static let names: Set<String> = [
-    "password", "passcode", "passphrase", "pin", "otp", "secret", "token", "credential", "key", "apikey", "code",
-    "pairing",
-  ]
-
-  /// The ways to find where a word starts in a name. Each has a capital after a small letter or digit ("pairing|Code",
-  /// and "APIkey" stays whole). The second adds the last capital of a run ("PIN|Field"), and the third small letters
-  /// after a run of capitals ("AWS|key", "PIN|s").
-  private static let wordStarts = [
-    "(?<=[a-z0-9])(?=[A-Z])",
-    "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])",
-    "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z]{2})(?=[a-z])",
-  ]
+  /// A word for a secret or its plural, in any case, where a word starts and ends in a name: beside anything but a
+  /// letter, at a capital after a small letter ("pairing|Code"), at the last capital of a run ("PIN|Field"), or at the
+  /// small letters after a run ("AWS|key"). One scan, because a label can be a whole text and is read to its end.
+  private static let secretName: NSRegularExpression = {
+    let edge = #"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[A-Z]{2})(?=[a-z])"#
+    let words = "password|passcode|passphrase|pin|otp|secret|token|credential|key|apikey|code|pairing"
+    return try! NSRegularExpression(pattern: #"(?:(?<!\p{L})|\#(edge))(?i:(?:\#(words))s?)(?:(?!\p{L})|\#(edge))"#)
+  }()
 
   /// Whether a field's own names ("pairingCode", "API key", "PINField", "Tokens") say that what is typed in it is a
-  /// secret, whatever its shape: one way to split a name is enough. A label can be a whole text, so only its start is
-  /// read.
+  /// secret, whatever its shape.
   static func isNamed(by fieldNames: [String?]) -> Bool {
-    fieldNames.compactMap { $0?.prefix(512) }.contains { name in
-      wordStarts.contains { wordStart in
-        name.replacingOccurrences(of: wordStart, with: " ", options: .regularExpression)
-          .lowercased().split { !$0.isLetter }
-          .contains { word in
-            names.contains(String(word)) || word.last == "s" && names.contains(String(word.dropLast()))
-          }
-      }
+    fieldNames.compactMap { $0 }.contains { name in
+      secretName.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
     }
   }
 }

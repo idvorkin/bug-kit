@@ -104,6 +104,7 @@ import Testing
   @Test(arguments: [
     "pairingCode", "API key", "login-password", "PIN", "PINField", "AWSKey", "openAIKey", "APIKeysView", "Tokens",
     "Passwords", "userPINs", "PINsField", "APIkey", "APIkeyField", "My APIkeys", "AWSkey",
+    repeated(prose, to: 600) + "Then enter your passcode",
   ])
   func aFieldNamedForASecretIsOne(name: String) {
     #expect(ReportSecrets.isNamed(by: [nil, name]))
