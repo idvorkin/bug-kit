@@ -136,15 +136,15 @@ Part of the [BugKit stories](README.md).
   - within one poll the report's folder, its session log and the crash folder are on the Mac;
   - an issue exists, a line is in `inbox.jsonl`, and a Herdr notification is shown.
 
-- **Scenario:** Named evidence fails to copy
+- **Scenario:** A report folder or session log fails to copy for the first time
 - **Then:** the report stays unseen, `evidence_pending` is logged, and the next poll retries before filing
 - **And:** an absent crash directory does not block filing when an app has never crashed
 - **Verification:** host pytest `test_poll_retries_required_evidence_and_files_duplicate_lines_once`
 
 - **Scenario:** First contact
 - **Given:** the listener has never seen this app on this device
-- **Then:** every report already there is marked seen without filing, unless `--backfill` was passed
-- **And:** for a GitHub-tracked app, a report with no issue yet is filed rather than marked seen
+- **Then:** the listener applies the [first-contact rules](../ops/listener.md#automatic-crash-discovery) for the tracker and event cutoff
+- **And:** `--backfill` includes older unfiled reports
 
 - **Scenario:** An agent runs `--once` while the always-on listener is polling
 - **Given:** the always-on listener is mid-poll, and an agent runs `bug-listener --once` (as `pull-reports.sh
@@ -245,7 +245,7 @@ Part of the [BugKit stories](README.md).
 #### Acceptance Criteria:
 - A signal, exception or MetricKit diagnostic is discovered independently of `bugs.jsonl`.
 - Each diagnostic file is delivered once through the configured tracker/inbox; `.reported.txt` renames keep its identity.
-- Initial snapshots are baselined unless `--backfill` is passed; absent folders establish an empty baseline, failed copies do not.
+- Initial snapshots are baselined unless `--backfill` is passed, except for what was reported after the cutoff of `event_command`; absent folders establish an empty baseline, failed copies do not.
 - Preceding session selection is explicitly marked as inferred; an unknown session is never presented as certain.
 - Failed evidence or tracker operations remain pending for later polls.
 
@@ -259,7 +259,7 @@ Part of the [BugKit stories](README.md).
 
 #### Acceptance Criteria:
 - `doctor --json` checks setup and read access without filing or notifying.
-- `status --json` reports last completion/success, staleness, reachability and pending reasons without external calls.
+- `status --json` reports last completion/success, staleness, reachability, pending reasons and the count of waiting events without external calls.
 - Exit codes allow agents to distinguish healthy, unhealthy and unreadable state.
 - A dry run does not update seen-state, inbox or health timestamps.
 
@@ -572,13 +572,15 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **When:** it next pulls that device, over the cable or the network, even if it never met the device before, or met it
   before the iCloud copy came
 - **Then:**
-  - the whole report is copied to the Mac;
+  - the listener tries to copy the whole report to the Mac;
   - the same issue gets one comment naming the files that came, and the inbox one line with `completes: true`;
   - when the report's ordinary inbox line was never written (the create timed out, or the inbox or the iCloud copy
     failed), that line and its notification come instead;
   - no second issue is filed, and later polls do nothing more;
-  - when a file can't be copied, the comment fails or the inbox can't be written, the next poll tries again; a comment
-    is tried at most 10 times, and one that was posted is not posted again because the inbox failed.
+  - the [report evidence retry rules](../ops/listener.md#what-one-poll-does) apply to the device pull. If the listener
+    gives up on a path, the comment names the files that never came and the inbox line records `not_copied`;
+  - when the comment fails or the inbox can't be written, the next poll tries again. A comment is tried at most
+    10 times, and one that was posted is not posted again because the inbox failed.
 
 - **Scenario:** What can't be left out is too big
 - **Given:** a report whose state files alone are over the limit
@@ -590,6 +592,83 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Then:** it is tried once more, without its biggest files, and filed like any other; a report the Mac already has is
   not filed twice
 - **And:** when that try fails, for whatever reason, it is the last one: later launches don't ask iCloud for it
+
+---
+
+### The listener: each new report wakes an agent
+
+- **Summary:** An agent hears of each new report by itself, in the reporter's own words, without anyone watching a file
+- **From:** a request of 2026-12-31: reports were filed, but the agent that hands out the work only heard of them while
+  another agent's session happened to watch the inbox
+- **Issues:** bug-gk7k
+- **Status:** `event_command`, `queue_event` and `send_events` in `listener/bug-listener`, verified on the host by the
+  listener tests from `test_a_new_report_is_sent_once_in_the_reporters_own_words` on, with a real program as the taker.
+  One made-up report went through the listener to a real agent's inbox on 2026-12-31 and arrived whole, once.
+
+#### Use Case:
+- **As the** person who shakes the phone to report a problem
+- **I want** the agent that hands out the work to get my report at once, in my own words
+- **so that** I never have to say it a second time
+
+#### Acceptance Criteria:
+- **Scenario:** A new report
+- **Given:** `event_command` is set and the listener has polled once since
+- **When:** a report made after that is filed
+- **Then:** the program gets one event with the app, its version, the whole words, the issue's address and the picture's
+  path on the Mac. If the app left the picture out of a CloudKit upload, the event says the listener will copy it
+  when it next reaches the device. If the device completes the report while the event waits, the picture line
+  describes the device copy. Later polls send nothing more.
+
+- **Scenario:** Nobody takes the event
+- **When:** the program fails or does not answer
+- **Then:** the report is filed all the same, `status` shows one unsent event, and a later poll sends it, also after a
+  restart; an event that is always refused does not hold up the others. The listener logs the event ID, exit code
+  and attempt count. The program's answer stays out of the log and the pane.
+
+- **Scenario:** The app reports by itself
+- **Given:** a crash, a hang or a report the app saved without a person
+- **Then:** its event says it is automatic. Each report is filed. While an event waits, the same fault queues no
+  second event. Once the program takes it, the listener waits 24 hours before sending the same fault again.
+  The listener remembers a crash for 30 days so a late MetricKit payload still counts as the same crash.
+  A new hang in that payload still triggers an event and starts a day for the hang alone. The event names each distinct version and build in the
+  diagnostics.
+
+- **Scenario:** Old reports
+- **Given:** a report made before the first poll with `event_command`
+- **Then:** it is filed as usual and not sent.
+
+- **Scenario:** A phone that was away
+- **Given:** the listener reaches a phone or an app for the first time after the first poll with `event_command`
+- **Then:** the reports and crashes made since that poll are filed and sent; older ones are treated as at any first contact.
+  The listener uses the full timestamp when it includes fractions of a second. For whole-second timestamps, the
+  cutoff second counts. A new repeat of an older GitHub issue gets a comment on that issue and an event.
+
+- **Scenario:** Sending is turned off and back on
+- **Given:** an event is waiting for the program to take it
+- **When:** the listener polls without `event_command` and later polls with it again
+- **Then:** the waiting event is sent. Reports made while sending was off are filed without events. New reports
+  made after the first poll with the command again are sent as usual.
+
+---
+
+### The listener: a report whose evidence never copies is filed anyway
+
+- **Summary:** One folder that can't be copied no longer keeps a report from being filed
+- **From:** two automatic reports of 2026-12-31 that failed at each of 23 polls: their folders were on the iPhone with
+  nothing in them, and `devicectl` fails to copy an empty folder
+- **Issues:** bug-gk7k
+- **Status:** `empty_on_device` and `EVIDENCE_TRIES` in `listener/bug-listener`, verified on the host by
+  `test_a_report_folder_that_is_empty_on_the_device_is_not_a_failed_copy` (with what `devicectl` answered for the two
+  reports), `test_failed_copies_count_separately_for_the_folder_and_log` and the sixth-attempt tests for filing
+  and completion.
+
+#### Acceptance Criteria:
+- A report that names no screenshot or file, and whose folder the device says is empty, is filed at the first poll.
+- The listener counts failed copies separately for the folder and the log, even when they fail in turn.
+  Once each path missing at this poll has failed six times, the report is filed with its words. The issue
+  and the inbox line name what was not copied. If filing or completion needs another poll, the listener keeps
+  the same list of missing paths and skips further copies for that report.
+- No issue says a file is on the Mac when it is not.
 
 ---
 

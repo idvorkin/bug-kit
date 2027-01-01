@@ -9,11 +9,11 @@ Each poll, for each physical iOS device `devicectl` lists (and an app's `mac_dir
 and each app in ~/.config/bug-kit/apps.json:
 copy Documents/bugs.jsonl and independently discover crash files; for each report not in the seen-store,
 copy its folder and session evidence to ~/tmp/agent/bugs/<app>/<device>/, file it through the app's tracker, append a line
-to ~/tmp/agent/bugs/inbox.jsonl and send a Herdr notification. Every step is a JSON line in
-~/tmp/agent/bugs/listener.log.
+to ~/tmp/agent/bugs/inbox.jsonl, send a Herdr notification and hand the report to `event_command`, if one is set.
+Every step is a JSON line in ~/tmp/agent/bugs/listener.log.
 
-The first time the listener meets an (app, device) pair it marks every report already there as seen without
-filing it: the apps' own `just file-bugs` filed those. --backfill files them instead.
+First contact sets separate baselines for reports and crashes. See docs/ops/listener.md for the tracker
+and event cutoff rules. Use --backfill to file existing reports and crashes on first contact.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ import os
 import plistlib
 import pwd
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -51,10 +52,13 @@ LABEL = f"com.{pwd.getpwuid(os.getuid()).pw_name}.bug-listener"  # its backgroun
 LOCK_WAIT_SECONDS = 600
 LOG_RETENTION_DAYS = 30  # matches BugKit's LogRetention on the device
 COMMENT_TRIES = 10  # a completion comment that keeps failing is given up after this many polls
+EVIDENCE_TRIES = 6  # looks at a report whose evidence does not copy, before it is filed without; a dropped connection needs 2
+EVENT_TIMEOUT = 60  # seconds for one `event_command`; it may have to start the program that takes the event
+FAULT_HOURS = 24  # the same automatic fault is sent at most once in this many hours
 ISSUE_LIMIT = 10000  # gh issue list reads at most this many; a full read is treated as a failed lookup
 FIXED = {
     "id", "reported_at", "app", "bundle", "build", "commit", "device", "screen", "note", "log", "screenshot",
-    "context", "session_t_ms", "folder", "files", "source", "reason",
+    "context", "session_t_ms", "folder", "files", "source", "reason", "not_copied",
 }
 
 app = typer.Typer(add_completion=False, help=__doc__)
@@ -147,6 +151,11 @@ def load_config(path: Path) -> dict:
     usage_days = cfg.setdefault("usage_days", 7)
     if isinstance(usage_days, bool) or not isinstance(usage_days, int) or usage_days < 0:
         raise ValueError("usage_days must be a whole number of days (0 turns the usage summary off)")
+    if "event_command" in cfg:
+        value = cfg["event_command"]
+        if not isinstance(value, str) or "{id}" not in value:
+            raise ValueError("event_command must be a command line with {id} where the event's id goes")
+        cfg["event_command"] = shlex.split(value)
     if "cloudkit_config" in cfg:
         value = cfg["cloudkit_config"]
         if not isinstance(value, str) or not Path(value).expanduser().is_absolute():
@@ -188,7 +197,7 @@ def comment_field(receipt: Optional[dict]) -> dict:
 
 
 def left_out(rec: dict) -> dict:
-    """The files the device left out of the upload (path -> bytes), which BugKit names in the uploaded context."""
+    """The files the device left out of the upload (path -> size details), which BugKit names in the uploaded context."""
     return owed_field((rec.get("context") or {}).get("not_uploaded")).get("not_uploaded", {})
 
 
@@ -289,16 +298,35 @@ def app_listed(dev: dict, a: dict) -> Optional[bool]:
     return bool(apps)
 
 
-def copy(dev: dict, a: dict, source: str, dest: Path, locked: Any, *, allow_missing: bool = False) -> Any:
+def container(a: dict) -> list[str]:
+    return ["--domain-type", "appGroupDataContainer" if a.get("app_group") else "appDataContainer",
+            "--domain-identifier", a.get("app_group") or a["bundle"]]
+
+
+def empty_on_device(dev: dict, a: dict, folder: str) -> bool:
+    """Whether the folder exists on the device and holds nothing. devicectl answers the same for a plain file, so ask
+    only about folders; a path that is not there is an error."""
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d) / "files.json"
+        rc, _, _ = run(["xcrun", "devicectl", "device", "info", "files", "--device", dev["id"], *container(a),
+                        "--subdirectory", folder, "--json-output", str(out), "--timeout", "30"], timeout=60)
+        try:
+            return rc == 0 and json.loads(out.read_text())["result"]["files"] == []
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+
+def copy(dev: dict, a: dict, source: str, dest: Path, locked: Any, *, allow_missing: bool = False,
+         empty_folder: bool = False) -> Any:
     """devicectl copy from the configured app or App Group container. Paths are relative to that container.
-    With allow_missing, an app not installed on the device returns NOT_INSTALLED (truthy: not an error)."""
+    With allow_missing, an app not installed on the device returns NOT_INSTALLED (truthy: not an error).
+    With empty_folder, a folder that is there but empty is a copy too: devicectl makes nothing on the Mac for one and
+    fails with the Mac's own path as the missing file (NSCocoaErrorDomain 260), at every try."""
     if dev.get("type") == "Mac":
         return copy_mac(a, dev, source, dest, allow_missing=allow_missing)
     dest.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
-    rc, _, err = run(["xcrun", "devicectl", "device", "copy", "from", "--device", dev["id"],
-                      "--domain-type", "appGroupDataContainer" if a.get("app_group") else "appDataContainer",
-                      "--domain-identifier", a.get("app_group") or a["bundle"],
+    rc, _, err = run(["xcrun", "devicectl", "device", "copy", "from", "--device", dev["id"], *container(a),
                       "--source", source, "--destination", str(dest), "--timeout", "90"], timeout=120)
     ms = int((time.monotonic() - t0) * 1000)
     # Expected misses, not failures (#39): a file or folder the app never made (devicectl: "Failed to retrieve the
@@ -315,11 +343,16 @@ def copy(dev: dict, a: dict, source: str, dest: Path, locked: Any, *, allow_miss
                        r"|directory[^\n]*(?:does not exist|not found)", err, re.I):
             absent = "path"
     missing = absent is not None
-    ok = (rc == 0 and dest.exists()) or missing
+    empty = empty_folder and rc not in (0, 124, 127) and empty_on_device(dev, a, source)
+    if empty:
+        dest.mkdir(parents=True, exist_ok=True)
+    ok = (rc == 0 and dest.exists()) or missing or empty
     fields = dict(device=dev["dir"], app=a["name"], source=source, ok=ok, ms=ms, locked=locked,
                   domain="appGroupDataContainer" if a.get("app_group") else "appDataContainer")
     if missing:
         fields.update(missing=True, absent=absent)
+    if empty:
+        fields.update(empty=True)
     if not ok:
         fields.update(rc=rc, stderr=tail(err))
     if lookup_failed:
@@ -447,6 +480,11 @@ def file_size(size: Any) -> str:
     return f"{int(size // 1000)} kB" if size < 1e6 else f"{size / 1e6:.1f} MB"
 
 
+def not_copied(rec: dict, path: str) -> bool:
+    """Whether the report was filed without this file: it, or its folder, never copied in EVIDENCE_TRIES looks."""
+    return any(path == lost or path.startswith(f"{lost}/") for lost in rec.get("not_copied") or ())
+
+
 def issue_body(rec: dict, key: str, dev: dict, a: dict, local: Path) -> str:
     """The issue text. The screenshot is named by its path on the Mac and never uploaded: the repos are public
     and a screenshot can show health, places or a journal (CG story 143)."""
@@ -457,11 +495,14 @@ def issue_body(rec: dict, key: str, dev: dict, a: dict, local: Path) -> str:
     if log_name:
         at = f" at {rec['session_t_ms']} ms" if rec.get("session_t_ms") is not None else ""
         log_path = local / log_name if rec.get("kind") == "crash" or dev["type"] == "CloudKit" else local / "logs" / Path(log_name).name
-        rows.append(("Log", f"`{log_name}`{at}, pulled to `{tilde(log_path)}`"))
-    if rec.get("screenshot"):
+        rows.append(("Log", f"`{log_name}`{at}" + ("" if not_copied(rec, log_name) else f", pulled to `{tilde(log_path)}`")))
+    if rec.get("screenshot") and not not_copied(rec, rec["screenshot"]):
         rows.append(("Screenshot", f"`{tilde(local / rec['screenshot'])}` on the Mac, not uploaded"))
     for f in rec.get("files") or []:
-        rows.append(("File", f"`{tilde(local / f)}` on the Mac"))
+        if not not_copied(rec, f):
+            rows.append(("File", f"`{tilde(local / f)}` on the Mac"))
+    for path in rec.get("not_copied") or []:
+        rows.append(("Not copied", f"`{path}`: at least {EVIDENCE_TRIES} copies failed. If it is still on the device, pull the device"))
     for path, was in left_out(rec).items():
         was = was if isinstance(was, dict) else {}
         end = f"; the last {file_size(was['kept_end_bytes'])} came" if "kept_end_bytes" in was else ""
@@ -649,12 +690,20 @@ class Filer:
             markers.add(f"<!-- bug-id:{rec['id']} -->")  # the same report from a second lane is not commented twice
         return "seen_again", ref
 
-    def complete(self, a: dict, ref: Optional[str], files: dict, dev: dict, local: Path) -> int:
-        """Comments on the report's own issue that the files its CloudKit copy came without are now on the Mac.
+    def complete(self, a: dict, rec: dict, ref: Optional[str], files: dict, dev: dict, local: Path) -> int:
+        """Comments on the report's own issue which of the files its CloudKit copy came without are now on the Mac.
         Returns the command's exit code."""
         kind = a["tracker"].get("kind", "none")
-        rows = "\n".join(f"- `{tilde(local / path)}`" for path in files)
-        body = f"The {dev['type']} was pulled: the files missing from the iCloud copy are now on the Mac.\n\n{rows}"
+        lost = [path for path in files if not_copied(rec, path)]
+        came = [path for path in files if path not in lost]
+        said = []
+        if came:
+            said.append(f"The {dev['type']} was pulled: the files missing from the iCloud copy are now on the Mac.\n\n"
+                        + "\n".join(f"- `{tilde(local / path)}`" for path in came))
+        if lost:
+            said.append(f"These files never came from the {dev['type']}: at least {EVIDENCE_TRIES} copies failed, and "
+                        "the listener stops trying.\n\n" + "\n".join(f"- `{path}`" for path in lost))
+        body = "\n\n".join(said)
         if kind == "github" and (ref or "").startswith("http"):
             cmd, cwd = ["gh", "issue", "comment", ref, "--body", body], None
         elif kind == "beads" and ref and a.get("repo"):
@@ -756,6 +805,7 @@ def crash_record(path: Path, a: dict, dev: dict) -> Optional[dict]:
     name = path.name.replace(".reported.txt", ".txt")
     match = re.fullmatch(r"(signal|exception)-(\d+)\.txt", name)
     context = {}
+    builds = []
     if match:
         kind = match[1]
         occurred = dt.datetime.fromtimestamp(int(match[2]), dt.timezone.utc)
@@ -773,11 +823,17 @@ def crash_record(path: Path, a: dict, dev: dict) -> Optional[dict]:
         kind = "metrickit"
         occurred = dt.datetime.strptime(path.stem, "%Y%m%d-%H%M%S").replace(tzinfo=dt.timezone.utc)
         context = {"crash_count": len(crashes), "hang_count": len(hangs), "time_basis": "payload interval end"}
+        for diagnostic in crashes + hangs:
+            meta = diagnostic.get("diagnosticMetaData") or {}
+            version, build = meta.get("appVersion"), meta.get("appBuildVersion")
+            if version and build:
+                builds.append(f"{version} ({build})")
         note = f"Automatic MetricKit diagnostics: {len(crashes)} crash(es), {len(hangs)} hang(s), {name}"
     else:
         return None
     identity = hashlib.sha256(f"{a['bundle']}|{dev['id']}|{name}".encode()).hexdigest()
     return {"id": f"crash:{identity}", "kind": "crash", "app": a["name"], "bundle": a["bundle"],
+            **({"build": ", ".join(dict.fromkeys(builds))} if builds else {}),
             "reported_at": occurred.isoformat().replace("+00:00", "Z"), "note": note,
             "files": [f"crashes/{name}"], "context": {"diagnostic_kind": kind, **context}}
 
@@ -808,12 +864,197 @@ def attach_crash_session(rec: dict, logs: Path) -> None:
                 rec[field] = start[field]
 
 
-def pending(entry: dict, rec: dict, reason: str, a: dict, dev: dict) -> None:
+def pending(entry: dict, rec: dict, reason: str, a: dict, dev: dict, tries: Optional[dict[str, int]] = None) -> None:
+    """`tries` counts failed copies by path; another reason keeps the counts."""
     items = entry.setdefault("pending", {})
-    first = items.get(rec["id"], {}).get("first_seen", now())
+    before = items.get(rec["id"], {})
+    first, tries = before.get("first_seen", now()), tries or before.get("tries")
     items[rec["id"]] = {"key": rec["id"], "app": a["name"], "device": dev["dir"],
                         "kind": rec.get("kind", "report"), "reason": reason,
-                        "first_seen": first, "last_attempt": now()}
+                        "first_seen": first, "last_attempt": now(), **({"tries": tries} if tries else {}),
+                        **({"not_copied": rec["not_copied"]} if rec.get("not_copied") else {})}
+
+
+# Code that carries a call or a failure to whoever made it: shared by crashes that have nothing else in common.
+PLUMBING = {"CoreFoundation", "Foundation", "libc++abi.dylib", "libdispatch.dylib", "libobjc.A.dylib", "libswiftCore.dylib",
+            "libsystem_c.dylib", "libsystem_kernel.dylib", "libsystem_platform.dylib", "libsystem_pthread.dylib", "libxpc.dylib"}
+BACKTRACE_LINE = re.compile(r"\d+\s+(.+?)\s+0x[0-9a-f]+\s+(.+?)(?: \+ (\d+))?\s*")
+
+
+def fault_name(kind: str, frames: list[tuple[str, str]]) -> str:
+    """`frames` as (binary, place), innermost first."""
+    telling = [f for f in frames if f[0] not in PLUMBING] or frames
+    return " | ".join([kind, *(f"{binary} {place}" for binary, place in telling[:3])])
+
+
+def metrickit_frames(diagnostic: dict, hang: bool) -> list[tuple[str, str]]:
+    stacks = diagnostic["callStackTree"]["callStacks"]
+    level = next((s for s in stacks if s.get("threadAttributed")), stacks[0])["callStackRootFrames"]
+    frames = []
+    while level:
+        frame = max(level, key=lambda f: f.get("sampleCount", 0))
+        frames.append((frame.get("binaryName") or frame.get("binaryUUID", "?"), str(frame.get("offsetIntoBinaryTextSegment"))))
+        level = frame.get("subFrames")
+    return frames[::-1] if hang else frames  # a crash's stack starts at the failure, a hang's at the program's start
+
+
+def faults_of(rec: dict, local: Path) -> set[str]:
+    """What an automatic report's faults are called, the same each time one happens: an error's reason, a crash's kind
+    and the first frames that tell it from others. Addresses change at each launch, so none is part of a name."""
+    if is_auto(rec):
+        return {f"error: {rec.get('reason')}"}
+    try:
+        text = (local / rec["files"][0]).read_text(errors="replace")
+        if rec["context"]["diagnostic_kind"] == "metrickit":
+            payload = json.loads(text)
+            return {fault_name(f"{kind} {d['diagnosticMetaData'].get('exceptionType')} {d['diagnosticMetaData'].get('signal')}",
+                               metrickit_frames(d, kind == "hang"))
+                    for kind in ("crash", "hang") for d in payload.get(f"{kind}Diagnostics", [])}
+        lines = text.splitlines()
+        frames = []
+        for binary, symbol, offset in (m.groups() for m in map(BACKTRACE_LINE.fullmatch, lines) if m):
+            named = symbol != binary and not re.fullmatch(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}", symbol)
+            frames.append((binary, symbol if named else str(offset)))
+        # A signal's backtrace starts in BugKit's own handler, which the system called through this library.
+        handler = next((n for n, f in enumerate(frames) if f[0] == "libsystem_platform.dylib"), -1)
+        return {fault_name(lines[0], frames[handler + 1:])}
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+        log("fault_unreadable", key=rec.get("id"), message=repr(error))
+        return {f"unreadable: {rec.get('id')}"}
+
+
+def event_id(a: dict, key: str) -> str:
+    return "bug-" + hashlib.sha256(f"{a['bundle']}:{key}".encode()).hexdigest()[:32]
+
+
+def picture_line(rec: dict, local: Path) -> str:
+    shot = rec.get("screenshot")
+    if shot:
+        if not not_copied(rec, shot) and (local / shot).is_file():
+            return f"Picture: {local / shot} on {os.uname().nodename}"
+        return "Picture: the report has one, but it is not on the Mac."
+    if any(Path(path).name == "screen.png" and isinstance(size, dict)
+           and "bytes" in size and "kept_end_bytes" not in size for path, size in left_out(rec).items()):
+        return "Picture: the app left it out of the upload. The listener copies it when it next reaches the device."
+    return "Picture: none."
+
+
+def event_text(a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Optional[str], extra: dict) -> str:
+    """What `event_command` reads. Its reader may show it as one line, so every line stands on its own."""
+    name = rec.get("app") or a["name"]
+    app_name = name if name == a["name"] else f"{name} ({a['name']})"
+    made = parse_time(rec.get("reported_at"))
+    about = " ".join(str(part) for part in (app_name, rec.get("build") or "(version unknown)",
+                                            f"commit {rec['commit']}" if rec.get("commit") else None,
+                                            f"on {rec.get('device') or dev['model']}",
+                                            f"made {made.astimezone():%Y-%m-%d %H:%M %Z}" if made else None) if part)
+    note = (rec.get("note") or "").strip()
+    if is_auto(rec) or rec.get("kind") == "crash":
+        kind = "error report" if is_auto(rec) else "crash or hang report"
+        lines = [f"Automatic {kind}, which nobody wrote, from {about}.",
+                 f"Reason: {rec.get('reason') or 'unknown'}." if is_auto(rec) else None,
+                 f'The app noted: "{note}"' if note else None]
+    else:
+        lines = [f"New bug report from {about}.",
+                 f'The reporter\'s own words: "{note}"' if note else "The reporter wrote no words."]
+    tracker = a["tracker"]["kind"]
+    if tracker == "none":
+        lines.append("Issue: none, this app has no issue tracker in the listener's config.")
+    else:
+        where = f"Issue: {ref or 'unknown'}" + (f" in {a['repo']}" if tracker == "beads" else "")
+        lines.append(where + (", a known issue this report repeats" if extra.get("seen_again") else "")
+                     + (f" ({extra['filing']})" if extra.get("filing") else ""))
+    if rec.get("kind") == "crash":
+        lines.append(f"Crash file: {local / rec['files'][0]} on {os.uname().nodename}")
+    else:
+        lines.append(picture_line(rec, local))
+    # A note may hold half of a surrogate pair, which no program's input can carry.
+    return "\n".join(line for line in lines if line).encode("utf-8", "replace").decode()
+
+
+def events_cover(seen: dict, rec: dict) -> bool:
+    """Whether the report was made after events were set up. Crash files hold whole seconds, so that second counts."""
+    since, made = parse_time(seen.get("_events", {}).get("since")), parse_time(rec.get("reported_at"))
+    if since and made and not re.search(r"[.,]\d", rec["reported_at"]):
+        since = since.replace(microsecond=0)
+    return bool(since and made and made >= since)
+
+
+def queue_event(seen: dict, a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Optional[str], extra: dict,
+                prior: Optional[dict]) -> dict:
+    """Keeps the report's event in `seen` for `send_events`, and returns the receipt's `event` field: set once the
+    report's event was decided on, so a hand-over that is tried again queues nothing. Save `seen` before the inbox line
+    is written: that line alone makes the report count as delivered after a restart."""
+    events = seen.get("_events", {})
+    if "since" not in events:
+        return {}
+    if prior and prior.get("event"):
+        return {"event": True}
+    skipped, fresh = None, set()
+    if parse_time(rec.get("reported_at")) and not events_cover(seen, rec):
+        skipped = "made before events were set up"
+    elif is_auto(rec) or rec.get("kind") == "crash":
+        current = dt.datetime.now(dt.timezone.utc)
+        started = current - dt.timedelta(hours=FAULT_HOURS)
+        waiting = {fault for item in events["queue"].values() for fault in item["faults"]}
+        sent = events["faults"] = {fault: at for fault, at in events["faults"].items()
+                                   if fault in waiting or parse_time(at) > started}
+        retained = current - dt.timedelta(days=LOG_RETENTION_DAYS)
+        crashes = events["crashes"] = {stamp: at for stamp, at in events.get("crashes", {}).items()
+                                       if parse_time(at) > retained}
+        names = faults_of(rec, local)
+        faults = {f"{a['bundle']} {name}" for name in names}
+        crash_faults = {f"{a['bundle']} {name}" for name in names if not name.startswith("hang ")}
+        # iOS hands one crash over twice: BugKit's own file, and a MetricKit payload stamped with the same second.
+        crash = f"{a['bundle']} {dev['id']} {rec['reported_at']}" if rec.get("kind") == "crash" and crash_faults else None
+        fresh = faults.difference(sent)
+        if crash in crashes and len(crash_faults) == 1:
+            fresh.difference_update(crash_faults)
+            if not fresh:
+                skipped = "this crash was already reported"
+        elif not fresh:
+            skipped = f"this fault is waiting or was sent in the last {FAULT_HOURS} hours"
+        if not skipped:
+            sent.update(dict.fromkeys(fresh, now()))
+        if crash:
+            crashes.setdefault(crash, now())
+    if skipped:
+        log("event_skipped", key=key, app=a["name"], device=dev["dir"], reason=skipped)
+    else:
+        # Derived from the report, so an event sent twice has the same id and its taker can tell.
+        event = event_id(a, key)
+        events["queue"][event] = {"text": event_text(a, rec, dev, local, key, ref, extra), "queued": now(), "tries": 0,
+                                  "faults": sorted(fresh)}
+        log("event_queued", key=key, app=a["name"], device=dev["dir"], id=event)
+    return {"event": True}
+
+
+def send_events(cfg: dict, seen: dict, summary: dict) -> None:
+    """Hands each kept event to `event_command` on its stdin, the least tried and then oldest first, and forgets it when
+    the command exits 0. Stops at the first failure: an unreachable taker costs one timeout a look, and the event it
+    refused waits behind the others next time. Never an error of the poll: the report itself is filed."""
+    command, queue = cfg.get("event_command"), seen.get("_events", {}).get("queue", {})
+    if DRY or not command:
+        return
+    for event, item in sorted(queue.items(), key=lambda kept: (kept[1]["tries"], kept[1]["queued"])):
+        try:
+            rc = subprocess.run([part.replace("{id}", event) for part in command], input=item["text"].encode(),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=EVENT_TIMEOUT).returncode
+        except subprocess.TimeoutExpired:
+            rc = 124
+        except OSError as error:
+            rc = 127 if isinstance(error, FileNotFoundError) else 126
+        item["tries"] += 1
+        if rc != 0:
+            log("event_kept", id=event, rc=rc, tries=item["tries"])
+            save_seen(seen)
+            break
+        for fault in item["faults"]:
+            seen["_events"]["faults"][fault] = now()
+        del queue[event]
+        save_seen(seen)
+        log("event_sent", id=event, rc=rc, tries=item["tries"])
+    summary["unsent"] = len(queue)
 
 
 def hand_over(a: dict, rec: dict, dev: dict, local: Path, key: str, ref: Optional[str], extra: dict) -> None:
@@ -866,12 +1107,15 @@ def deliver(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: dic
     filing = {"filing": prior["filing"]} if prior and prior.get("filing") else {}
     comment = comment_field(prior)
     if not DRY:
+        lost = {"not_copied": rec["not_copied"]} if rec.get("not_copied") else {}
+        extra = {**({"seen_again": True} if outcome == "seen_again" else {}), **filing, **owed, **lost}
+        event = queue_event(seen, a, rec, dev, local, key, ref, extra, prior)
         if rec.get("id"):
-            seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": False, **filing, **owed, **comment}
+            seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": False, **filing, **owed, **comment, **event}
             seen.get("_creating", {}).pop(receipt, None)
             pending(entry, {**rec, "id": key}, "inbox", a, dev)
-            save_seen(seen)  # retain tracker acknowledgement even when the inbox append fails
-        hand_over(a, rec, dev, local, key, ref, {**({"seen_again": True} if outcome == "seen_again" else {}), **filing, **owed})
+        save_seen(seen)  # retain tracker acknowledgement even when the inbox append fails
+        hand_over(a, rec, dev, local, key, ref, extra)
         if rec.get("id"):
             seen.setdefault("_deliveries", {})[receipt] = {"ref": ref, "inbox": True, **owed, **comment}
     entry[keys_field].append(key)
@@ -899,13 +1143,16 @@ def complete(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: di
         return
     filing = {"filing": prior["filing"]} if prior.get("filing") else {}
     tries = prior.get("comment", 0)
+    waiting = seen.get("_events", {}).get("queue", {}).get(event_id(a, key))
+    if waiting:
+        waiting["text"] = waiting["text"].rsplit("\n", 1)[0] + "\n" + picture_line(rec, local)
     try:
         INBOX.open("a").close()
         if tries != "done" and tries < COMMENT_TRIES:
             tries += 1
             prior["comment"] = tries
             save_seen(seen)
-            if filer.complete(a, ref, files, dev, local) in (0, 124):  # after a timeout it may be posted
+            if filer.complete(a, rec, ref, files, dev, local) in (0, 124):  # after a timeout it may be posted
                 prior["comment"] = "done"
                 save_seen(seen)
             elif tries < COMMENT_TRIES:
@@ -916,7 +1163,11 @@ def complete(filer: Filer, a: dict, rec: dict, dev: dict, local: Path, entry: di
             else:
                 log("tracker_error", tracker=a["tracker"]["kind"], step="complete", ref=ref,
                     message=f"no comment after {tries} tries; completed without it")
-        hand_over(a, rec, dev, local, key, ref, {"completes": True} if prior.get("inbox") else filing)
+        if not prior.get("inbox"):
+            prior.update(queue_event(seen, a, rec, dev, local, key, ref, filing, prior))
+            save_seen(seen)
+        lost = {"not_copied": rec["not_copied"]} if rec.get("not_copied") else {}
+        hand_over(a, rec, dev, local, key, ref, {**({"completes": True} if prior.get("inbox") else filing), **lost})
     except OSError as error:
         summary["errors"] += 1
         pending(entry, {**rec, "id": key}, "inbox", a, dev)
@@ -1035,13 +1286,15 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
                 app_refs[key] = (rec, ref)
                 continue
             if a["tracker"].get("kind") != "github":
+                if events_cover(seen, rec):
+                    unfiled.add(key)
                 continue
             stop = filer.check(a, rec)
             if stop is not None and stop[0] == "error":
                 summary["errors"] += 1
                 log("baseline_deferred", reason="tracker_lookup", **ctx)
                 return
-            if stop is None:
+            if stop is None or (stop[0] == "seen_again" and events_cover(seen, rec)):
                 unfiled.add(key)
         for key, (rec, ref) in app_refs.items():
             record_app_receipt(a, rec, key, ref, seen)
@@ -1062,18 +1315,33 @@ def poll_reports(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
             continue
         if not owed and already_filed(filer, a, rec, dev, entry, "keys", seen, summary, key):
             continue
-        folder = folder_of(rec)
-        evidence_ok = not folder or copy(dev, a, under_documents(folder), local / folder, locked)
-        src = log_source(rec, a)
-        if src:
-            log_ok = copy(dev, a, src, local / "logs" / Path(src).name, locked)
-            evidence_ok = evidence_ok and log_ok
-        if not evidence_ok:
-            summary["errors"] += 1
-            pending(entry, {**rec, "id": key}, "evidence", a, dev)
-            log("evidence_pending", key=key, **ctx)
-            save_seen(seen)
-            continue
+        before = entry.get("pending", {}).get(key, {})
+        if before.get("not_copied"):
+            rec = {**rec, "not_copied": before["not_copied"]}
+        else:
+            folder = folder_of(rec)
+            lost = []
+            # BugKit makes the folder before it has anything to put in it, and a report may end up with nothing.
+            names_nothing = not rec.get("screenshot") and not rec.get("files")
+            if folder and not copy(dev, a, under_documents(folder), local / folder, locked, empty_folder=names_nothing):
+                lost.append(folder)
+            src = log_source(rec, a)
+            if src and not copy(dev, a, src, local / "logs" / Path(src).name, locked):
+                lost.append(rec["log"])
+            if lost:
+                tries = before.get("tries", {})
+                for path in lost:
+                    tries[path] = tries.get(path, 0) + 1
+                if any(tries[path] < EVIDENCE_TRIES for path in lost):
+                    summary["errors"] += 1
+                    pending(entry, {**rec, "id": key}, "evidence", a, dev, tries)
+                    log("evidence_pending", key=key, tries=tries, **ctx)
+                    save_seen(seen)
+                    continue
+                log("evidence_given_up", key=key, tries=tries, not_copied=lost, **ctx)
+                rec = {**rec, "not_copied": lost}
+                pending(entry, {**rec, "id": key}, "evidence", a, dev, tries)
+                save_seen(seen)
         if owed_files(seen, a, key):
             complete(filer, a, rec, dev, local, entry, seen, summary, key)
         else:
@@ -1110,11 +1378,10 @@ def poll_crashes(a: dict, dev: dict, local: Path, locked: Any, seen: dict, filer
         first = "crash_keys" not in entry
         known = set(entry.setdefault("crash_keys", []))
         if first and not backfill:
-            entry["crash_keys"] = sorted(records)
-            summary["baselined"] += len(records)
-            log("crash_baseline", marked_seen=len(records), **ctx)
-            save_seen(seen)
-            return
+            known = {key for key, rec in records.items() if not events_cover(seen, rec)}
+            entry["crash_keys"] = sorted(known)
+            summary["baselined"] += len(known)
+            log("crash_baseline", marked_seen=len(known), **ctx)
         save_seen(seen)
         fresh = [r for key, r in records.items() if key not in known]
         logs_ready = None
@@ -1447,6 +1714,14 @@ def poll(cfg: dict, backfill: bool) -> dict:
                "completed": 0, "skipped": 0, "baselined": 0, "errors": 0}
     try:
         seen = load_seen()
+        events = seen.get("_events", {})
+        if cfg.get("event_command") and "since" not in events:
+            events = seen.setdefault("_events", {"queue": {}, "faults": {}})
+            events["since"] = now()
+            save_seen(seen)
+        elif not cfg.get("event_command") and "since" in events:
+            del events["since"]
+            save_seen(seen)
         filer = Filer()
         health["devices"] = []
         health["mac_stores"] = []
@@ -1500,6 +1775,7 @@ def poll(cfg: dict, backfill: bool) -> dict:
                     except (OSError, ValueError, TypeError) as e:
                         summary["errors"] += 1
                         log("app_poll_error", app=a["name"], device=dev["dir"], step=action.__name__, message=str(e))
+        send_events(cfg, seen, summary)
         try:
             weekly_usage(cfg, reached, health)
         except (OSError, ValueError, TypeError) as error:
@@ -1635,11 +1911,13 @@ def status(ctx: typer.Context, config: Optional[Path] = typer.Option(None, "--co
         result = read_status()
         seen = load_seen()
         result["pending"] = [item for entry in seen.values() for item in entry.get("pending", {}).values()]
+        result["unsent"] = len(seen.get("_events", {}).get("queue", {}))
         completed = parse_time(result.get("last_poll_completed"))
         age = (dt.datetime.now(dt.timezone.utc) - completed).total_seconds() if completed else None
         stale = age is None or age > 2 * result.get("poll_seconds", cfg["poll_seconds"])
         result.update(schema_version=1, stale=stale, seconds_since_poll=round(age) if age is not None else None)
         result["ok"] = not (stale or result.get("last_error") or result["pending"]
+                            or (result["unsent"] and cfg.get("event_command"))
                             or result.get("summary", {}).get("errors") or not result.get("summary", {}).get("reachable"))
     except (OSError, ValueError, TypeError, AttributeError) as e:
         result = {"schema_version": 1, "ok": False, "error": str(e)}
@@ -1650,7 +1928,7 @@ def status(ctx: typer.Context, config: Optional[Path] = typer.Option(None, "--co
     else:
         print(f"Last completed poll: {result.get('last_poll_completed', 'never')}")
         print(f"Last successful poll: {result.get('last_successful_poll', 'never')}")
-        print(f"In progress: {result.get('in_progress', False)}; stale: {stale}; pending: {len(result['pending'])}")
+        print(f"In progress: {result.get('in_progress', False)}; stale: {stale}; pending: {len(result['pending'])}; unsent events: {result['unsent']}")
         if result.get("last_error"):
             print(f"Last error: {result['last_error']}")
         for item in result["pending"]:
