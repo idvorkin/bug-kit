@@ -1878,7 +1878,7 @@ class Tracker:
         self.answers, self.hidden = [], False  # what the next creates answer; whether lookups miss the issues
         self.comment_tries, self.late_comment = 0, False  # whether a comment is posted but times out
         self.visibility, self.pictures = (0, "PUBLIC\n", ""), []  # what GitHub says of the repo; what was uploaded
-        self.picture_rc = 0
+        self.picture_rc, self.visibility_of = 0, {}  # by "owner/repo", where the repos differ
 
     def create(self, body, answer):
         rc = self.answers.pop(0) if self.answers else 0
@@ -1890,17 +1890,17 @@ class Tracker:
         if self.hidden and (cmd[:3] == ["gh", "issue", "list"] or cmd[:2] == ["bd", "list"]):
             return 0, "[]", ""
         if cmd[:3] == ["gh", "issue", "list"]:
-            return 0, json.dumps([{"body": b, "number": n, "state": "OPEN", "url": f"https://example.com/issues/{n}"}
+            return 0, json.dumps([{"body": b, "number": n, "state": "OPEN", "url": f"https://github.com/owner/app/issues/{n}"}
                                   for n, b in enumerate(self.issues, 1)]), ""
         if cmd[:2] == ["bd", "list"]:
             marker = cmd[cmd.index("--desc-contains") + 1]
             return 0, json.dumps([{"id": f"app-{n}"} for n, b in enumerate(self.issues, 1) if marker in b]), ""
         if cmd[:3] == ["gh", "issue", "create"]:
-            return self.create(cmd[cmd.index("--body") + 1], lambda n: f"https://example.com/issues/{n}")
+            return self.create(cmd[cmd.index("--body") + 1], lambda n: f"https://github.com/owner/app/issues/{n}")
         if cmd[:2] == ["bd", "create"]:
             return self.create(cmd[cmd.index("-d") + 1], lambda n: json.dumps({"id": f"app-{n}"}))
         if cmd[:3] == ["gh", "repo", "view"]:
-            return self.visibility
+            return self.visibility_of.get("/".join(cmd[3].split("/")[-2:]), self.visibility)
         if "--attach" in cmd:
             self.pictures.append((cmd[2], cmd[3], cmd[cmd.index("--attach") + 1]))
             return self.picture_rc, "", "a made-up failure" if self.picture_rc else ""
@@ -1961,7 +1961,7 @@ def cut_cloud_evidence(cfg, rec):
     (Path(cfg["cloudkit"]["inbox"]) / rec["id"] / "Documents" / rec["screenshot"]).write_bytes(b"cut")
 
 
-REFS = [("github", "https://example.com/issues/1"), ("beads", "app-1")]
+REFS = [("github", "https://github.com/owner/app/issues/1"), ("beads", "app-1")]
 
 
 @pytest.mark.parametrize("kind, ref", REFS)
@@ -3084,7 +3084,7 @@ def test_a_private_project_s_issue_shows_the_picture_and_names_its_place(picture
     fake.visibility = (0, "PRIVATE\n", "")
     write_mac_report(root)
     assert bl.poll(cfg, False)["filed"] == 1
-    assert fake.pictures == [("edit", "https://example.com/issues/1", f"{local_picture()}#The screen")]
+    assert fake.pictures == [("edit", "https://github.com/owner/app/issues/1", f"{local_picture()}#The screen")]
     assert f"`{bl.tilde(local_picture())}` on the Mac" in fake.issues[0]
 
 
@@ -3149,10 +3149,11 @@ def test_a_repeat_of_a_hand_filed_issue_gets_its_picture_in_a_comment(pictured):
     fake.issues.append(f"Filed by hand.\n\n> {SEEN_AGAIN_NOTE}")
     write_mac_report(root, note=SEEN_AGAIN_NOTE)
     assert bl.poll(cfg, False)["seen_again"] == 1
-    assert [(verb, ref) for verb, ref, _ in fake.pictures] == [("comment", "https://example.com/issues/1")]
+    assert [(verb, ref) for verb, ref, _ in fake.pictures] == [("comment", "https://github.com/owner/app/issues/1")]
 
 
-def test_a_picture_the_cloud_copy_came_without_is_shown_when_the_device_brings_it(incomplete, listener_state):
+def without_its_picture(incomplete):
+    """As `incomplete`, not filed yet: the CloudKit copy came without its screenshot, which the device still has."""
     cfg, root, rec, fake = incomplete("github", filed=False)
     path = Path(cfg["cloudkit"]["inbox"]) / rec["id"] / "report.json"
     shot = rec.pop("screenshot")
@@ -3161,11 +3162,28 @@ def test_a_picture_the_cloud_copy_came_without_is_shown_when_the_device_brings_i
     sizes = json.loads((path.parent / "files.json").read_text())
     (path.parent / "files.json").write_text(json.dumps({p: n for p, n in sizes.items() if p != shot}))
     (path.parent / "Documents" / shot).unlink(missing_ok=True)
+    return cfg, root, rec, fake
+
+
+def test_a_picture_the_cloud_copy_came_without_is_shown_when_the_device_brings_it(incomplete):
+    cfg, root, rec, fake = without_its_picture(incomplete)
     fake.visibility = (0, "PRIVATE\n", "")
     assert bl.poll(cfg, False)["filed"] == 1 and fake.pictures == []
     write_mac_report(root, identity=rec["id"])
     assert bl.poll(cfg, False)["completed"] == 1
-    assert fake.pictures == [("comment", "https://example.com/issues/1", f"{local_picture()}#The screen")]
+    assert fake.pictures == [("comment", "https://github.com/owner/app/issues/1", f"{local_picture()}#The screen")]
+
+
+def test_a_late_picture_stays_out_of_a_public_issue_when_the_tracker_is_now_a_private_repo(incomplete):
+    cfg, root, rec, fake = without_its_picture(incomplete)
+    fake.visibility_of = {"owner/app": (0, "PUBLIC\n", ""), "owner/app-private": (0, "PRIVATE\n", "")}
+    assert bl.poll(cfg, False)["filed"] == 1
+    cfg["apps"][0]["tracker"]["repo"] = "owner/app-private"
+    write_mac_report(root, identity=rec["id"])
+    assert bl.poll(cfg, False)["completed"] == 1
+    assert local_picture().is_file() and fake.pictures == []
+    logged = [json.loads(line) for line in bl.LOG.read_text().splitlines()]
+    assert [(e["shown"], e["reason"]) for e in logged if e["event"] == "picture"] == [(False, "the repo is PUBLIC")]
 
 
 @pytest.mark.parametrize("value", ["false", 0, None])

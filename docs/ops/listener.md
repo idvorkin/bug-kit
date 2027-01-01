@@ -95,10 +95,11 @@ Keep the `Documents/bugs.jsonl`, `Documents/bugs/`, `Documents/logs/` and `Docum
 ### The picture in the issue
 
 Every issue names the screenshot's place on the Mac. For a GitHub tracker the listener also asks GitHub, each time it
-files a report, whether the project is private (`gh repo view --json visibility`):
+files a report, whether the project is private (`gh repo view --json visibility`). It asks about the project that holds
+the issue, also when the app's tracker has since been pointed at another one:
 
 - `PRIVATE`: it uploads the picture as an attachment of the issue. GitHub shows a private project's attachments only to
-  someone who is signed in and can see the project.
+  someone who is signed in and can see the project. The upload needs a `gh` whose `gh issue edit` has `--attach`.
 - Any other answer, or none: the picture stays on the Mac.
 
 The upload comes after the report is filed and handed over, so a failed one changes nothing else: the issue still names

@@ -14,6 +14,8 @@ import Testing
     ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.c2lnbmF0dXJl ok", "[left out] ok"),
     ("-----BEGIN PRIVATE KEY-----\nMIIfake\n-----END PRIVATE KEY-----\nafter", "[left out]\nafter"),
     ("app://pair?code=ABC234&host=box", "app://pair?code=[left out]&host=box"),
+    ("Secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY ok", "Secret [left out] ok"),
+    ("Secret q7Zt/4Lm+Xc2Vb8Nk/0PwRs5Yd+Ue1Gh3JfA6iO9aQ== ok", "Secret [left out] ok"),
   ])
   func aKeyIsLeftOut(typed: String, kept: String) {
     #expect(ReportSecrets.scrub(typed) == kept)
@@ -23,6 +25,7 @@ import Testing
     "Did 24 swings at 16 kg, then rested for 90 seconds",
     "Report 6F1C2B7A-1111-4222-8333-944455556666 at 14:30",
     "https://example.com/a-page-about-pair-programming-and-other-things",
+    "/Users/Shared/Reports2026/BugKit/Evidence/Screen12/Notes.txt",
     "42 %",
   ])
   func ordinaryWordsAndValuesStay(typed: String) {

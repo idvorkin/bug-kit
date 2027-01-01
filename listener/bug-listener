@@ -791,21 +791,24 @@ def show_picture(a: dict, rec: dict, ref: Optional[str], local: Path, *, edit: b
     open to everyone. Runs once the report is filed and handed over, so a failed upload files nothing twice: the issue
     names the picture's path either way."""
     shot = rec.get("screenshot")
-    if (a["tracker"].get("kind") != "github" or not (ref or "").startswith("http") or not shot
-            or not_copied(rec, shot) or not (local / shot).is_file()):
+    if (a["tracker"].get("kind") != "github" or not shot or not_copied(rec, shot) or not (local / shot).is_file()):
         return
     fields = dict(app=a["name"], ref=ref)
     if not a.get("screen_in_issues", True):
         log("picture", shown=False, reason="screen_in_issues is off for this app", **fields)
         return
-    rc, out, err = run(["gh", "repo", "view", a["tracker"]["repo"], "--json", "visibility", "--jq", ".visibility"],
-                       timeout=60)
+    match = re.fullmatch(r"((https://[\w.-]+/[\w.-]+/[\w.-]+)/issues/[0-9]+)(?:#issuecomment-[0-9]+)?", ref or "")
+    if not match:
+        log("picture", shown=False, reason="the ref is not a GitHub issue's address", **fields)
+        return
+    issue, repo = match.groups()
+    rc, out, err = run(["gh", "repo", "view", repo, "--json", "visibility", "--jq", ".visibility"], timeout=60)
     visibility = out.strip() if rc == 0 else ""
     if visibility != "PRIVATE":
         log("picture", shown=False, reason=f"the repo is {visibility or 'of unknown visibility'}", **fields,
             **({"rc": rc, "stderr": tail(err)} if rc else {}))
         return
-    rc, _, err = run(["gh", "issue", "edit" if edit else "comment", ref.split("#")[0],
+    rc, _, err = run(["gh", "issue", "edit" if edit else "comment", issue,
                       "--attach", f"{local / shot}#The screen"], timeout=180)
     log("picture", shown=rc == 0, **fields, **({"rc": rc, "stderr": tail(err)} if rc else {}))
 
