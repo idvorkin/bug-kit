@@ -572,6 +572,13 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **From:** an update that took Exercise Analyzer's watch app away for some minutes at the gym; bead bug-sked
 - **Status:**
   - `BugKitInstallCaution`, `caution:` on `.bugKitUpdates(…)`, `BugKitUpdatesLink` and `BugKitUpdatesView`, and `BugKitUpdates.endInstallWait`, off by default. The wait, the once-per-opening rule and the move from one window to another are verified on the host by `UpdateMonitorTests`, the line in Updates by `InstallCautionTests`. On an iPhone simulator (iOS 27.3, 2026-12-31) `InstallCautionTests` and `UpdateQuestionTests` cover the dialog and the banner's place, and a sample app went through the flow: put off, nothing offered after a relaunch, asked again once the wait was over, and *Install now* opened the install link. Still to do: a real device with iOS's own question, with the first app that passes a caution.
+  - The banner wrapped the app in a stack (bead bug-heks), and Exercise Analyzer lost the page it opens at launch: shown
+    in 0 of 7 launches with the stack, in 10 of 10 without, on an iPhone simulator. The app now moves down by padding as
+    high as the banner, which lies on top; `theAppMovesDownBelowACautionsBanner` still covers the banner's place. A
+    small app with one `NavigationStack` showed its page either way (8 of 8), so BugKit's own tests may not catch this.
+    The padding moves with an animation: without one, 52 points stayed empty under the bar of a page already open
+    (`aPageAlreadyOpenStaysRightBelowItsBarWhenACautionsBannerComes`, simulator).
+- **Issues:** bead bug-heks
 
 #### Use Case:
 - **As someone** whose watch app is gone for some minutes while its iPhone app is replaced
@@ -594,6 +601,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** The banner
 - **Then:** it shows the same sentence and the same two choices, next to What's new and the close button
 - **And:** the app moves down below it, so its title and first rows aren't covered
+- **And:** a page the app opens at launch still shows
 
 - **Scenario:** Put off
 - **Given:** I tapped the later choice, in the dialog or on the banner

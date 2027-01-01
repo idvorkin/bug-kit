@@ -119,7 +119,7 @@ Give views stable identifiers, such as `.accessibilityIdentifier("settings-butto
 
 ### Accessibility tree dump
 
-Each report gets `accessibility.json`, captured before the report dialog opens. It contains the public UIKit view/accessibility hierarchy, identifiers, labels, hints, frames and traits, bounded to 500 nodes and depth 30. It holds typed text and values, but no password field, key or pairing code. Some virtual SwiftUI elements may be absent. It comes with interaction recording; `richDiagnostics = false` turns off both. See [coverage and limitations](docs/integration.md#interaction-and-accessibility-diagnostics).
+Each report gets `accessibility.json`, captured before the report dialog opens. It contains the public UIKit view/accessibility hierarchy, identifiers, labels, hints, frames and traits, bounded to 500 nodes and depth 30. It holds typed text and values with automatic redaction. Some virtual SwiftUI elements may be absent. It comes with interaction recording; `richDiagnostics = false` turns off both. See [coverage and limitations](docs/integration.md#interaction-and-accessibility-diagnostics).
 
 ### Crash capture and automatic filing
 

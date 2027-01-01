@@ -3,7 +3,7 @@
   import UIKit.UIGestureRecognizerSubclass
 
   /// Public UIKit metadata, not the system's private VoiceOver/XCTest tree: what was on screen, with the text typed in
-  /// it and the values shown. Password fields, keys and pairing codes are left out, and a window with a screen that
+  /// it and the values shown. See `ReportSecrets` for redaction rules. A window with a screen that
   /// keeps itself out (`keptOutOfBugReports`) gives no nodes.
   @MainActor
   public enum AccessibilitySnapshot {
@@ -99,9 +99,8 @@
       return (try? encoder.encode(record.mapValues(SessionLog.sanitize))) ?? Data("{}".utf8)
     }
 
-    /// Scrubbed before it is cut, or a key across the cut would keep its first half.
     private static func words(_ text: String, _ limit: Int) -> JSONValue {
-      .string(String(ReportSecrets.scrub(text).prefix(limit)))
+      .string(ReportSecrets.scrub(text, cutTo: limit))
     }
 
     private static func isSecret(_ view: UIView) -> Bool {
