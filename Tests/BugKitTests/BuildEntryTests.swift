@@ -141,3 +141,44 @@ private func page(_ entry: BugKitBuildEntry, _ builds: [CockpitBuild]) -> BugKit
   #expect(shown.title == "Build 412")
   #expect(shown.parts == [.thisBuild, .whatsNew, .details])
 }
+
+@Test func localChangesNeedTheirOwnBuildDate() {
+  var listing = mine
+  listing.builtAt = "2026-12-29T18:20:05Z"
+  let clean = BugKitBuildEntry(cockpit: nil, running: entry().running, about: BugKitAboutInfo(infoDictionary: [:]))
+  #expect(page(clean, [listing]).built == Date(timeIntervalSince1970: 1_798_568_405))
+  var dirty = clean.running
+  dirty.dirty = true
+  let local = BugKitBuildEntry(cockpit: nil, running: dirty, about: clean.about)
+  #expect(page(local, [listing]).built == nil)
+  let stamped = BugKitBuildEntry(cockpit: nil, running: dirty, about: entry().about)
+  #expect(page(stamped, [listing]).built == Date(timeIntervalSince1970: 1_798_568_405))
+}
+
+@Test func aHigherMainBuildWithoutACommitOrLinkQualifiesTheNewestClaim() {
+  let noLink = listed("415", "cccc3333", install: false)
+  let noCommit = listed("415", "")
+  let branch = listed("416", "dddd4444", install: false, channel: "branch")
+  for running in [entry().running, entry(commit: nil).running, entry(commit: "eeee5555").running] {
+    for unavailable in [noLink, noCommit] {
+      let index = CockpitBuildIndex(builds: [mine, unavailable])
+      #expect(BugKitUpdatesPage.upToDateTitle(running: running, index: index) == "There is nothing newer to install")
+    }
+    let index = CockpitBuildIndex(builds: [mine, branch, listed("408", "", install: false)])
+    #expect(BugKitUpdatesPage.upToDateTitle(running: running, index: index) == "You have the newest")
+  }
+}
+
+@Test func updatesExplainsNumberComparisonsWithoutACommit() {
+  let running = entry(commit: nil).running
+  for build in [newest, listed("408", "dddd4444")] {
+    let index = CockpitBuildIndex(builds: [build])
+    #expect(
+      BugKitUpdatesPage.comparisonLine(running: running, index: index)
+        == "This build names no commit. Updates compares build numbers.")
+  }
+  let index = CockpitBuildIndex(builds: [listed(nil, "dddd4444")])
+  #expect(
+    BugKitUpdatesPage.comparisonLine(running: running, index: index)
+      == "This build names no commit, so Updates can't tell which builds are newer.")
+}

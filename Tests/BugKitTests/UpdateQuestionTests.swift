@@ -23,21 +23,17 @@
   /// nothing is read.
   @MainActor private final class OpenedApp {
     private let window: UIWindow
-    private let offer: Data
+    private let offer: CockpitBuild
     private(set) var links: [URL] = []
     let log = Log()
 
     /// With a `page`, that page is open over the first view, and no build is offered until `offerBuild()`.
     init(asksOnOpen: Bool = true, caution: BugKitInstallCaution? = nil, page: String? = nil) throws {
-      let store = UserDefaults.standard
       Self.forget()
-      offer = try JSONEncoder().encode(
-        CockpitBuild(
-          name: "app-cccc3333", bundleID: "com.example.app", version: "1.0", build: "120", sha: "cccc3333",
-          builtAt: "2026-12-03T00:00:00Z", install: link))
-      if page == nil { store.set(offer, forKey: BugKitUpdateMonitor.offerKey) }
-      store.set(Date(), forKey: BugKitUpdateMonitor.lastCheckKey)
-      store.set(Date(), forKey: BugKitUpdateMonitor.confirmedKey)
+      offer = CockpitBuild(
+        name: "app-cccc3333", bundleID: "com.example.app", version: "1.0", build: "120", sha: "cccc3333",
+        builtAt: "2026-12-03T00:00:00Z", install: link)
+      Self.seed(page == nil ? offer : nil)
       BugKitOpening.shared.leave()
       window = UIWindow(
         windowScene: try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
@@ -67,8 +63,15 @@
       return shown?.isBeingDismissed == true ? nil : shown
     }
 
+    private static func seed(_ offer: CockpitBuild?) {
+      let source = BugKitUpdateMonitor.Source(cockpit: URL(string: "https://cockpit.example"), bundleID: "com.example.app")
+      let answer = BugKitUpdateMonitor.Cache.Answer(confirmed: Date(), commit: "aaaa1111", number: "100", offer: offer)
+      let cache = BugKitUpdateMonitor.Cache(source: source, lastCheck: Date(), answer: answer)
+      UserDefaults.standard.set(try! JSONEncoder().encode(cache), forKey: BugKitUpdateMonitor.cacheKey)
+    }
+
     func offerBuild() {
-      UserDefaults.standard.set(offer, forKey: BugKitUpdateMonitor.offerKey)
+      Self.seed(offer)
       NotificationCenter.default.post(name: BugKitUpdateMonitor.changed, object: nil)
     }
 

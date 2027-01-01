@@ -14,6 +14,7 @@
     private let extraRows: [BugKitAboutRow]
     private let caution: BugKitInstallCaution?
     @Environment(\.openURL) private var openURL
+    @State private var source: BugKitUpdateMonitor.Source?
     @State private var result: Result<BugKitUpdateStatus, BugKitUpdatesFailure>?
     /// The list the status came from, for the branch-build wording (bug-0fb).
     @State private var index: CockpitBuildIndex?
@@ -34,6 +35,10 @@
       self.about = about; self.extraRows = extraRows; self.caution = caution
     }
 
+    private var monitor: BugKitUpdateMonitor {
+      BugKitUpdateMonitor(cockpit: cockpit, running: running, load: load)
+    }
+
     public var body: some View {
       List {
         ForEach(BugKitUpdatesPage.parts(withAbout: about != nil), id: \.self) { part($0) }
@@ -41,7 +46,14 @@
       .navigationTitle(BugKitUpdatesPage.titleKey(withAbout: about != nil))
       .accessibilityIdentifier("bugkit-updates")
       .refreshable { await refresh() }
-      .task { await refresh() }
+      .task(id: monitor.source) {
+        if source != monitor.source {
+          source = monitor.source
+          result = nil
+          index = nil
+        }
+        await refresh()
+      }
       .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in
         waitLine = BugKitBusy.shared.waitLine
       }
@@ -67,7 +79,7 @@
         if let waitLine {
           Section { Text(waitLine).accessibilityIdentifier("bugkit-updates-waits") }
         }
-        switch result {
+        switch source == monitor.source ? result : nil {
         case nil:
           Section {
             HStack {
@@ -126,7 +138,7 @@
         buildList(builds, title: "Builds on the Cockpit", index: index)
       case .cantCompare(let builds):
         Section {
-          Text("This build names no commit, so Updates can't tell which builds are newer.")
+          Text(LocalizedStringKey(BugKitUpdatesPage.comparisonLine(running: running, index: index)))
             .accessibilityIdentifier("bugkit-updates-cant-compare")
           installNewest(builds, index: index)
         }
@@ -154,7 +166,7 @@
       } else if BugKitUpdates.comparesByNumber(running, in: index),
         !BugKitUpdates.isBranchBuild(running: running, index: index)
       {
-        Text("You have the newest")
+        Text(LocalizedStringKey(BugKitUpdatesPage.upToDateTitle(running: running, index: index)))
       }
     }
 
@@ -208,7 +220,7 @@
       if build.installURL != nil {
         Button(title) {
           logger?("ui", ["action": .string("install_update"), "build": .string(build.name)])
-          BugKitUpdateMonitor(cockpit: cockpit, running: running).markAsked(build)
+          monitor.markAsked(build)
           installs.install(build, cockpit: cockpit, running: running, openURL: openURL) { logger?("ui", $0) }
         }
         .buttonStyle(.borderless)
@@ -219,7 +231,7 @@
 
     private func refresh() async {
       waitLine = BugKitBusy.shared.waitLine
-      let fetched = await BugKitUpdates.fetchIndex(cockpit: cockpit, running: running, load: load)
+      guard let fetched = await monitor.check(), source == monitor.source else { return }
       index = try? fetched.get()
       let outcome = fetched.map { BugKitUpdates.status(running: running, index: $0) }
       result = outcome

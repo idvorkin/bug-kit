@@ -117,7 +117,7 @@
       .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { _ in
         newest = monitor.newest
       }
-      .task(id: entry.cockpit) {
+      .task(id: monitor.source) {
         newest = monitor.newest
         await monitor.checkIfDue(.entry)
       }
@@ -131,6 +131,7 @@
     private let load: @Sendable (URL) async throws -> Data
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var textSize
+    @State private var source: BugKitUpdateMonitor.Source?
     @State private var fetched: Result<CockpitBuildIndex, BugKitUpdatesFailure>?
     @State private var remembered: CockpitBuild?
     @StateObject private var installs = BugKitInstallTracker()
@@ -146,11 +147,12 @@
     }
 
     private var monitor: BugKitUpdateMonitor {
-      BugKitUpdateMonitor(cockpit: entry.cockpit, running: entry.running, logger: entry.logger)
+      BugKitUpdateMonitor(cockpit: entry.cockpit, running: entry.running, logger: entry.logger, load: load)
     }
 
     public var body: some View {
-      let page = BugKitBuildPage(entry, remembered: remembered, fetched: fetched)
+      let current = source == monitor.source
+      let page = BugKitBuildPage(entry, remembered: current ? remembered : nil, fetched: current ? fetched : nil)
       List {
         ForEach(page.parts, id: \.self) { part in
           switch part {
@@ -169,7 +171,17 @@
         remembered = monitor.newest
         waitLine = BugKitBusy.shared.waitLine
       }
-      .task(id: entry.cockpit) { await refresh() }
+      .task(id: monitor.source) {
+        if source != monitor.source {
+          source = monitor.source
+          fetched = nil
+          remembered = monitor.newest
+        }
+        await refresh()
+      }
+      .onReceive(NotificationCenter.default.publisher(for: BugKitUpdateMonitor.changed)) { _ in
+        remembered = monitor.newest
+      }
       .onReceive(NotificationCenter.default.publisher(for: BugKitBusy.changed)) { _ in
         waitLine = BugKitBusy.shared.waitLine
       }
@@ -192,8 +204,9 @@
         if let waitLine { Text(waitLine).accessibilityIdentifier("bugkit-updates-waits") }
       case .upToDate(let listing):
         VStack(alignment: .leading, spacing: 4) {
-          Label("You have the newest", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
           if case .success(let index)? = fetched {
+            let title = BugKitUpdatesPage.upToDateTitle(running: entry.running, index: index)
+            Label(LocalizedStringKey(title), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             Text(BugKitUpdatesPage.upToDateLine(listing, running: entry.running, index: index))
               .font(.caption).foregroundStyle(.secondary)
           }
@@ -277,21 +290,17 @@
     }
 
     private func refresh() async {
-      guard entry.offersUpdates else { return }
-      let answer = await BugKitUpdates.fetchIndex(cockpit: entry.cockpit, running: entry.running, load: load)
-      guard !Task.isCancelled else { return }
+      guard entry.offersUpdates, let answer = await monitor.check(), source == monitor.source else { return }
       fetched = answer
       var fields: [String: JSONValue] = ["action": .string("check_updates")]
       switch answer {
       case .success(let index):
-        monitor.remember(index)
         fields.merge(
           BugKitUpdateMonitor.fields(BugKitUpdates.status(running: entry.running, index: index)),
           uniquingKeysWith: { $1 })
       case .failure(let failure):
         fields["status"] = .string("unreachable"); fields["reason"] = .string(failure.reason)
       }
-      remembered = monitor.newest
       entry.logger?("ui", fields)
     }
   }

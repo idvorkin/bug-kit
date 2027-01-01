@@ -314,11 +314,72 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
   await check.checkIfDue(.launch)
   #expect(check.newest?.name == mid.name)
   // Within the 30 minutes, so only the page reads the list again.
-  check.remember(CockpitBuildIndex(builds: [old, mid, new]))
+  server.serve([old, mid, new])
+  _ = await check.check()
   #expect(check.newest?.name == new.name)
   #expect(check.banner?.name == new.name)
-  check.remember(CockpitBuildIndex(builds: [old]))
+  server.serve([old])
+  _ = await check.check()
   #expect(check.newest == nil)
+}
+
+@MainActor @Test func anUnstampedOfferNeedsTheSameRunningBuildOrAHigherNumber() async {
+  let server = Server([old, mid])
+  let store = defaults()
+  let clock = Clock()
+  let original = running("aaaa1111", number: "1")
+  let first = monitor(server, running: original, defaults: store, clock: clock)
+  await first.checkIfDue(.launch)
+  #expect(first.newest == mid)
+  let cable = running("cccc3333", number: "1")
+  let next = monitor(server, running: cable, defaults: store, clock: clock)
+  #expect(next.banner == nil)
+  #expect(next.takeQuestion(openedAt: clock.now) == nil)
+  let entry = BugKitBuildEntry(cockpit: cockpit, running: cable)
+  #expect(BugKitBuildPage(entry, remembered: next.newest).status == .checking)
+  let numbered = monitor(server, running: running("cccc3333", number: "105"), defaults: store, clock: clock)
+  #expect(numbered.newest == mid)
+}
+
+@MainActor @Test func aDifferentCockpitOrAppStartsWithoutAnOfferOrThrottle() async {
+  let server = Server([old, new])
+  let store = defaults()
+  let clock = Clock()
+  let build = running("aaaa1111", number: "100")
+  let first = monitor(server, running: build, defaults: store, clock: clock)
+  await first.checkIfDue(.launch)
+  let other = monitor(
+    server, running: build, defaults: store, clock: clock, cockpit: URL(string: "https://other.example"))
+  var secondApp = build
+  secondApp.bundleID = "com.example.other"
+  for check in [other, monitor(server, running: secondApp, defaults: store, clock: clock)] {
+    #expect(check.isDue)
+    #expect(check.newest == nil)
+    #expect(check.takeQuestion(openedAt: clock.now) == nil)
+  }
+  server.serve([old])
+  #expect(await other.checkIfDue(.launch) == nil)
+  #expect(server.reads == 2)
+  for data in [try! JSONEncoder().encode(new), Data("broken".utf8)] {
+    store.set(data, forKey: BugKitUpdateMonitor.cacheKey)
+    #expect(first.isDue)
+    #expect(first.newest == nil)
+  }
+}
+
+@MainActor @Test func anEarlierAnswerCannotReplaceALaterPagesAnswer() async {
+  let store = defaults()
+  let build = running("aaaa1111", number: "100")
+  let later = monitor(Server([old, new]), running: build, defaults: store, clock: Clock())
+  let earlier = BugKitUpdateMonitor(
+    cockpit: cockpit, running: build, load: { _ in
+      _ = await later.check()
+      return json([old, mid])
+    }, defaults: store)
+  await earlier.checkIfDue(.launch)
+  #expect(earlier.newest == new)
+  #expect(await earlier.check() == nil)
+  #expect(later.banner == new)
 }
 
 @Test func aBuildAheadOfTheCockpitIsOfferedNoOlderBuildAsTheNewest() {
@@ -407,7 +468,7 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
   store.set(try! JSONEncoder().encode(unmarked), forKey: "bugkit.updates.offer")
   let check = monitor(Server([old]), running: running("aaaa1111", number: "100"), defaults: store, clock: Clock())
   #expect(check.offer == nil)
-  store.set(try! JSONEncoder().encode(branch), forKey: BugKitUpdateMonitor.offerKey)
+  store.set(try! JSONEncoder().encode(branch), forKey: BugKitUpdateMonitor.cacheKey)
   #expect(check.offer == nil)
   #expect(!BugKitUpdates.isOfferable(branch, running: running("aaaa1111", number: "100")))
 }

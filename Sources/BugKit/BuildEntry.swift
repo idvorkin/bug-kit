@@ -25,6 +25,8 @@ public struct BugKitBuildEntry: Sendable {
   /// False for an app that names no Cockpit in its Info.plist: its page says nothing about newer builds.
   let offersUpdates: Bool
 
+  var hasLocalChanges: Bool { running.dirty || about.commit?.hasSuffix("-dirty") == true }
+
   /// For an app whose Cockpit address is its own setting: nil shows "Can't reach the Cockpit" on the page.
   /// `rows`: the app's own, such as its model, under Details. `whatsNew`: this build's own list, the one it bundled
   /// unless given. `reports`: the device's own, so a change that fixed one says so.
@@ -135,7 +137,7 @@ struct BugKitBuildPage: Equatable {
       others = listed.filter { [newest = newer.first] in $0 != newest && !isThisOne($0) }
         .map { .build($0, older: BugKitUpdates.isOlder($0, than: running, in: index)) }
     }
-    built = entry.about.built ?? listedDate
+    built = entry.about.built ?? (entry.hasLocalChanges ? nil : listedDate)
     news = Self.news(newer, running: running, own: entry.whatsNew)
     details = Self.details(entry, others: others)
   }
@@ -176,7 +178,7 @@ struct BugKitBuildPage: Equatable {
   private static func details(_ entry: BugKitBuildEntry, others: [Detail]) -> [Detail] {
     let about = entry.about
     var all: [Detail] = [.commit(about.shortCommit ?? entry.running.shortCommit, about.commitURL)]
-    if entry.running.dirty || about.commit?.hasSuffix("-dirty") == true { all.append(.localChanges) }
+    if entry.hasLocalChanges { all.append(.localChanges) }
     if let url = about.repositoryURL { all.append(.repository(url)) }
     return all + entry.rows.map(Detail.app) + others + entry.licences.map(Detail.licence)
   }

@@ -368,7 +368,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** this build's Info.plist names no commit, or a listed build has no `sha` (its ipa named none)
 - **Then:**
   - a build with no commit is never counted as newer: it is left out of the newer builds, and where every build is listed (this build not on the Cockpit, or no commit to compare) it shows "Commit unknown";
-  - when this build names no commit, Updates says it can't tell which builds are newer, and lists them all with Install
+  - when this build names no commit, Updates compares by number where possible. If it can't tell which builds are newer it says so. It lists all the builds with Install where available
 
 - **Scenario:** The app names its Cockpit by a setting
 - **Given:** an app that sets only `BugKitCockpitURL` in its Info.plist (its Cockpit's http or https address) and shows the settings-only Updates row
@@ -391,8 +391,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** it says "Build 412", or "Build 412 · 415 is ready" in the app's tint while a newer build waits, also after I closed the banner
 - **And when:** I open it, or the banner's *What's new*
 - **Then:** the page is "Build 412" and has, in order:
-  - this build's version, number and built date ("Unknown" when the app stamps none), also when the Cockpit doesn't list it;
-  - "Build 415 is ready" with Install, and beside it the app's caution, what an install waits for and any install problem; with nothing newer "You have the newest";
+  - this build's version, number and built date (without a stamp, the matching commit and number's Cockpit date for a clean build, otherwise "Unknown"), also when the Cockpit doesn't list it;
+  - "Build 415 is ready" with Install, and beside it the app's caution, what an install waits for and any install problem; with nothing newer "You have the newest", or "There is nothing newer to install" when a higher main build lacks a link or commit;
   - what's new: all that was added since my build; with nothing newer my build's latest day; "Everything new this month" opens the full list;
   - Details, closed until I tap it: commit, repository, the app's own rows, the other builds the Cockpit keeps with their Install, and licences
 - **And given:** the Cockpit can't be reached
@@ -454,15 +454,16 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **And:** every tap logs `install_open` with the link and whether iOS took it, then `install_prompt` with whether the app left the foreground (a tap that supersedes another's wait logs the earlier one first)
 
 - **Scenario:** Checked at most every 30 minutes
-- **Given:** a check ran, whatever its outcome, less than 30 minutes ago
+- **Given:** a check for this Cockpit and bundle ID ran, whatever its outcome, less than 30 minutes ago
 - **When:** the app comes back to the foreground, or another window opens
 - **Then:** it doesn't check again, and the banner it last found (if any) still shows, across a relaunch too
+- **And:** another Cockpit or bundle ID starts without that offer, confirmation or throttle. An earlier request finishing after a later answer leaves the page and the remembered answer alone.
 
 - **Scenario:** Dismissed per build
 - **Given:** I closed the banner for build N
 - **When:** a later check finds build N again, or the app relaunches
 - **Then:** no banner; once a build with another commit and a higher number is listed, the banner offers it
-- **And:** the app still knows that build N waits, until it is installed
+- **And:** the app still knows that build N waits while it runs the same commit and number or can compare N as higher
 
 - **Scenario:** Only a truly newer build
 - **Given:** the newest-sorting build on the Cockpit is an older build re-published later, or this build was installed by cable and is ahead of every listed build

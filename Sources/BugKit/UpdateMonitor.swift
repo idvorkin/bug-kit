@@ -174,12 +174,48 @@ public final class BugKitUpdateMonitor {
   /// window's banner follows.
   public static let changed = Notification.Name("BugKitUpdateMonitorChanged")
 
-  static let lastCheckKey = "bugkit.updates.lastCheck"
-  static let offerKey = "bugkit.updates.offer.main"
+  struct Source: Codable, Hashable {
+    let cockpit: URL?
+    let bundleID: String
+  }
+
+  struct Cache: Codable {
+    struct Answer: Codable {
+      let confirmed: Date
+      let commit: String?
+      let number: String
+      let offer: CockpitBuild?
+    }
+
+    let source: Source
+    var lastCheck: Date?
+    var answer: Answer?
+    var order = 0
+  }
+
+  static let cacheKey = "bugkit.updates.cache"
+  private static var nextRequest = 0
+
+  var source: Source { Source(cockpit: cockpit, bundleID: running.bundleID) }
+
+  private var stored: Cache? {
+    guard let data = defaults.data(forKey: Self.cacheKey) else { return nil }
+    guard let cache = try? JSONDecoder().decode(Cache.self, from: data), cache.order >= 0, cache.order < Int.max
+    else { return nil }
+    return cache
+  }
+
+  private var cache: Cache {
+    guard let stored, stored.source == source else { return Cache(source: source) }
+    return stored
+  }
+
+  private func save(_ cache: Cache) {
+    defaults.set(try? JSONEncoder().encode(cache), forKey: Self.cacheKey)
+  }
+
   static let dismissedKey = "bugkit.updates.dismissedCommit"
   static let announcedKey = "bugkit.updates.announcedCommit"
-  /// The last check that got an answer.
-  static let confirmedKey = "bugkit.updates.lastAnswer"
   /// The commits iOS's question was opened for, newest last.
   static let askedKey = "bugkit.updates.askedCommits"
   /// When the person chose a caution's later choice (story 110); removed when the app says the wait is over.
@@ -207,9 +243,12 @@ public final class BugKitUpdateMonitor {
   /// The newest build the last answered check found, while it is still newer than this build. Closing the banner, a
   /// busy app and a caution's later choice leave it: they hold back the offer, not the fact.
   public var newest: CockpitBuild? {
-    guard cockpit != nil, let data = defaults.data(forKey: Self.offerKey),
-      let build = try? JSONDecoder().decode(CockpitBuild.self, from: data),
-      BugKitUpdates.isOfferable(build, running: running)
+    guard cockpit != nil, let answer = cache.answer, let build = answer.offer,
+      build.bundleID == running.bundleID, BugKitUpdates.isOfferable(build, running: running)
+    else { return nil }
+    if answer.commit == running.commit, answer.number == running.build { return build }
+    guard let mine = BugKitUpdates.buildNumber(running.build), let theirs = BugKitUpdates.buildNumber(build.build),
+      theirs > mine
     else { return nil }
     return build
   }
@@ -220,7 +259,7 @@ public final class BugKitUpdateMonitor {
   /// Whether a check is due: the app names a Cockpit and none ran in the last `interval` (or the clock went back).
   public var isDue: Bool {
     guard cockpit != nil else { return false }
-    guard let last = defaults.object(forKey: Self.lastCheckKey) as? Date else { return true }
+    guard let last = cache.lastCheck else { return true }
     let since = now().timeIntervalSince(last)
     return since >= interval || since < 0
   }
@@ -230,17 +269,14 @@ public final class BugKitUpdateMonitor {
   @discardableResult
   public func checkIfDue(_ trigger: BugKitUpdateTrigger) async -> CockpitBuild? {
     guard isDue else { return offer }
-    // Stamped before the read, so another window's check in the meantime sees it and waits.
-    defaults.set(now(), forKey: Self.lastCheckKey)
-    let outcome = await BugKitUpdates.fetchIndex(cockpit: cockpit, running: running, load: load)
+    guard let outcome = await check(automatic: true) else { return offer }
     var fields: [String: JSONValue] = [
       "action": .string("auto_check"), "trigger": .string(trigger.rawValue), "build": .string(running.buildLine),
     ]
     switch outcome {
     case .success(let index):
-      let found = store(index)
       fields.merge(Self.fields(BugKitUpdates.status(running: running, index: index)), uniquingKeysWith: { $1 })
-      if let found {
+      if let found = newest {
         fields["offer"] = .string(found.name)
         fields["dismissed"] = .bool(isDismissed(found))
       }
@@ -254,25 +290,31 @@ public final class BugKitUpdateMonitor {
       if let url = failure.url { fields["url"] = .string(url) }
     }
     logger?("updates", fields)
-    NotificationCenter.default.post(name: Self.changed, object: nil)
     return offer
   }
 
-  /// The Build page read the list itself, so the row and the banner name what it found too.
-  func remember(_ index: CockpitBuildIndex) {
-    store(index)
-    NotificationCenter.default.post(name: Self.changed, object: nil)
-  }
-
-  @discardableResult private func store(_ index: CockpitBuildIndex) -> CockpitBuild? {
-    defaults.set(now(), forKey: Self.confirmedKey)
-    guard let found = BugKitUpdates.offer(running: running, index: index), let data = try? JSONEncoder().encode(found)
-    else {
-      defaults.removeObject(forKey: Self.offerKey)
-      return nil
+  /// The page and automatic checks share the order in which reads started, even across windows.
+  func check(automatic: Bool = false) async -> Result<CockpitBuildIndex, BugKitUpdatesFailure>? {
+    Self.nextRequest = max(Self.nextRequest, stored?.order ?? 0) + 1
+    let order = Self.nextRequest
+    if automatic {
+      var current = cache
+      if current.source != stored?.source { current.order = order }
+      current.lastCheck = now()
+      save(current)
     }
-    defaults.set(data, forKey: Self.offerKey)
-    return found
+    let outcome = await BugKitUpdates.fetchIndex(cockpit: cockpit, running: running, load: load)
+    guard !Task.isCancelled, order >= (stored?.order ?? 0) else { return nil }
+    if case .success(let index) = outcome {
+      var current = cache
+      current.order = order
+      current.answer = Cache.Answer(
+        confirmed: now(), commit: running.commit, number: running.build,
+        offer: BugKitUpdates.offer(running: running, index: index))
+      save(current)
+      NotificationCenter.default.post(name: Self.changed, object: nil)
+    }
+    return outcome
   }
 
   /// Close the banner for this build only; a later build shows again.
@@ -299,7 +341,7 @@ public final class BugKitUpdateMonitor {
   func nextQuestion(openedAt: Date?) -> CockpitBuild? {
     guard !isWaiting, let openedAt, let build = offer, let sha = BugKitUpdates.commit(of: build), !wasAsked(sha)
     else { return nil }
-    guard let confirmed = defaults.object(forKey: Self.confirmedKey) as? Date,
+    guard let confirmed = cache.answer?.confirmed,
       (0..<interval).contains(now().timeIntervalSince(confirmed)),
       (0...BugKitUpdates.questionWindow).contains(now().timeIntervalSince(openedAt))
     else { return nil }

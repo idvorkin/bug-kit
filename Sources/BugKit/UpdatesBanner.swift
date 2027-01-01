@@ -168,7 +168,7 @@
             }
           }
         }
-        .task {
+        .task(id: monitor.source) {
           // No change of phase comes for a view that appears once the app is in front, as behind a loading screen.
           if scenePhase == .active { openedAt = BugKitOpening.shared.window(inFront: true) }
           await check(.launch)
@@ -200,6 +200,7 @@
     @MainActor private func check(_ trigger: BugKitUpdateTrigger) async {
       follow()
       await monitor.checkIfDue(trigger)
+      guard !Task.isCancelled else { return }
       follow()
       ask()
     }

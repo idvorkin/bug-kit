@@ -1089,7 +1089,9 @@ ContentView().bugKitUpdates(build)     // the banner; its What's new opens the s
 The page is titled "Build 412" and has, in order:
 1. This build's version and built date, whatever the Cockpit lists.
 2. "Build 415 is ready" with *Install*, the app's caution, what an install waits for and any install problem. With nothing
-   newer "You have the newest", and when that can't be told it says so; when the Cockpit can't be read the copyable error with Retry, and the rest of the page still shows.
+   newer it says "You have the newest", or "There is nothing newer to install" if a higher main build lacks a link
+   or commit. If it can't compare the builds it says so. When the Cockpit can't be read, the copyable error has Retry
+   and the rest of the page still shows.
 3. What's new: all that was added since this build, or with nothing newer this build's latest day. *Everything new this
    month* opens the full list.
 4. *Details*, closed: commit, repository, `rows`, the other builds the Cockpit keeps, and `licences`. The button of an
@@ -1097,13 +1099,16 @@ The page is titled "Build 412" and has, in order:
 
 The row and the page follow the **Newer** rule of [the automatic check](#the-automatic-check-a-banner-when-a-newer-build-is-served).
 The row checks the Cockpit when it appears, within the same 30 minutes, and what the page reads is what the row and the
-banner name from then on.
+banner name from then on. An earlier request that finishes after a later answer can't replace it. Changing the
+Cockpit address clears the page's result.
 
 - **The Cockpit** comes from the Info.plist key `BugKitCockpitURL` ([Updates](#updates) has the setup). Without it the page
   leaves out its second part. An app whose address is a runtime setting passes `cockpit:`; nil then shows the error.
 - **`whatsNew:`** is this build's own list, `whats-new.json` unless given. **`reports:`** are the device's own, so a change
   that fixed one says so. **`caution:`** is [the app's caution](#say-something-before-an-install); the banner says it too.
 - **Commit, repository and built date** come from the Info.plist keys under [About](#about--version-in-settings).
+  Without a date stamp, a clean build uses the Cockpit date for the same commit and number if listed. A build with
+  local changes and no stamp shows "Unknown".
 - `BugKitBuildView(build)` is the page alone, for an app that opens it from a button. Give it a `NavigationStack`.
 - `BugKitBuildLink` and `BugKitBuildView` are for iOS only, not Mac Catalyst. `BugKitBuildEntry` and `.bugKitUpdates(_:)`
   compile everywhere.
@@ -1166,7 +1171,9 @@ builds. It says "Up to date" when this build is listed and none is newer (the **
 [the automatic check](#the-automatic-check-a-banner-when-a-newer-build-is-served)), or "N newer builds are on the Cockpit" (kept builds: the Cockpit keeps one a day for a
 week, so not a count of commits) with an Install button for the newest build (its `itms-services://` link) and, for
 each newer build, the stories it added. A build the Cockpit doesn't list (a local build, or one older than the page keeps) sees every listed build;
-*Install the newest* then takes the newest build by that rule; with none newer there is no such button, and it says "You have the newest" when build numbers tell. The button of an older build says "Go back to N".
+*Install the newest* then takes the newest build by that rule; with none newer there is no such button.
+When build numbers decide, Updates uses the same wording as the Build page, even without a running commit.
+The button of an older build says "Go back to N".
 A listed build with no `sha` or no install link is never counted as newer; when this build names no commit, it says it can't compare and lists
 every build with Install. A failed read or an unreadable answer shows "Can't reach the Cockpit" as a copyable
 `BugProblem` (not filed automatically: offline is expected) with Retry. With no Cockpit address, the `cockpit:` form
@@ -1258,7 +1265,9 @@ hides that build (by commit) for good; a later build shows again.
   number (`scripts/stamp-build-number.sh`).
 - **Remembered** after the banner is closed: `BugKitUpdateMonitor.newest` still names the build until it is installed,
   and `BugKitUpdates.entryLine(running:newest:)` puts it in words, "Build 412 · 415 is ready", as
-  `BugKitBuildLink` does.
+  `BugKitBuildLink` does. The offer, its confirmation and the 30-minute interval belong to the Cockpit address
+  and bundle ID. An old or unreadable record counts as absent. The offer still needs the same running commit and
+  number, or a higher comparable build number.
 - **Logged** as `updates` events: `auto_check` with `trigger` (launch, foreground, background, entry for the Build row), `status`
   (`up_to_date`, `behind` and `behind: N`, `not_listed`, `cant_compare`, `no_builds`, `unreachable`) and `offer`;
   a failure carries `error: "Can't reach the Cockpit"`, `context`, `reason` and `url` (the copyable error Updates

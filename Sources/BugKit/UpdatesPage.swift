@@ -34,6 +34,25 @@ enum BugKitUpdatesPage {
     withAbout ? [.installProblem, .status, .about] : [.thisBuild, .installProblem, .status]
   }
 
+  static func upToDateTitle(running: BugKitRunningBuild, index: CockpitBuildIndex) -> String {
+    if let mine = BugKitUpdates.buildNumber(running.build),
+      BugKitUpdates.builds(for: running, in: index).contains(where: { build in
+        guard let number = BugKitUpdates.buildNumber(build.build), number > mine else { return false }
+        return build.installURL == nil || BugKitUpdates.commit(of: build) == nil
+      })
+    {
+      return "There is nothing newer to install"
+    }
+    return "You have the newest"
+  }
+
+  static func comparisonLine(running: BugKitRunningBuild, index: CockpitBuildIndex) -> String {
+    if BugKitUpdates.comparesByNumber(running, in: index) || newestToInstall(running: running, index: index) != nil {
+      return "This build names no commit. Updates compares build numbers."
+    }
+    return "This build names no commit, so Updates can't tell which builds are newer."
+  }
+
   /// Nil when none is newer: an older build is never called the newest.
   static func newestToInstall(running: BugKitRunningBuild, index: CockpitBuildIndex) -> CockpitBuild? {
     BugKitUpdates.newer(than: running, in: index).first
