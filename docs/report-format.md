@@ -53,8 +53,8 @@ gives up on copying, the pending entry keeps the missing paths in `not_copied` f
 - `since` is the active cutoff timestamp. A poll with sending disabled removes it.
 - `queue` maps each event ID to its plain-text `text`, the `queued` timestamp, the number of send attempts
   (`tries`) and the list of automatic `faults` reserved by that event.
-- `faults` maps app-scoped fault names to timestamps. `crashes` maps the bundle, device ID and reported
-  crash time to the timestamp when the listener first recorded that crash.
+- `faults` maps app-scoped fault names to the time the event was queued, then to the time the program accepted it.
+- `crashes` maps the bundle, device ID and reported crash time to the timestamp when the listener first recorded that crash.
 
 See [listener operations](ops/listener.md#tell-an-agent-about-each-new-report) for delivery and retry rules.
 

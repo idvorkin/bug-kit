@@ -12,8 +12,8 @@ copy its folder and session evidence to ~/tmp/agent/bugs/<app>/<device>/, file i
 to ~/tmp/agent/bugs/inbox.jsonl, send a Herdr notification and hand the report to `event_command`, if one is set.
 Every step is a JSON line in ~/tmp/agent/bugs/listener.log.
 
-The first time the listener meets an (app, device) pair it marks every report already there as seen without
-filing it: the apps' own `just file-bugs` filed those. --backfill files them instead.
+First contact sets separate baselines for reports and crashes. See docs/ops/listener.md for the tracker
+and event cutoff rules. Use --backfill to file existing reports and crashes on first contact.
 """
 
 from __future__ import annotations

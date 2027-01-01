@@ -143,8 +143,8 @@ Part of the [BugKit stories](README.md).
 
 - **Scenario:** First contact
 - **Given:** the listener has never seen this app on this device
-- **Then:** every report already there is marked seen without filing, unless `--backfill` was passed
-- **And:** for a GitHub-tracked app, a report with no issue yet is filed rather than marked seen
+- **Then:** the listener applies the [first-contact rules](../ops/listener.md#automatic-crash-discovery) for the tracker and event cutoff
+- **And:** `--backfill` includes older unfiled reports
 
 - **Scenario:** An agent runs `--once` while the always-on listener is polling
 - **Given:** the always-on listener is mid-poll, and an agent runs `bug-listener --once` (as `pull-reports.sh
@@ -259,7 +259,7 @@ Part of the [BugKit stories](README.md).
 
 #### Acceptance Criteria:
 - `doctor --json` checks setup and read access without filing or notifying.
-- `status --json` reports last completion/success, staleness, reachability and pending reasons without external calls.
+- `status --json` reports last completion/success, staleness, reachability, pending reasons and the count of waiting events without external calls.
 - Exit codes allow agents to distinguish healthy, unhealthy and unreadable state.
 - A dry run does not update seen-state, inbox or health timestamps.
 
@@ -659,7 +659,8 @@ scripts, **so that** a fix to pulling or watching reaches every app at once and 
 - **Issues:** bug-gk7k
 - **Status:** `empty_on_device` and `EVIDENCE_TRIES` in `listener/bug-listener`, verified on the host by
   `test_a_report_folder_that_is_empty_on_the_device_is_not_a_failed_copy` (with what `devicectl` answered for the two
-  reports) and the two tests after it.
+  reports), `test_failed_copies_count_separately_for_the_folder_and_log` and the sixth-attempt tests for filing
+  and completion.
 
 #### Acceptance Criteria:
 - A report that names no screenshot or file, and whose folder the device says is empty, is filed at the first poll.
