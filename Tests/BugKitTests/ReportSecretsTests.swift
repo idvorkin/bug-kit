@@ -78,11 +78,12 @@ import Testing
     #expect(kept == text.prefix(4_096))
   }
 
-  /// Bead bug-7zx6: one key lies across the cut; and keys all through the text, where the ones left out move whatever
-  /// the cut halved to inside the limit.
+  /// Bead bug-7zx6: one key lies across the cut; keys all through the text, where the ones left out move whatever the
+  /// cut halved to inside the limit; and one key so long that its end is never read.
   @Test(arguments: [
     repeated(prose, to: 4_085) + " \(awsKey) " + repeated(prose, to: 5_000),
     repeated("Key \(awsKey) then ", to: 20_000),
+    repeated(prose, to: 3_000) + " \(String(repeating: awsKey, count: 60))== " + repeated(prose, to: 5_000),
   ])
   func noPieceOfAKeyIsLeftWhereALongTextIsCut(text: String) {
     let kept = ReportSecrets.scrub(text, cutTo: 4_096)

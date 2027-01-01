@@ -39,8 +39,12 @@ enum ReportSecrets {
   static func scrub(_ text: String, cutTo limit: Int) -> String {
     let start = text.prefix(limit + margin)
     var result = leaveOutSecrets(of: String(start))
-    // A key halved at the end of `start` is not recognised, and longer keys left out before it move it inside `limit`.
-    if start.endIndex < text.endIndex { result.removeLast(min(margin, result.count)) }
+    // A key halved at the end of `start` is not recognised. It can reach inside `limit`: when keys left out before it
+    // move it there, or when it is itself longer than the margin.
+    if start.endIndex < text.endIndex {
+      let halved = result.reversed().prefix { $0.isASCII && ($0.isLetter || $0.isNumber) || $0 == "+" || $0 == "/" }
+      result.removeLast(min(max(margin, halved.count), result.count))
+    }
     return String(result.prefix(limit))
   }
 
