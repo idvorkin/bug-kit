@@ -975,6 +975,6 @@ Given a dismissed newest change, when the app constructs its retained `WhatsNewS
 - **Scenario:** Every app
 - **When:** `scripts/check-build-entry --all` runs
 - **Then:** each app is fetched and read on its main, not as its checkout stands. An app that can't be read counts as not
-  done, and a repository that uses BugKit but isn't listed is named.
+  done. A repository that uses BugKit but isn't listed gets a note, which doesn't make the command fail.
 - **And:** an app that shows no build at all can be a known exception, with its reason; an old or second entry there is
   still named.

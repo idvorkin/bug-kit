@@ -201,11 +201,16 @@ def test_all_reads_origins_main_and_finds_what_the_list_misses(tmp_path):
     assert "Sources/AudioDebugger/Mac/Debugger.swift:7: old BugKit name: BugKitAboutLink" in parts["audio-debugger"]
     assert "known exception: it shows no build at all" in parts["hand-control"]
     assert "not read: the app list names no repository" in parts["no-repository"]
-    assert "is not in" in parts["new-app"] and "part-only" not in parts
+    note = f"note: new-app uses BugKit and is not in {config}"
+    assert note in out and "part-only" not in out
     assert "3 of 5 apps" in out
 
     code, out = run("--all", "--repo", f"no-repository={gits / 'demo'}", BUG_KIT_CONFIG=str(config))
-    assert "4 of 5 apps" in out, out
+    assert code == 1 and "4 of 5 apps" in out, out
+
+    checkout(gits / "private-mic", {"Sources/AudioDebugger/Mac/Debugger.swift": MAC_APP})
+    code, out = run("--all", "--repo", f"no-repository={gits / 'demo'}", BUG_KIT_CONFIG=str(config))
+    assert code == 0 and "5 of 5 apps" in out and note in out, out
 
     checkout(gits / "hand-control", {"Sources/Settings.swift": "BugKitAboutLink()\n"})
     _, out = run("--all", BUG_KIT_CONFIG=str(config))

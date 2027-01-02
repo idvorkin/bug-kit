@@ -6,10 +6,11 @@
 
   check-build-entry [folder]                  the app checkout as it is on disk (default: this folder), for its own lint
   check-build-entry --all                     every app in ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG), each fetched
-                                              and read on origin's main; then the repositories beside them that use
-                                              BugKit and are not in that list
-  check-build-entry --all --repo NAME=FOLDER  reads that app from another checkout, as for one the list
-                                              names no repository for; repeat for more
+                                              and read on origin's main; then a note for each repository beside them
+                                              that uses BugKit and is not in that list
+  check-build-entry --all --repo NAME=FOLDER  reads that app from this checkout: for an app the list names no
+                                              repository for, such as Igor's Labels, which is read from its
+                                              label-printer checkout; repeat for more
 
 It names, with file and line:
   - an old BugKit name: a separate About, Updates or Restart to Update
@@ -24,7 +25,7 @@ read for old BugKit names only. A watch app keeps BugKitAboutLink and BugKitAbou
 whose title comes from a variable is not seen.
 
 Exit 0 when every app has one entry or is a known exception, 1 when something was named or an app could not be read, 2
-on bad arguments.
+on bad arguments. A note about a repository that is not in the list does not change it.
 """
 
 import argparse
@@ -373,11 +374,10 @@ def check_all(moved: dict[str, Path], parser: argparse.ArgumentParser) -> bool:
         else:
             commit, files = got
             good += report(name, f"{homes[name].name} main at {commit[:8]}", check(name, homes[name], files))
-    new = unlisted(listed | set(homes.values()))
-    for repo in new:
-        print(f"== {repo.name}: uses BugKit and is not in {config}")
+    for repo in unlisted(listed | set(homes.values())):
+        print(f"note: {repo.name} uses BugKit and is not in {config}")
     print(f"{good} of {len(names)} apps have one Build entry or are a known exception")
-    return good == len(names) and not new
+    return good == len(names)
 
 
 def main() -> int:
@@ -385,7 +385,8 @@ def main() -> int:
     parser.add_argument("folder", nargs="?", type=Path, help="the app checkout (default: this folder)")
     parser.add_argument("--all", action="store_true", help="every app in the app list, on origin's main")
     parser.add_argument("--repo", action="append", default=[], metavar="NAME=FOLDER",
-                        help="with --all: read this app from another checkout")
+                        help="with --all: read this app from this checkout, for an app the list names no repository "
+                             "for, such as Igor's Labels, which is read from its label-printer checkout")
     args = parser.parse_args()
     if args.all:
         if args.folder:
