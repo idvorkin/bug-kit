@@ -352,12 +352,12 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** the Cockpit lists this build's commit, and no build newer than this one by story 036's rule
 - **When:** I open Updates (from the app's settings, next to About)
 - **Then:** it says "Up to date", or "There is nothing newer to install" when a higher main build lacks a link or commit, with this build's version, build number and commit
-- **And:** it calls this build the newest on the Cockpit only when it is; otherwise (a newer one has no install link, or this commit is listed again under another number) it says the Cockpit has nothing newer to install than this build
+- **And:** it calls this build the newest on the Engine only when it is; otherwise (a newer one has no install link, or this commit is listed again under another number) it says the Engine has nothing newer to install than this build
 
 - **Scenario:** Behind
 - **Given:** the Cockpit lists N builds of this app newer than this one
 - **Then:**
-  - it says "N newer builds are on the Engine" (or "A newer build…"), noting that the Cockpit keeps one build a day for a week, so the count is of kept builds, not commits; and an Install button for the newest build;
+  - it says "N newer builds are on the Engine" (or "A newer build…"), noting that the Engine keeps one build a day for a week, so the count is of kept builds, not commits; and an Install button for the newest build;
   - each newer build is listed, newest first, with its version, build, commit and date, and the changes it added: the stories in its bundled What's new that are neither in this build's own What's new nor in the next older build on the list;
   - each newer build can be installed from its row.
 
@@ -416,7 +416,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** Only branch builds, or this is one (bug-0fb)
 - **Given:** the Cockpit lists builds of this app but none of main's, or this build is one it lists as a branch's
 - **When:** I open Updates
-- **Then:** it says the Cockpit has only branch builds of this app (not "no builds"), or that this is a branch build and Updates offers main's builds only (not "isn't on the Engine")
+- **Then:** it says the Engine has only branch builds of this app (not "no builds"), or that this is a branch build and Updates offers main's builds only (not "isn't on the Engine")
 
 - **Scenario:** No Cockpit, or it can't be read
 - **Given:** the app passes its Cockpit address to the Updates row itself and has none, or (with either form of the row) the read fails or returns something unreadable
