@@ -43,7 +43,7 @@ struct DemoMacApp: App {
   }
 }
 """
-MENU_BAR = "struct MenuBarMenu: View {\n  var body: some View { BugKitBuildMenuItem(updater) }\n}\n"
+MENU_BAR = "import BugKit\nstruct MenuBarMenu: View {\n  var body: some View { BugKitBuildMenuItem(updater) }\n}\n"
 GOOD = {"iOS/DemoApp.swift": PHONE_APP, "iOS/Settings.swift": PHONE_SETTINGS, "Mac/DemoMacApp.swift": MAC_APP,
         "Mac/MenuBar.swift": MENU_BAR, "Tests/DemoTests.swift": 'let title = Text("About")\n'}
 
@@ -90,16 +90,53 @@ def test_one_entry_per_platform_passes(tmp_path):
      "second Build entry: iPhone and iPad: the first is iOS/Settings.swift:5"),
     ("iOS/Settings.swift", "BugKitBuildLink(build)", "", 3, "no Build entry: iPhone and iPad"),
     ("Mac/DemoMacApp.swift", "replacing: .appInfo", "after: .appInfo", 7, "macOS's own About stays in the app menu"),
-    ("Mac/MenuBar.swift", "BugKitBuildMenuItem(updater)", "Button(t) { NSApp.orderFrontStandardAboutPanel(nil) }", 2,
+    ("Mac/MenuBar.swift", "BugKitBuildMenuItem(updater)", "Button(t) { NSApp.orderFrontStandardAboutPanel(nil) }", 3,
      "macOS's own About panel"),
-    ("Mac/MenuBar.swift", "BugKitBuildMenuItem(updater)", 'Button("Restart to Update…") { updater.pressMenu() }', 2,
+    ("Mac/MenuBar.swift", "BugKitBuildMenuItem(updater)", 'Button("Restart to Update…") { updater.pressMenu() }', 3,
      "old BugKit name: updater.pressMenu"),
+    ("Mac/MenuBar.swift", "BugKitBuildMenuItem(updater)", "Button(t) { macUpdater?.pressMenu() }", 3,
+     "old BugKit name: updater.pressMenu"),
+    ("iOS/Settings.swift", "BugKitBuildLink(build)", 'SettingsButtonRow(title: "Updates") {}', 5, "own item: Updates"),
+    ("iOS/Settings.swift", "BugKitBuildLink(build)", 'NavigationLink { Page() } label: { Text("About") }', 5,
+     "own item: About"),
+    ("iOS/Settings.swift", "BugKitBuildLink(build)", 'Button("Version \\(version)") { copy() }', 5,
+     "build row made by hand: Version"),
 ])
 def test_names_the_place(tmp_path, name, old, new, line, says):
     assert old in GOOD[name]
     code, out = run(checkout(tmp_path / "demo", {**GOOD, name: GOOD[name].replace(old, new, 1)}))
     where = "iOS/DemoApp.swift" if says.startswith("no Build") else name
     assert code == 1 and f"   {where}:{line}: {says}" in out, out
+
+
+@pytest.mark.parametrize("path, text", [
+    ("iOS/Settings.swift", 'Notification.Name("updates"); SecureField("GitHub", text: $t); Text("updates")'),
+    ("iOS/Settings.swift", 'Button("Build") { start() }; Picker("Branch", selection: $b) {}'),
+    ("iOS/Settings.swift", 'Section("About") {}; Section { Licences() } header: { Text("About") }'),
+    ("iOS/Settings.swift", "Text(row.menuTitle)"),  # the app's own type, in a file without BugKit
+    ("Demo Watch App/Settings.swift", "import BugKit\nBugKitAboutLink(); BugKitAboutView()"),
+])
+def test_leaves_alone(tmp_path, path, text):
+    code, out = run(checkout(tmp_path / "demo", {**GOOD, path: GOOD.get(path, "") + text + "\n"}))
+    assert code == 0 and "one Build entry" in out, out
+
+
+@pytest.mark.parametrize("text, says", [
+    ("@main @MainActor\nstruct Demo: App {}\n", "App.swift:1: no Build entry: iPhone and iPad"),
+    ("@main\nclass AppDelegate: UIResponder, UIApplicationDelegate {}\n", "App.swift:1: no Build entry: iPhone and iPad"),
+    ("@main\nfinal class AppDelegate: NSObject, NSApplicationDelegate {}\n", "App.swift:1: no Build entry: Mac"),
+    ("struct Settings: View {}\n", "no app entry point found"),
+    (None, "no Swift file found"),
+])
+def test_an_app_without_an_entry_fails(tmp_path, text, says):
+    code, out = run(checkout(tmp_path / "demo", {"App.swift": text} if text else {"README.md": "x"}))
+    assert code == 1 and f"   {says}" in out and ": one Build entry" not in out, out
+
+
+def test_the_old_audio_debugger_checkout_is_read_whole(tmp_path):
+    repo = checkout(tmp_path / "audio-debugger", {**GOOD, "Sources/Old.swift": "BugKitUpdatesLink()\n"})
+    code, out = run(repo)
+    assert code == 1 and "Sources/Old.swift:1: old BugKit name: BugKitUpdatesLink" in out, out
 
 
 def test_a_catalyst_app_needs_its_mac_entry_too(tmp_path):

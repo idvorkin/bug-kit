@@ -966,7 +966,11 @@ Given a dismissed newest change, when the app constructs its retained `WhatsNewS
 - **Scenario:** An app with something left over
 - **Given:** an old BugKit name, macOS's own About, a version, build or commit row, an About, Updates, What's new or GitHub
   item of its own, a second Build entry, or none
-- **Then:** each is named with its file and line, and the command exits 1. A comment or a test that mentions one is not named.
+- **Then:** each is named with its file and line, and the command exits 1. A comment that mentions one is not
+  named; tests and previews are read for old BugKit names only. A watch app keeps `BugKitAboutLink` and `BugKitAboutView`.
+
+- **Scenario:** An app in which no Swift file or no app entry point is found
+- **Then:** the command says so and exits 1.
 
 - **Scenario:** Every app
 - **When:** `scripts/check-build-entry --all` runs

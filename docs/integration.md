@@ -1120,7 +1120,8 @@ Host tests: `BuildEntryTests`.
 
 ## About / version in Settings
 
-**Deprecated:** `BugKitAboutLink` and `BugKitAboutView` go once every app has [one Build entry](app-checklist.md#one-build-entry).
+**Deprecated on iOS, Mac Catalyst and macOS:** `BugKitAboutLink` and `BugKitAboutView` go there once every app has
+[one Build entry](app-checklist.md#one-build-entry). watchOS has no Build entry, so it keeps both.
 The Info.plist keys below stay: the Build page reads them.
 
 Requires BugKit 0.3.3 or later (pin up to the next minor from 0.4.13, as in [CloudKit adoption](#each-apps-agent)). Place `BugKitAboutLink()`
@@ -1220,7 +1221,8 @@ reads only `BugKitCommit`. The app's extra rows follow in the supplied order. Wi
 
 With no usable `BugKitCockpitURL`, the settings-only link opens *About / version* with the supplied details.
 For a runtime address, pass the same `cockpit:` to both calls. A nil address keeps *About and updates* available
-with the connection error above About. Keep `BugKitAboutLink()` on macOS, watchOS and Mac Catalyst.
+with the connection error above About. On macOS and Mac Catalyst use
+[one Build entry](#mac-apps-that-update-themselves); watchOS keeps `BugKitAboutLink()`.
 
 ```swift
 BugKitUpdatesLink(logger: log.logger, about: BugKitAboutInfo(), extraRows: rows)

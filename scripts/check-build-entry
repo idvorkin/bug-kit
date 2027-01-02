@@ -17,9 +17,10 @@ It names, with file and line:
   - version, build or commit rows made by hand
   - an About, Updates, Restart to update, What's new or GitHub item of the app's own
   - a second Build entry on one platform (on the Mac, one in the app menu and one elsewhere are allowed), or none
+It also fails an app in which it finds no Swift file or no app entry point.
 
 BugKit's "Build N is ready" banner and the home screen's WhatsNewRow stay, so they are not named. Previews and tests are
-read for old BugKit names only. It reads text, not types: an item whose title comes from a variable is not seen.
+read for old BugKit names only. A watch app keeps BugKitAboutLink and BugKitAboutView. It reads text, not types: an item whose title comes from a variable is not seen.
 
 Exit 0 when every app has one entry or is a known exception, 1 when something was named or an app could not be read, 2 on
 bad arguments.
@@ -59,11 +60,14 @@ EXCEPTIONS = {"hand-control": "it shows no build at all: it has no About and no 
 TOKEN = re.compile(r'(?P<comment>/\*.*?\*/|//[^\n]*)|(?P<hash>#+)"(?:""(?:.*?)""|[^\n]*?)"(?P=hash)'
                    r'|"""(?:\\.|.)*?"""|"(?:\\.|[^"\\\n])*"', re.S)
 OLD = re.compile(r"\b(BugKitAboutLink|BugKitAboutView|BugKitUpdatesLink|BugKitUpdatesView|BugKitMacUpdateMenuItem)\b"
-                 r"|\.(bugKitUpdates)\s*\(\s*(?:\)|\w+\s*:)|\bupdater\.(menuTitle|pressMenu)\b")
+                 r"|\.(bugKitUpdates)\s*\(\s*(?:\)|\w+\s*:)")
+OLD_MEMBER = re.compile(r"(?<=[\w)\]?!])\.(menuTitle|pressMenu)\b")
+USES_UPDATER = re.compile(r"\bimport BugKit\b|\bBugKitMacUpdater\b")
+WATCH_KEEPS = ("BugKitAboutLink", "BugKitAboutView")
 ABOUT_PANEL = re.compile(r"\borderFrontStandardAboutPanel\b")
 STRING = r'"((?:\\.|[^"\\\n])*)"'
 # A view, a menu item or an app's own row whose title is a literal: Button("…"), SettingsRow(title: "…"), add("…").
-TITLED = re.compile(r"(?<!#)\b((?:[A-Z]\w*|add|keyed))\s*\(\s*(?:(?:title|titleKey)\s*:\s*)?" + STRING
+TITLED = re.compile(r"\b((?:[A-Z]\w*)?(?:Button|Row|Item|Link|Label)|Text|LabeledContent|add|keyed)\s*\(\s*(?:(?:title|titleKey)\s*:\s*)?" + STRING
                     + r"|\.(accessibilityLabel)\s*\(\s*(?:Text\s*\(\s*)?" + STRING)
 # Capitalized, as a title is: a list of keys says "restart to update" in lower case.
 RESTART = re.compile(r'"(Restart to [Uu]pdate(?:…|\.\.\.)?)"')
@@ -76,12 +80,15 @@ IOS_ENTRY = re.compile(r"\bBugKitBuild(?:Link|View)\s*\(")
 MAC_ENTRY = re.compile(r"\bBugKitBuildMenuItem\s*\(|\.buildMenuItem\s*\(")
 APP_MENU = re.compile(r"\bCommandGroup\s*\(\s*(replacing|after|before)\s*:\s*\.appInfo\s*\)")
 PREVIEW = re.compile(r"#Preview\b|\bstruct\s+\w+\s*:\s*PreviewProvider\b")
-SWIFTUI_APP = re.compile(r"@main\s+(?:\w+\s+)*struct\s+\w+\s*:[^{]*\bApp\b")
+MAIN = r"@main\s+(?:@?[\w.]+(?:\([^)]*\))?\s+)*"
+SWIFTUI_APP = re.compile(MAIN + r"struct\s+\w+\s*:[^{]*\bApp\b")
+DELEGATE_APP = re.compile(MAIN + r"class\s+\w+\s*:[^{]*\b(?:NS|UI)ApplicationDelegate\b")
 MAC_CODE = re.compile(r"\bimport (?:AppKit|Cocoa)\b|\bNSApplication|\bMenuBarExtra\b|\b[bB]ugKitMacUpdate")
 IOS_CODE = re.compile(r"\bimport UIKit\b|\bUIApplication|os\(iOS\)")
 TEST_PATH = re.compile(r"Tests?/|Tests?\.swift$")
 PREVIEW_PATH = re.compile(r"Previews?(?:/|\.swift$)")
-NOT_THE_APP = re.compile(r"(?:Watch|Widget|Lab|Tester|SelfTest|Extension)\w*/")
+WATCH_PATH = re.compile(r"Watch[^/]*/")
+NOT_THE_APP = re.compile(WATCH_PATH.pattern + r"|(?:Widget|Lab|Tester|SelfTest|Extension)\w*/")
 
 
 @dataclass(frozen=True)
@@ -131,12 +138,14 @@ def entry_points(sources: list[Source], catalyst: bool) -> dict[str, tuple[Sourc
         if source.test or NOT_THE_APP.search(source.path):
             continue
         app = SWIFTUI_APP.search(source.bare)
-        kit = None if app else re.search(r"\bNSApplication\.shared\b", source.bare)
-        if not app and not (kit and (source.path.endswith("main.swift") or "@main" in source.bare)):
+        kit = None if app else DELEGATE_APP.search(source.bare)
+        if not app and not kit and (source.path.endswith("main.swift") or "@main" in source.bare):
+            kit = re.search(r"\bNSApplication\.shared\b", source.bare)
+        if not app and not kit:
             continue
         folder = source.path.rpartition("/")[0]
         size = sum(other.path.startswith(folder) for other in sources)
-        mac = bool(kit or MAC_CODE.search(source.bare))
+        mac = bool(MAC_CODE.search(source.bare))
         platforms = {"Mac"} if mac else {"iPhone and iPad"} | ({"Mac"} if catalyst else set())
         if mac and IOS_CODE.search(source.bare):
             platforms.add("iPhone and iPad")
@@ -156,7 +165,11 @@ def find(files: dict[str, str], catalyst: bool) -> list[Finding]:
             found.append(Finding(source.path, source.line(at), rule, what))
 
         for m in OLD.finditer(source.bare):
-            add(m.start(), "old BugKit name", m[1] or m[2] and ".bugKitUpdates without a Build entry" or f"updater.{m[3]}")
+            if not (m[1] in WATCH_KEEPS and WATCH_PATH.search(source.path)):
+                add(m.start(), "old BugKit name", m[1] or ".bugKitUpdates without a Build entry")
+        if USES_UPDATER.search(source.bare):
+            for m in OLD_MEMBER.finditer(source.bare):
+                add(m.start(), "old BugKit name", f"updater.{m[1]}")
         for m in ABOUT_PANEL.finditer(source.shown):
             add(m.start(), "macOS's own About panel", m[0])
         for m in RESTART.finditer(source.shown):
@@ -164,11 +177,12 @@ def find(files: dict[str, str], catalyst: bool) -> list[Finding]:
         for m in TITLED.finditer(source.shown):
             maker, title = m[1] or m[3], m[2] if m[1] else m[4]
             words = title.replace("’", "'").rstrip("….").strip().lower()
-            if maker.startswith("BugKit"):
+            header = source.shown[:m.start()].rstrip().removesuffix("{").rstrip().endswith("header:")
+            if maker.startswith("BugKit") or header or not title.strip()[:1].isupper():
                 continue
             if OWN_ITEM.fullmatch(words) or maker == "NSMenuItem" and words.startswith("about "):
                 add(m.start(), "own item", title)
-            elif BUILD_ROW.fullmatch(words) and maker != "Section":
+            elif BUILD_ROW.fullmatch(words) and not (maker.endswith("Button") and "\\(" not in title):
                 add(m.start(), "build row made by hand", title)
         for m in BUILD_VALUE.finditer(source.shown):
             add(m.start(), "build row made by hand", m[1])
@@ -185,7 +199,11 @@ def find(files: dict[str, str], catalyst: bool) -> list[Finding]:
         for source, at in where[1:]:
             first = f"{where[0][0].path}:{where[0][0].line(where[0][1])}"
             found.append(Finding(source.path, source.line(at), "second Build entry", f"{place}: the first is {first}"))
-    for platform, (source, at, swiftui) in sorted(entry_points(sources, catalyst).items()):
+    apps = entry_points(sources, catalyst)
+    if not apps:
+        found.append(Finding("", 0, "no app entry point found" if sources else "no Swift file found",
+                             "can't tell whether it has one Build entry"))
+    for platform, (source, at, swiftui) in sorted(apps.items()):
         line = source.line(at)
         if platform == "Mac" and swiftui and not any(how == "replacing" for how, _, _ in menus):
             path, at_line = (menus[0][1].path, menus[0][1].line(menus[0][2])) if menus else (source.path, line)
@@ -249,8 +267,10 @@ def from_commit(repo: Path, commit: str) -> dict[str, str]:
     return files
 
 
-def check(app: str, files: dict[str, str]) -> list[Finding]:
-    look = LOOKS.get(app, Look(""))
+def check(app: str, repo: Path, files: dict[str, str]) -> list[Finding]:
+    look = LOOKS.get(app)
+    if not look or look.folder != repo_name(repo):
+        look = Look("")
     swift = {n: t for n, t in files.items() if n.endswith(".swift") and not n.endswith("Package.swift")
              and (not look.only or n.startswith(look.only)) and not n.startswith(look.skip or ("\0",))}
     catalyst = any(re.search(r"SUPPORTS_MACCATALYST['\"]?\s*[:=]\s*['\"]?YES", t) for n, t in files.items()
@@ -264,7 +284,7 @@ def report(app: str, where: str, found: list[Finding]) -> bool:
     absent = [f for f in found if f.absent]
     if reason and absent:
         found = [f for f in found if not f.absent]
-    lines = [f"   {f.path}:{f.line}: {f.rule}: {f.what}" for f in found]
+    lines = ["   " + (f"{f.path}:{f.line}: " if f.path else "") + f"{f.rule}: {f.what}" for f in found]
     if reason and absent:
         lines.append(f"   known exception: {reason}")
     state = f"{len(found)} to fix" if found else "known exception" if reason and absent else "one Build entry"
@@ -284,6 +304,11 @@ def remote(repo: Path) -> str:
         return git(repo, "remote", "get-url", "origin").strip().removesuffix(".git").rstrip("/")
     except subprocess.CalledProcessError:
         return str(repo.resolve())
+
+
+def repo_name(repo: Path) -> str:
+    """The repository's name, also in a worktree, whose folder has another one."""
+    return remote(repo).rpartition("/")[2]
 
 
 def uses_bugkit(repo: Path) -> bool:
@@ -339,7 +364,7 @@ def check_all(moved: dict[str, Path], parser: argparse.ArgumentParser) -> bool:
             print(f"== {name}: not read: {got}")
         else:
             commit, files = got
-            good += report(name, f"{homes[name].name} main at {commit[:8]}", check(name, files))
+            good += report(name, f"{homes[name].name} main at {commit[:8]}", check(name, homes[name], files))
     new = unlisted(listed | set(homes.values()))
     for repo in new:
         print(f"== {repo.name}: uses BugKit and is not in {config}")
@@ -367,11 +392,10 @@ def main() -> int:
         repo = Path(git(args.folder or Path("."), "rev-parse", "--show-toplevel").strip())
     except subprocess.CalledProcessError:
         parser.error(f"not a git checkout: {args.folder or Path('.').resolve()}")
-    # The repository's name, also in a worktree, whose folder has another one.
-    name = remote(repo).rpartition("/")[2]
+    name = repo_name(repo)
     files = from_disk(repo)
     apps = [app for app, look in LOOKS.items() if look.folder == name] or [name]
-    return 0 if all([report(app, str(repo), check(app, files)) for app in apps]) else 1
+    return 0 if all([report(app, str(repo), check(app, repo, files)) for app in apps]) else 1
 
 
 if __name__ == "__main__":
