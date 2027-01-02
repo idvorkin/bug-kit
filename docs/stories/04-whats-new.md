@@ -340,6 +340,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
   - About merged into the page, opt-in: `BugKitUpdatesPage` (its title, order and row) verified on the host by `UpdatesWithAboutTests`; the page and its row looked at in the simulator (behind, offline, with and without About), the banner by typecheck.
   - The facts for one Build entry per app: one rule for which build is newer, the newest build remembered after the banner is closed, the entry's words, and the built date. Host: `UpdateMonitorTests` (`closingTheBannerKeepsTheRowSaying415IsReady`, `rowBannerAndPageNameTheSameBuild`), `BugKitAboutTests`, `test_release_scripts.py`.
   - One Build entry on iPhone and iPad: `BugKitBuildEntry`, `BugKitBuildLink`, `BugKitBuildView` and `.bugKitUpdates(_:)`. Order, folding and words on the host: `BuildEntryTests`. On a simulator (iPhone, 2027-01-01) with a sample app: a newer build waiting, the newest installed, ahead of the Cockpit, offline, busy with a caution, a refused install and the largest text size; the newest build's Install is found by its identifier on both pages. Still to do: a device check once an app adopts it.
+  - Updates and the Build page say Engine where they said Cockpit; the log keeps Cockpit, and a reason taken from it is shown with Engine. Host: `UpdatesTests` (`noCockpitOrAFailedReadIsCantReachNeverACrash`), `UpdateMonitorTests` (`upToDateNamesTheNewestBuildOnlyWhenItIsThisOne`, `aFailedCheckCountsAndKeepsTheRememberedOffer`).
 
 #### Use Case:
 - **As someone** who installs my own apps' builds over the air from the Cockpit
@@ -351,12 +352,12 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Given:** the Cockpit lists this build's commit, and no build newer than this one by story 036's rule
 - **When:** I open Updates (from the app's settings, next to About)
 - **Then:** it says "Up to date", or "There is nothing newer to install" when a higher main build lacks a link or commit, with this build's version, build number and commit
-- **And:** it calls this build the newest on the Cockpit only when it is; otherwise (a newer one has no install link, or this commit is listed again under another number) it says the Cockpit has nothing newer to install than this build
+- **And:** it calls this build the newest on the Engine only when it is; otherwise (a newer one has no install link, or this commit is listed again under another number) it says the Engine has nothing newer to install than this build
 
 - **Scenario:** Behind
 - **Given:** the Cockpit lists N builds of this app newer than this one
 - **Then:**
-  - it says "N newer builds are on the Cockpit" (or "A newer build…"), noting that the Cockpit keeps one build a day for a week, so the count is of kept builds, not commits; and an Install button for the newest build;
+  - it says "N newer builds are on the Engine" (or "A newer build…"), noting that the Engine keeps one build a day for a week, so the count is of kept builds, not commits; and an Install button for the newest build;
   - each newer build is listed, newest first, with its version, build, commit and date, and the changes it added: the stories in its bundled What's new that are neither in this build's own What's new nor in the next older build on the list;
   - each newer build can be installed from its row.
 
@@ -375,7 +376,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **When:** I open its settings
 - **Then:**
   - the Updates row is there and checks that Cockpit, for this app's own bundle id, with no other code in the app;
-  - an app without the setting (absent, blank, an unexpanded build setting, or not an http/https address) shows no Updates row at all, rather than a row that can only say "Can't reach the Cockpit"
+  - an app without the setting (absent, blank, an unexpanded build setting, or not an http/https address) shows no Updates row at all, rather than a row that can only say "Can't reach the Engine"
 
 - **Scenario:** One page for About and Updates
 - **Given:** an app that gives its Updates row and its banner its About
@@ -415,11 +416,11 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** Only branch builds, or this is one (bug-0fb)
 - **Given:** the Cockpit lists builds of this app but none of main's, or this build is one it lists as a branch's
 - **When:** I open Updates
-- **Then:** it says the Cockpit has only branch builds of this app (not "no builds"), or that this is a branch build and Updates offers main's builds only (not "isn't on the Cockpit")
+- **Then:** it says the Engine has only branch builds of this app (not "no builds"), or that this is a branch build and Updates offers main's builds only (not "isn't on the Engine")
 
 - **Scenario:** No Cockpit, or it can't be read
 - **Given:** the app passes its Cockpit address to the Updates row itself and has none, or (with either form of the row) the read fails or returns something unreadable
-- **Then:** it says "Can't reach the Cockpit" with a copyable error (the address, the reason), never a wall of errors, and Retry tries again; nothing is filed automatically, since being offline is expected
+- **Then:** it says "Can't reach the Engine" with a copyable error (the address, the reason), never a wall of errors, and Retry tries again; nothing is filed automatically, since being offline is expected
 
 - **Scenario:** A build with local changes
 - **Given:** this build's commit ends in -dirty, or the Cockpit lists a build as `dirty: true` (it strips the "-dirty" from `sha`)

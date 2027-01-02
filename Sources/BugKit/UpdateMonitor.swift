@@ -62,7 +62,7 @@ extension BugKitUpdates {
   }
 
   /// This build is one the Cockpit lists as a branch's (bug-0fb), so Updates names it a branch build rather than
-  /// "not on the Cockpit".
+  /// "not on the Engine".
   public static func isBranchBuild(running: BugKitRunningBuild, index: CockpitBuildIndex) -> Bool {
     index.builds.contains { build in
       build.bundleID == running.bundleID && !build.isMain && sameCommit(commit(of: build), running.commit)
@@ -292,10 +292,11 @@ public final class BugKitUpdateMonitor {
         fields["dismissed"] = .bool(isDismissed(found))
       }
     case .failure(let failure):
-      // The copyable error Updates shows, in the session log: a background check never shows one on screen.
+      // The error Updates shows, in the session log: a background check never shows one on screen. The log keeps the
+      // name Cockpit.
       let problem = failure.problem(build: running.buildLine)
       fields["status"] = .string("unreachable")
-      fields["error"] = .string(problem.message)
+      fields["error"] = .string("Can't reach the Cockpit")
       fields["context"] = .string(problem.context)
       fields["reason"] = .string(failure.reason)
       if let url = failure.url { fields["url"] = .string(url) }

@@ -1176,14 +1176,14 @@ Story 035 (#151). By default, `BugKitUpdatesLink` opens `BugKitUpdatesView` (iOS
 alongside `BugKitAboutLink()`. Updates compares this build against the Cockpit's over-the-air
 builds. It says "Up to date" when this build is listed and none is newer, or "There is nothing newer to install"
 when a higher main build lacks a link or commit (the **Newer** rule under
-[the automatic check](#the-automatic-check-a-banner-when-a-newer-build-is-served)), or "N newer builds are on the Cockpit" (kept builds: the Cockpit keeps one a day for a
+[the automatic check](#the-automatic-check-a-banner-when-a-newer-build-is-served)), or "N newer builds are on the Engine" (kept builds: the Cockpit keeps one a day for a
 week, so not a count of commits) with an Install button for the newest build (its `itms-services://` link) and, for
 each newer build, the stories it added. A build the Cockpit doesn't list (a local build, or one older than the page keeps) sees every listed build;
 *Install the newest* then takes the newest build by that rule; with none newer there is no such button.
 When build numbers decide, Updates uses the same wording as the Build page, even without a running commit.
 The button of an older build says "Go back to N".
 A listed build with no `sha` or no install link is never counted as newer. When this build names no commit,
-Updates lists every build, with Install where available, and says it can't compare only when build numbers can't decide. A failed read or an unreadable answer shows "Can't reach the Cockpit" as a copyable
+Updates lists every build, with Install where available, and says it can't compare only when build numbers can't decide. A failed read or an unreadable answer shows "Can't reach the Engine" as a copyable
 `BugProblem` (not filed automatically: offline is expected) with Retry. With no Cockpit address, the `cockpit:` form
 shows that same error. The settings-only form hides Updates.
 
@@ -1283,7 +1283,7 @@ hides that build (by commit) for good; a later build shows again.
 - **Logged** as `updates` events: `auto_check` with `trigger` (launch, foreground, background, entry for the Build row), `status`
   (`up_to_date`, `behind` and `behind: N`, `not_listed`, `cant_compare`, `no_builds`, `unreachable`) and `offer`;
   a failure carries `error: "Can't reach the Cockpit"`, `context`, `reason` and `url` (the copyable error Updates
-  shows when opened), and puts nothing on screen. `show_update`, `open_whats_new`, `install_update` and
+  shows when opened, there with the name Engine), and puts nothing on screen. `show_update`, `open_whats_new`, `install_update` and
   `dismiss_update` follow the banner.
 - **Install, judged** (bug-cz4): each tap of Install (on the banner or in Updates) opens the link through SwiftUI's
   `openURL` with its result and logs `install_open` (`url`, `accepted`) as soon as iOS answers, then
@@ -1529,10 +1529,10 @@ let pairing = CockpitPairing(
   devices: KeychainCockpitDeviceStore(accessGroup: group),
   keys: KeychainCockpitKeyStore())  // nil group: the app's own, the first in its entitlement
 
-// "Pair with the Cockpit". `cockpit` is nil when another app already shared the address.
+// "Pair with the Engine". `cockpit` is nil when another app already shared the address.
 do {
   let key = try await pairing.pair(cockpit: cockpitURL) { code in
-    status = .waiting(code: code)  // "Waiting for you to approve on the Cockpit… code 4F2K"
+    status = .waiting(code: code)  // "Waiting for you to approve on the Engine… code 4F2K"
   }
   // Send `key.key` to the services in `key.services`.
 } catch let error as CockpitPairingError {
@@ -1543,7 +1543,7 @@ do {
 if pairing.keyRefused() { startPairing() }
 ```
 
-`pairing.status()` says what to show: not paired, paired, or *Your Cockpit pairing expired, approve again?* once a
+`pairing.status()` says what to show: not paired, paired, or *Your Engine pairing expired, approve again?* once a
 service refused the key or its 90 days have passed. `forget()` drops this app's key only. Rename the device for every
 app with `KeychainCockpitDeviceStore(accessGroup:).rename(to:)`. The first app to pair names the device after its
 hardware model and the first four characters of its id (`iPhone18,1 7F3A`). The request sends `app`, `app_label`,

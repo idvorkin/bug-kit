@@ -165,7 +165,9 @@ private let index = CockpitBuildIndex(builds: [
   let running = BugKitRunningBuild(bundleID: bundle, commit: "aaaa1111")
   let none = await BugKitUpdates.check(cockpit: nil, running: running) { _ in Data() }
   guard case .failure(let noAddress) = none else { Issue.record("expected failure"); return }
-  #expect(noAddress.problem(build: "b").message == "Can't reach the Cockpit")
+  #expect(noAddress.problem(build: "b").message == "Can't reach the Engine")
+  #expect(noAddress.reason == "This app has no Cockpit address.", "the log's own words")
+  #expect(noAddress.problem(build: "b").extra["reason"] == .string("This app has no Engine address."))
   #expect(noAddress.problem(build: "b").autoFile == false)
 
   let cockpit = URL(string: "https://cockpit.example")!

@@ -199,11 +199,11 @@ public enum CockpitStop: Equatable, Sendable {
   /// The words an app shows.
   public var message: String {
     switch self {
-    case .offline: return "Can't reach the Cockpit. It will be sent when the Cockpit is back."
-    case .needsPairing: return "The Cockpit no longer accepts this app's key. Pair it again; waiting sends are kept."
-    case .busy: return "The Cockpit is busy. Waiting sends go out shortly."
-    case .notTaken(let status, _): return "The Cockpit didn't take this (HTTP \(status)). It will try again later."
-    case .notHTTPS: return "The Cockpit's address must start with https://. Check it; waiting sends are kept."
+    case .offline: return "Can't reach the Engine. It will be sent when the Engine is back."
+    case .needsPairing: return "The Engine no longer accepts this app's key. Pair it again; waiting sends are kept."
+    case .busy: return "The Engine is busy. Waiting sends go out shortly."
+    case .notTaken(let status, _): return "The Engine didn't take this (HTTP \(status)). It will try again later."
+    case .notHTTPS: return "The Engine's address must start with https://. Check it; waiting sends are kept."
     case .outboxUnavailable: return "This device couldn't read or save the waiting sends. It will try again later."
     }
   }

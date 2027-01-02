@@ -214,24 +214,24 @@ public enum CockpitPairingError: Error, Equatable, Sendable {
 
   public var message: String {
     switch self {
-    case .denied: return "The pairing was denied on the Cockpit. Tap Pair to ask again."
+    case .denied: return "The pairing was denied on the Engine. Tap Pair to ask again."
     case .expired:
       return
         "The pairing request ran out. If you approved it, this app didn't get the key in time. Tap Pair to ask again."
     case .unknown:
       return
-        "The Cockpit no longer has this pairing request: it ran out, or its key was already handed over. Tap Pair to start again."
+        "The Engine no longer has this pairing request: it ran out, or its key was already handed over. Tap Pair to start again."
     case .tooMany: return "Too many pairing requests are open. Answer them or wait a few minutes, then try again."
-    case .inboxDown: return "The Cockpit could not put the approve card in your Inbox. Try again in a minute."
-    case .badRequest(let detail): return "The Cockpit refused the pairing request: \(detail)"
-    case .unreachable: return "Could not reach the Cockpit. Check that Tailscale is on, then try again."
-    case .malformed: return "The Cockpit's answer made no sense. Try pairing again."
-    case .refused(let status): return "The Cockpit answered \(status). Try pairing again."
+    case .inboxDown: return "The Engine could not put the approve card in your Inbox. Try again in a minute."
+    case .badRequest(let detail): return "The Engine refused the pairing request: \(BugKitEngineName.shown(detail))"
+    case .unreachable: return "Could not reach the Engine. Check that Tailscale is on, then try again."
+    case .malformed: return "The Engine's answer made no sense. Try pairing again."
+    case .refused(let status): return "The Engine answered \(status). Try pairing again."
     case .noCockpit:
-      return "This app doesn't know the Cockpit's address yet. Pair another of your apps first, or enter it."
-    case .notHTTPS: return "The Cockpit's address must start with https://. Check it, then try again."
+      return "This app doesn't know the Engine's address yet. Pair another of your apps first, or enter it."
+    case .notHTTPS: return "The Engine's address must start with https://. Check it, then try again."
     case .notSaved(let detail):
-      return "The Cockpit approved, but this device couldn't keep the key (\(detail)). Pair again."
+      return "The Engine approved, but this device couldn't keep the key (\(detail)). Pair again."
     }
   }
 
@@ -358,10 +358,10 @@ public enum CockpitPairingStatus: Equatable, Sendable {
 
   public var message: String {
     switch self {
-    case .unpaired: return "Not paired with the Cockpit."
-    case .waiting(let code): return "Waiting for you to approve on the Cockpit… code \(code)"
+    case .unpaired: return "Not paired with the Engine."
+    case .waiting(let code): return "Waiting for you to approve on the Engine… code \(code)"
     case .paired: return "Paired"
-    case .lapsed: return "Your Cockpit pairing expired, approve again?"
+    case .lapsed: return "Your Engine pairing expired, approve again?"
     }
   }
 }

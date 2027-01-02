@@ -23,9 +23,9 @@ enum BugKitUpdatesPage {
       if let listing, listing.versionAndBuild == thisBuild,
         BugKitUpdates.builds(for: running, in: index).first == listing
       {
-        return "The newest build on the Cockpit, \(listing.versionAndBuild), is this one."
+        return "The newest build on the Engine, \(listing.versionAndBuild), is this one."
       }
-      return "The Cockpit has nothing newer to install than \(thisBuild)."
+      return "The Engine has nothing newer to install than \(thisBuild)."
     }
   #endif
 

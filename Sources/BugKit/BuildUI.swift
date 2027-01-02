@@ -194,7 +194,7 @@
       switch page.status {
       case .checking:
         HStack {
-          ProgressView(); Text("Checking the Cockpit…")
+          ProgressView(); Text("Checking the Engine…")
         }
       case .ready(let build):
         buttonRow {
@@ -217,10 +217,10 @@
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("bugkit-updates-up-to-date")
       case .branchBuild: Text("This is a branch build. Only main's builds are offered here.")
-      case .cantTell: Text("This build can't be compared with the Cockpit's builds. They are under Details.")
+      case .cantTell: Text("This build can't be compared with the Engine's builds. They are under Details.")
       case .noBuilds(onlyBranches: true):
-        Text("The Cockpit has only branch builds of this app. Only main's builds are offered here.")
-      case .noBuilds(onlyBranches: false): Text("The Cockpit has no builds of this app.")
+        Text("The Engine has only branch builds of this app. Only main's builds are offered here.")
+      case .noBuilds(onlyBranches: false): Text("The Engine has no builds of this app.")
       case .unreachable(let failure):
         BugProblemView(problem: failure.problem(build: entry.running.buildLine), logger: entry.logger)
         Button("Retry") { Task { await refresh() } }.accessibilityIdentifier("bugkit-build-retry")

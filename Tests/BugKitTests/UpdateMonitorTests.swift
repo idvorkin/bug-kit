@@ -503,12 +503,12 @@ private func pageNewest(_ running: BugKitRunningBuild, _ builds: [CockpitBuild])
     let noLink = listed("app-ffff6666", sha: "ffff6666", number: "130", at: "2026-12-09T00:00:00Z", install: false)
     let noCommit = listed("app-nocommit", sha: nil, number: "130", at: "2026-12-09T00:00:00Z")
     let relisted = listed("app-aaaa1111-again", sha: "aaaa1111", number: "120", at: "2026-12-09T00:00:00Z")
-    #expect(line([old]) == "The newest build on the Cockpit, 1.0 (100), is this one.")
-    #expect(line([old, noLink]) == "The Cockpit has nothing newer to install than 1.0 (100).")
-    #expect(line([old, noCommit]) == "The Cockpit has nothing newer to install than 1.0 (100).")
-    #expect(line([relisted]) == "The Cockpit has nothing newer to install than 1.0 (100).")
-    #expect(line([old, relisted]) == "The Cockpit has nothing newer to install than 1.0 (100).")
-    #expect(line([old, mid], number: "115") == "The Cockpit has nothing newer to install than 1.0 (115).")
+    #expect(line([old]) == "The newest build on the Engine, 1.0 (100), is this one.")
+    #expect(line([old, noLink]) == "The Engine has nothing newer to install than 1.0 (100).")
+    #expect(line([old, noCommit]) == "The Engine has nothing newer to install than 1.0 (100).")
+    #expect(line([relisted]) == "The Engine has nothing newer to install than 1.0 (100).")
+    #expect(line([old, relisted]) == "The Engine has nothing newer to install than 1.0 (100).")
+    #expect(line([old, mid], number: "115") == "The Engine has nothing newer to install than 1.0 (115).")
   }
 #endif
 

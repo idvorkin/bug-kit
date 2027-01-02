@@ -39,4 +39,7 @@ The rungs are described in [../ops/test-ladder.md](../ops/test-ladder.md):
 | [10-camera.md](10-camera.md) | 080–081: one camera feed for the Mac apps, set the way each needs; a clip in place of the camera |
 | [11-private-browsing.md](11-private-browsing.md) | 090: one answer to "is this browser window private?" for the Mac apps |
 
+The Engine was called the Cockpit until January 2027. What people read on screen says Engine; addresses, code, log lines
+and most of these docs still say Cockpit.
+
 The persona is the same in all three apps: one person who uses the app every day on a phone, an iPad or a Mac, and the agents that fix what that person reports.

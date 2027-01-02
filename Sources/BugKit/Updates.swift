@@ -324,7 +324,7 @@ public enum BugKitUpdates {
   }
 }
 
-/// Why Updates couldn't read the Cockpit: shown as "Can't reach the Cockpit" with a copyable `BugProblem`.
+/// Why Updates couldn't read the Cockpit: shown as "Can't reach the Engine" with a copyable `BugProblem`.
 public struct BugKitUpdatesFailure: Error, Equatable, Sendable {
   public var reason: String
   public var url: String?
@@ -332,9 +332,9 @@ public struct BugKitUpdatesFailure: Error, Equatable, Sendable {
   public init(reason: String, url: String?) { self.reason = reason; self.url = url }
 
   public func problem(build: String) -> BugProblem {
-    var extra: [String: JSONValue] = ["reason": .string(reason)]
+    var extra: [String: JSONValue] = ["reason": .string(BugKitEngineName.shown(reason))]
     if let url { extra["url"] = .string(url) }
     return BugProblem(
-      message: "Can't reach the Cockpit", context: "BugKitUpdates.check", build: build, extra: extra, autoFile: false)
+      message: "Can't reach the Engine", context: "BugKitUpdates.check", build: build, extra: extra, autoFile: false)
   }
 }
