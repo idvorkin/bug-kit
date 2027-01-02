@@ -23,7 +23,10 @@ public enum BugKitMacUpdate {
 
     /// Nil when it names neither a number nor a commit: nothing is known, so nothing is offered.
     public init?(info: [String: Any], untested: Bool = false) {
-      let read = BugKitRunningBuild(infoDictionary: info)
+      self.init(BugKitRunningBuild(infoDictionary: info), untested: untested)
+    }
+
+    init?(_ read: BugKitRunningBuild, untested: Bool = false) {
       let number = BugKitUpdates.buildNumber(read.build)
       if number == nil, read.commit == nil { return nil }
       self.init(
@@ -72,7 +75,8 @@ public enum BugKitMacUpdate {
     case .newer: return Words(title: "\(label) is ready", button: "Restart to update", menu: "Restart to Update…")
     case .older:
       return Words(
-        title: "\(label)\(after) an older one, is in place", button: "Restart",
+        title: "\(label)\(after) an older one, is in place",
+        button: "Go back to \(inPlace.label.dropFirst("Build ".count))",
         menu: "Restart into \(inPlace.label)…")
     case .other:
       return Words(
@@ -84,6 +88,20 @@ public enum BugKitMacUpdate {
   public static func banner(running: Build, inPlace: Build?, closed: String?) -> Words? {
     guard let inPlace, inPlace.key != closed else { return nil }
     return words(running: running, inPlace: inPlace)
+  }
+
+  static func newer(running: Build?, inPlace: Build?) -> Build? {
+    guard let running, let inPlace, compare(running: running, inPlace: inPlace) == .newer else { return nil }
+    return inPlace
+  }
+
+  /// The words of the app's Build entry: "Build 412", or "Build 412 · 415 is ready" while a newer build is in place.
+  static func entry(running: BugKitRunningBuild, inPlace: Build?) -> String {
+    let own = BugKitUpdates.entryLine(running: running, newest: nil)
+    guard let current = Build(running), let ready = newer(running: current, inPlace: inPlace),
+      let words = words(running: current, inPlace: ready)
+    else { return own }
+    return "\(own) · \(words.title.dropFirst("Build ".count))"
   }
 
   /// What a test launch may do with its own bundle, wherever that is.
@@ -134,6 +152,30 @@ public enum BugKitMacUpdate {
     /// No window, in the Dock, full screen, on another desktop, more than one window, or not known: a restart can't
     /// bring it back as it was.
     case unreturnable
+  }
+
+  /// One of the app's windows, as far as a restart goes.
+  struct Window {
+    var isShown = true
+    var hasTitle = true
+    var inDock = false
+    /// Full screen or on another desktop.
+    var isAway = false
+    /// The Build window (story 105) has nothing to lose, so a restart goes on as if it weren't there.
+    var isBuild = false
+  }
+
+  /// Whether an app that is `seen` hidden, behind or in front comes back that way. `scenes`: how many windows a Catalyst
+  /// app has, its Build window aside.
+  static func place(_ seen: Place, windows: [Window], scenes: Int? = nil, menuBarApp: Bool = false) -> Place {
+    let windows = windows.filter { !$0.isBuild }
+    guard !windows.contains(where: \.inDock) else { return .unreturnable }
+    guard (scenes ?? windows.count { seen == .hidden ? $0.hasTitle : $0.isShown }) <= 1 else { return .unreturnable }
+    if seen == .hidden { return seen }
+    let shown = windows.filter(\.isShown)
+    // A menu bar app has no window most of the time.
+    guard !shown.isEmpty else { return menuBarApp ? seen : .unreturnable }
+    return shown.contains(where: \.isAway) ? .unreturnable : seen
   }
 
   /// What the app knows of itself at one moment.

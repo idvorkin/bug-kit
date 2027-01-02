@@ -34,8 +34,10 @@ enum BugKitUpdatesPage {
     withAbout ? [.installProblem, .status, .about] : [.thisBuild, .installProblem, .status]
   }
 
+  static let newestTitle = "You have the newest"
+
   static func upToDateTitle(
-    running: BugKitRunningBuild, index: CockpitBuildIndex, ordinary: String = "You have the newest"
+    running: BugKitRunningBuild, index: CockpitBuildIndex, ordinary: String = newestTitle
   ) -> String {
     if let mine = BugKitUpdates.buildNumber(running.build),
       BugKitUpdates.builds(for: running, in: index).contains(where: { build in

@@ -11,7 +11,7 @@ public struct BugKitLicence: Equatable, Sendable {
 }
 
 /// One value for `BugKitBuildLink`, `BugKitBuildView` and `.bugKitUpdates(_:)`, so that all three name the same builds
-/// and open the same page.
+/// and open the same page. On a Mac, `BugKitMacUpdater` takes it for the Build window.
 public struct BugKitBuildEntry: Sendable {
   public let cockpit: URL?
   public let running: BugKitRunningBuild
@@ -26,6 +26,12 @@ public struct BugKitBuildEntry: Sendable {
   let offersUpdates: Bool
 
   var hasLocalChanges: Bool { running.dirty || about.commit?.hasSuffix("-dirty") == true }
+
+  func withRunningBuild(_ running: BugKitRunningBuild) -> BugKitBuildEntry {
+    BugKitBuildEntry(
+      cockpit: cockpit, offersUpdates: offersUpdates, running: running, about: about, rows: rows, licences: licences,
+      whatsNew: whatsNew, reports: reports, caution: caution, logger: logger)
+  }
 
   /// For an app whose Cockpit address is its own setting: nil shows "Can't reach the Cockpit" on the page.
   /// `rows`: the app's own, such as its model, under Details. `whatsNew`: this build's own list, the one it bundled

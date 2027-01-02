@@ -22,7 +22,8 @@
     /// Something else that holds a restart by itself, as one word for the log; nil for nothing.
     public var holds: () -> String? = { nil }
     /// The app opens its windows as they were by itself. Without it, an app with several windows, one in the Dock, one
-    /// in full screen or none restarts only when pressed. (An app that lives in the menu bar needs no window.)
+    /// in full screen or none restarts only when pressed. (An app that lives in the menu bar needs no window,
+    /// and the Build window doesn't count.)
     public var keepsWindows = false
     /// Brings up a window, for a menu press with none (a Catalyst app can show a question only in one).
     public var showWindow: () -> Void = {}
@@ -43,6 +44,8 @@
     @Published private(set) var refusal: String?
     @Published private(set) var problem: BugProblem?
     @Published private(set) var restarting = false
+    /// What a restart waits for while the app is busy, for the Build window.
+    @Published private(set) var waitLine: String?
     @Published private var closed: String?
 
     private static let closedKey = "bugkit.mac_update.closed"
@@ -51,8 +54,21 @@
     private static let home = "/Applications"
 
     let logger: BugLogger?
-    private let options: BugKitMacUpdateOptions
-    private let running = BugKitMacUpdate.Build(info: Bundle.main.infoDictionary ?? [:])
+    /// For the tests, which open no window.
+    var showBuild: (BugKitMacUpdater) -> Void = { MacBuildWindow.show($0) }
+    let options: BugKitMacUpdateOptions
+    /// What the Build window says of the build that runs.
+    let build: BugKitBuildEntry
+    private let running: BugKitMacUpdate.Build?
+    /// Whether this copy is the one the helper replaces.
+    let isWatching: Bool
+    private let readInPlace: () -> BugKitMacUpdate.Build?
+    #if targetEnvironment(macCatalyst)
+      /// How SwiftUI opens the Build window, from a view of the app's.
+      var openWindow: OpenWindowAction?
+      /// The app has a `BugKitBuildWindow`.
+      var hasBuildWindow = false
+    #endif
     private let defaults = UserDefaults.standard
     private let covers = MacRestartCovers()
     private var watch: Task<Void, Never>?
@@ -63,12 +79,30 @@
     private var hookPressed = false
     private var lastHold: String?
 
-    /// One per app, kept as long as it runs.
-    public init(logger: BugLogger? = nil, options: BugKitMacUpdateOptions? = nil) {
+    /// One per app, kept as long as it runs. `build`: the app's own rows and licences for the Build window, the same
+    /// value an iPhone app gives its Build row. Make both at launch: the helper may replace the app's files later, and
+    /// this build's What's new with them.
+    public convenience init(
+      logger: BugLogger? = nil, options: BugKitMacUpdateOptions? = nil, build: BugKitBuildEntry? = nil
+    ) {
+      let watches = Bundle.main.bundleURL.deletingLastPathComponent().path == Self.home || options?.hook != nil
+      self.init(
+        logger: logger, options: options, build: build, running: BugKitRunningBuild(),
+        isWatching: watches, readInPlace: Self.readBundle)
+      closed = defaults.string(forKey: Self.closedKey)
+      if isWatching { start() }
+    }
+
+    init(
+      logger: BugLogger? = nil, options: BugKitMacUpdateOptions? = nil, build: BugKitBuildEntry? = nil,
+      running: BugKitRunningBuild, isWatching: Bool, readInPlace: @escaping () -> BugKitMacUpdate.Build?
+    ) {
       self.logger = logger
       self.options = options ?? BugKitMacUpdateOptions()
-      closed = defaults.string(forKey: Self.closedKey)
-      start()
+      self.build = (build ?? BugKitBuildEntry()).withRunningBuild(running)
+      self.running = BugKitMacUpdate.Build(running)
+      self.isWatching = isWatching && self.running != nil
+      self.readInPlace = readInPlace
     }
 
     private var idleSeconds: Double { options.hook?.idleSeconds ?? BugKitMacUpdate.idleSeconds }
@@ -76,9 +110,6 @@
     /// Looks once a minute, and when the app comes to the front. Only the app in Applications has a home the helper
     /// replaces; a hook has a test launch look at its own bundle, wherever it is, every 5 s when it may restart.
     private func start() {
-      guard running != nil,
-        Bundle.main.bundleURL.deletingLastPathComponent().path == Self.home || options.hook != nil
-      else { return }
       busyState = Bundle.main.bundleIdentifier.flatMap { MacBusyState(bundleID: $0) }
       tellHelper()
       NotificationCenter.default.publisher(for: BugKitBusy.changed)
@@ -95,11 +126,14 @@
     }
 
     /// The helper puts nothing in this app's place while it is busy.
-    private func tellHelper() { busyState?.isBusy = BugKitBusy.shared.isBusy }
+    private func tellHelper() {
+      busyState?.isBusy = BugKitBusy.shared.isBusy
+      waitLine = BugKitBusy.shared.reasons.first.map { BugKitMacUpdate.Blocker.busy($0).refusal }
+    }
 
     private func log(_ fields: [String: JSONValue]) { logger?("mac_update", fields) }
 
-    private func readInPlace() -> BugKitMacUpdate.Build? {
+    private static func readBundle() -> BugKitMacUpdate.Build? {
       let app = Bundle.main.bundleURL
       // Read from the disk each time: `Bundle` keeps what it read at launch.
       return (try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")))
@@ -107,6 +141,7 @@
     }
 
     private func refresh(_ running: BugKitMacUpdate.Build) -> BugKitMacUpdate.Build? {
+      guard isWatching else { return nil }
       let found = readInPlace()
       if found != inPlace {
         inPlace = found
@@ -121,13 +156,13 @@
       return found
     }
 
-    private func look() {
+    func look() {
       guard let running, !restarting, let found = refresh(running) else { return }
       let compared = BugKitMacUpdate.compare(running: running, inPlace: found)
       guard compared != .same else { return }
       if options.hook == .press, !hookPressed {
         hookPressed = true
-        return press(from: .banner)
+        return press(from: .banner, offeredKey: found.key)
       }
       let now = now(found)
       let hold = BugKitMacUpdate.hold(compared, now, idleSeconds: idleSeconds)
@@ -149,6 +184,39 @@
       return BugKitMacUpdate.words(running: running, inPlace: inPlace)?.menu
     }
 
+    /// "Build 412", or "Build 412 · 415 is ready": the words of the app's Build entry.
+    var entryLine: String { BugKitMacUpdate.entry(running: build.running, inPlace: inPlace) }
+
+    var newerBuild: BugKitMacUpdate.Build? { BugKitMacUpdate.newer(running: running, inPlace: inPlace) }
+
+    /// Opens the Build window, or brings it to the front.
+    func openBuild() { showBuild(self) }
+
+    /// The Build window's words, by the iPhone page's rules: what the build in place adds while it is newer.
+    var page: BugKitBuildPage {
+      var waiting: CockpitBuild?
+      if let inPlace = newerBuild {
+        waiting = CockpitBuild(
+          name: inPlace.label, build: inPlace.number.map(String.init), sha: inPlace.commit, changes: feedInPlace())
+      }
+      return BugKitBuildPage(build, remembered: waiting)
+    }
+
+    /// What the Build window says first.
+    enum Status: Equatable {
+      case ready(BugKitMacUpdate.Words)
+      case upToDate, unreadable
+      /// The reason this copy doesn't update itself.
+      case fixed(String)
+    }
+
+    var status: Status {
+      guard let running else { return .fixed("This build names no number or commit, so it can't tell what is newer.") }
+      guard isWatching else { return .fixed("Only the copy in Applications updates itself.") }
+      guard let inPlace else { return .unreadable }
+      return BugKitMacUpdate.words(running: running, inPlace: inPlace).map(Status.ready) ?? .upToDate
+    }
+
     func close() {
       guard let inPlace else { return }
       problem = nil
@@ -165,17 +233,20 @@
       return readInPlace()?.key == key ? feed : nil
     }
 
-    enum Source: String { case banner, menu, idle }
+    enum Source: String { case banner, menu, build, idle }
 
     /// The menu's *Restart to Update…*.
-    public func pressMenu() { press(from: .menu) }
+    public func pressMenu() {
+      guard let key = inPlace?.key else { return }
+      press(from: .menu, offeredKey: key)
+    }
 
-    func press(from source: Source) {
+    func press(from source: Source, offeredKey: String) {
       if restarting {
         if let quitWaits { refuse(quitWaits, from: source) }
         return
       }
-      guard let running, let inPlace = refresh(running),
+      guard let running, let inPlace = refresh(running), inPlace.key == offeredKey,
         BugKitMacUpdate.compare(running: running, inPlace: inPlace) != .same
       else { return }
       refusal = nil
@@ -306,7 +377,7 @@
     private func failed(_ error: NSError, build: BugKitMacUpdate.Build, source: Source, tries: Int) {
       let problem = BugProblem(
         message: "\(build.label) would not open, so this one stays open.", context: "BugKitMacUpdater.restart",
-        build: BugKitRunningBuild().buildLine,
+        build: self.build.running.buildLine,
         extra: [
           "into": .string(build.label), "sha": .string(build.commit), "from": .string(source.rawValue),
           "error": .string("\(error)"), "tries": .int(tries),

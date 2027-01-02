@@ -53,8 +53,23 @@ private func quiet(_ change: (inout Rules.Now) -> Void = { _ in }) -> Rules.Now 
     #expect(Rules.banner(running: old, inPlace: nil, closed: nil) == nil, "unreadable: nothing is offered")
   }
 
+  @Test func theBuildEntrySaysWhichBuildRunsAndWhatIsInPlace() {
+    let running = BugKitRunningBuild(bundleID: "app", build: "5805", commit: "455a66220")
+    var hotfix = new
+    hotfix.untested = true
+    #expect(Rules.entry(running: running, inPlace: nil) == "Build 5805")
+    #expect(Rules.entry(running: running, inPlace: old) == "Build 5805")
+    #expect(Rules.entry(running: running, inPlace: new) == "Build 5805 · 5823 is ready")
+    #expect(Rules.entry(running: running, inPlace: hotfix) == "Build 5805 · 5823, not fully tested, is ready")
+    #expect(
+      Rules.entry(running: running, inPlace: .init(number: 5800, commit: "0000000"))
+        == "Build 5805")
+    #expect(Rules.entry(running: running, inPlace: .init(number: 5805, commit: "0000000")) == "Build 5805")
+  }
+
   @Test func goingBackIsSaidPlainly() {
     #expect(Rules.words(running: new, inPlace: old)?.title == "Build 5805, an older one, is in place")
+    #expect(Rules.words(running: new, inPlace: old)?.button == "Go back to 5805")
   }
 
   @Test(arguments: [Rules.Place.hidden, .behind, .front])
@@ -65,6 +80,21 @@ private func quiet(_ change: (inout Rules.Now) -> Void = { _ in }) -> Rules.Now 
   @Test(arguments: [Rules.InPlace.older, .other, .same])
   func itNeverGoesBackByItself(inPlace: BugKitMacUpdate.InPlace) {
     #expect(Rules.hold(inPlace, quiet()) != nil)
+  }
+
+  @Test func theBuildWindowDoesNotStopARestart() {
+    let main = Rules.Window()
+    let build = Rules.Window(isBuild: true)
+    for seen in [Rules.Place.hidden, .behind, .front] {
+      #expect(Rules.place(seen, windows: [main, build]) == seen)
+      #expect(Rules.place(seen, windows: [main, build], scenes: 1) == seen, "Catalyst")
+      #expect(Rules.place(seen, windows: [main, .init(inDock: true, isAway: true, isBuild: true)]) == seen)
+      #expect(Rules.place(seen, windows: [build], menuBarApp: true) == seen)
+      #expect(Rules.place(seen, windows: [main, main, build]) == .unreturnable, "two of the app's own still do")
+    }
+    #expect(Rules.place(.front, windows: [build]) == .unreturnable, "the app's own window is closed")
+    #expect(Rules.place(.front, windows: [.init(isAway: true)]) == .unreturnable)
+    #expect(Rules.place(.behind, windows: [.init(inDock: true)]) == .unreturnable)
   }
 
   @Test func aMacInUseHoldsIt() {
@@ -364,6 +394,115 @@ final class PretendApp {
     if let wordsAt { #expect(savedAt > wordsAt, "words are saved", sourceLocation: location) }
   }
 }
+
+#if os(macOS)
+  import AppKit
+  import SwiftUI
+
+  @MainActor @Suite struct MacUpdateEligibility {
+    private let running = BugKitRunningBuild(bundleID: "app", build: "412", commit: nil)
+
+    @Test func openingBuildOutsideApplicationsNeverChecksOrRestarts() {
+      var reads = 0
+      let updater = BugKitMacUpdater(running: running, isWatching: false) {
+        reads += 1
+        return Rules.Build(number: 415, commit: "")
+      }
+      updater.look()
+      updater.press(from: .build, offeredKey: Rules.Build(number: 415, commit: "").key)
+      #expect(reads == 0)
+      #expect(updater.inPlace == nil)
+      #expect(updater.banner == nil)
+      #expect(updater.menuTitle == nil)
+      #expect(updater.entryLine == "Build 412")
+      #expect(!updater.restarting)
+      #expect(updater.status == .fixed("Only the copy in Applications updates itself."))
+    }
+
+    @Test func suppliedDisplayBuildCannotOfferTheRunningExecutable() {
+      let executable = BugKitRunningBuild(bundleID: "app", version: "1.0", build: "415", commit: nil)
+      let report = BugReport(
+        app: "App", bundle: "app", build: "1.0 (412)", commit: "abcdef0", device: "Mac",
+        screen: "Home", note: "Missing title", folder: "bugs/1")
+      let display = BugKitBuildEntry(cockpit: nil, running: running, reports: [report], logger: { _, _ in })
+      let updater = BugKitMacUpdater(build: display, running: executable, isWatching: true) {
+        Rules.Build(number: 415, commit: "")
+      }
+      updater.look()
+      #expect(updater.status == .upToDate)
+      #expect(updater.banner == nil)
+      #expect(updater.menuTitle == nil)
+      #expect(!updater.restarting)
+      #expect(updater.entryLine == "Build 415")
+      #expect(updater.page.title == "Build 415")
+      #expect(updater.page.version == "1.0 (415)")
+      #expect(updater.build.reports == [report])
+      #expect(updater.build.logger != nil)
+    }
+
+    @Test(arguments: [BugKitMacUpdater.Source.build, .banner])
+    func replacingAnOfferBeforePressRequiresAnotherPress(source: BugKitMacUpdater.Source) throws {
+      var options = BugKitMacUpdateOptions()
+      options.testLaunch = true
+      var disk = Rules.Build(number: 415, commit: "")
+      let updater = BugKitMacUpdater(options: options, running: running, isWatching: true) { disk }
+      updater.look()
+      #expect(updater.banner?.title == "Build 415 is ready")
+      let offeredKey = try #require(updater.inPlace?.key)
+      disk = Rules.Build(number: 408, commit: "")
+      updater.press(from: source, offeredKey: offeredKey)
+      #expect(!updater.restarting)
+      #expect(updater.refusal == nil)
+      #expect(updater.banner?.button == "Go back to 408")
+      let rollback = Rules.Words(
+        title: "Build 408, an older one, is in place", button: "Go back to 408", menu: "Restart into Build 408…")
+      #expect(updater.status == .ready(rollback))
+    }
+
+    @Test func rollbackIsOfferedOnThePageAndBannerButNotInTheBuildTitle() {
+      let updater = BugKitMacUpdater(running: running, isWatching: true) {
+        Rules.Build(number: 408, commit: "")
+      }
+      updater.look()
+      let words = Rules.Words(
+        title: "Build 408, an older one, is in place", button: "Go back to 408", menu: "Restart into Build 408…")
+      #expect(updater.status == .ready(words))
+      #expect(updater.banner == words)
+      #expect(updater.menuTitle == "Restart into Build 408…")
+      #expect(updater.entryLine == "Build 412")
+      #expect(updater.newerBuild == nil)
+    }
+  }
+
+  /// The menus as they are before anyone opened them: SwiftUI adds an item that comes and goes only then.
+  @MainActor @Suite struct MacBuildMenu {
+    private func commandU() throws -> NSEvent {
+      try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+          characters: "u", charactersIgnoringModifiers: "u", isARepeat: false, keyCode: 32))
+    }
+
+    @Test(arguments: [true, false]) func commandUWorksBeforeTheMenuWasEverOpened(swiftUI: Bool) throws {
+      _ = NSApplication.shared  // It sends the item's action; without it nothing does.
+      var opened = 0
+      let running = BugKitRunningBuild(bundleID: "app", build: "412", commit: nil)
+      let updater = BugKitMacUpdater(running: running, isWatching: false) { nil }
+      updater.showBuild = { _ in opened += 1 }
+      let menu: NSMenu
+      if swiftUI {
+        guard #available(macOS 14.4, *) else { return }
+        menu = NSHostingMenu(rootView: BugKitBuildMenuItem(updater))
+      } else {
+        menu = NSMenu()
+        menu.addItem(updater.buildMenuItem())
+      }
+      #expect(menu.items.map(\.title) == ["Build 412"], "there with no build waiting")
+      #expect(menu.performKeyEquivalent(with: try commandU()))
+      #expect(opened == 1)
+    }
+  }
+#endif
 
 #if os(macOS)
   /// What the helper reads from outside the app; its own test plays the app with the same notification.

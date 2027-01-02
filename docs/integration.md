@@ -1111,7 +1111,7 @@ Cockpit address clears the page's result.
   local changes and no stamp shows "Unknown".
 - `BugKitBuildView(build)` is the page alone, for an app that opens it from a button. Give it a `NavigationStack`.
 - `BugKitBuildLink` and `BugKitBuildView` are for iOS only, not Mac Catalyst. `BugKitBuildEntry` and `.bugKitUpdates(_:)`
-  compile everywhere.
+  compile everywhere. A Mac app gives the entry to [its updater](#mac-apps-that-update-themselves).
 
 For UI tests: the row is `bugkit-build-link`, the newest build's Install `bugkit-updates-install-newest`, another kept
 build's `bugkit-updates-install-<name>`, and the folded row `bugkit-build-details`.
@@ -1124,8 +1124,8 @@ Requires BugKit 0.3.3 or later (pin up to the next minor from 0.4.13, as in [Clo
 in a Settings `List` or `Form` inside the app's `NavigationStack`. It opens the
 shared `BugKitAboutView`: app name, version (build), short commit linked to GitHub, and repository link.
 The same view supports iOS, macOS and watchOS. For a custom navigation label or a sheet, present
-`BugKitAboutView()` directly; give a Mac sheet/window its usual size. On iOS, you can also
-use [one Build entry](#one-build-entry-on-iphone-and-ipad) in its place.
+`BugKitAboutView()` directly; give a Mac sheet/window its usual size. In its place you can
+use one Build entry: [iPhone and iPad](#one-build-entry-on-iphone-and-ipad), [Mac](#mac-apps-that-update-themselves).
 
 The metadata comes from the **built app's Info.plist**, not the BugKit package or runtime git. Reuse
 `BugKitCommit` from report setup above, and add `BugKitRepositoryURL` containing the app's HTTPS GitHub
@@ -1410,23 +1410,41 @@ Stories 105 to 107, for native and Mac Catalyst apps. Two halves:
   it up, going back and what it refuses: [Mac apps](ops/deploying.md#mac-apps-mac-updatesh).
 - **The app** checks the bundle on disk every minute and when it comes to the front. For a newer build it shows
   *Build N is ready* with *What's new* and *Restart to update*. A hotfix adds *not fully tested*. Closing the banner
-  hides it for that build, while the menu item stays. The app can restart itself after 10 minutes of Mac inactivity
+  hides it for that build, while the Build entry still says it. The app can restart itself after 10 minutes of Mac inactivity
   if it is idle and can restore its windows. A rollback offers a manual restart.
 
 ```swift
 @main struct ExampleApp: App {
-  @StateObject private var updater = BugKitMacUpdater(logger: log.logger, options: updateOptions)
+  @StateObject private var updater = BugKitMacUpdater(
+    logger: log.logger, options: updateOptions, build: BugKitBuildEntry(rows: rows, licences: licences))
 
   var body: some Scene {
     WindowGroup {
       ContentView().bugKitMacUpdates(updater)
     }
     .commands {
-      CommandGroup(after: .appInfo) { BugKitMacUpdateMenuItem(updater) }
+      CommandGroup(replacing: .appInfo) { BugKitBuildMenuItem(updater) }  // in place of macOS's own About
     }
+    #if targetEnvironment(macCatalyst)
+      BugKitBuildWindow(updater)
+    #endif
   }
 }
 ```
+
+**One Build entry.** `BugKitBuildMenuItem` says "Build 412", or "Build 412 · 415 is ready", and opens the Build window,
+also with Command-U before the menu was ever opened. Put it in every menu the app has, such as a menu bar extra's.
+
+- **The window** has [the iPhone's page](#one-build-entry-on-iphone-and-ipad): this build's version and built date;
+  the build in Applications with *Restart to update* for a newer build, *Go back to N* for an older one, or
+  "You have the newest"; then what's new; then *Details*, closed, with the `rows` and `licences` of `build:`.
+  It doesn't ask the Cockpit, since the helper does. The banner's *What's new* opens it too. It never holds a restart,
+  and a restart doesn't bring it back.
+- **Plain AppKit menus** add `updater.buildMenuItem()`, an `NSMenuItem` that keeps its own words up to date.
+- **Mac Catalyst** needs the `BugKitBuildWindow(updater)` scene and `UIApplicationSupportsMultipleScenes`. Without the
+  scene the menu item opens nothing, and the banner's *What's new* stays a sheet.
+- `BugKitMacUpdateMenuItem` still works, but SwiftUI adds an item that comes and goes only when its menu opens, so a
+  shortcut on it is dead until then.
 
 Before an app turns it on:
 
@@ -1440,7 +1458,8 @@ Before an app turns it on:
 
 Create the updater at launch. It reports busy work and starts watching even without a window. The modifier and the types exist in Mac builds
 only, so a root view shared with iOS wraps the line in `#if targetEnvironment(macCatalyst)`. Outside Applications the
-updater does nothing, so a copy run from Xcode or a test never restarts; `options.hook`
+updater never looks or restarts, so in a copy run from Xcode or a test the Build window shows that build and says that
+only the copy in Applications updates itself; `options.hook`
 (`BugKitMacUpdate.Hook.allowed`) lets a debug copy with another bundle id try it on its own bundle.
 
 See the [Mac update records](report-format.md#mac-update-records) for the session log fields.

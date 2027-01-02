@@ -53,26 +53,30 @@
       else { return .unreturnable }
       let seen: BugKitMacUpdate.Place = hidden ? .hidden : active ? .front : .behind
       if keepsWindows { return seen }
-      guard !windows.contains(where: { flag($0, "miniaturized") }) else { return .unreturnable }
-      #if targetEnvironment(macCatalyst)
-        let several = UIApplication.shared.connectedScenes.count { $0 is UIWindowScene } > 1
-      #else
-        let several =
-          hidden
-          ? windows.compactMap { $0 as? NSWindow }.count { $0.styleMask.contains(.titled) && !($0 is NSPanel) } > 1
-          : shownWindows.count > 1
-      #endif
-      if several { return .unreturnable }
-      if hidden { return seen }
       let shown = shownWindows
-      // A menu bar app (NSApplicationActivationPolicyAccessory, 1) has no window most of the time.
-      let menuBarApp = app.value(forKey: "activationPolicy") as? Int == 1
-      guard !shown.isEmpty else { return menuBarApp ? seen : .unreturnable }
       let fullScreen = 1 << 14  // NSWindow.StyleMask.fullScreen
-      let away = shown.contains {
-        !flag($0, "onActiveSpace") || (($0.value(forKey: "styleMask") as? Int ?? fullScreen) & fullScreen) != 0
+      let read = windows.map { window in
+        #if targetEnvironment(macCatalyst)
+          let hasTitle = true
+        #else
+          let hasTitle = (window as? NSWindow).map { $0.styleMask.contains(.titled) && !($0 is NSPanel) } ?? false
+        #endif
+        return BugKitMacUpdate.Window(
+          isShown: shown.contains(window), hasTitle: hasTitle, inDock: flag(window, "miniaturized"),
+          isAway: !flag(window, "onActiveSpace")
+            || ((window.value(forKey: "styleMask") as? Int ?? fullScreen) & fullScreen) != 0,
+          isBuild: MacBuildWindow.isOne(window))
       }
-      return away ? .unreturnable : seen
+      #if targetEnvironment(macCatalyst)
+        let scenes: Int? = UIApplication.shared.connectedScenes.count {
+          $0 is UIWindowScene && $0 !== MacBuildWindow.scene
+        }
+      #else
+        let scenes: Int? = nil
+      #endif
+      // NSApplicationActivationPolicyAccessory is 1.
+      return BugKitMacUpdate.place(
+        seen, windows: read, scenes: scenes, menuBarApp: app.value(forKey: "activationPolicy") as? Int == 1)
     }
 
     /// Opens the app at `url` as a new copy, hidden, behind or in front; nil once it runs, else why it doesn't.
