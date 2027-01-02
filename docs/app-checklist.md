@@ -31,6 +31,7 @@ Everything about the build is behind one entry, "Build 412", or "Build 412 · 41
   ([how](integration.md#mac-apps-that-update-themselves)).
 - **Goes:** separate About, Updates, Restart to Update, What's new and GitHub items, rows that show the version, build or
   commit, and macOS's own About. The app's own rows and its licences move to the page's *Details*.
+  A watch app keeps its [About row](integration.md#about--version-in-settings).
 - **Stays:** the "Build N is ready" banner and the home screen's `WhatsNewRow`.
 
 `scripts/check-build-entry` names what is left, with file and line, in the checkout it runs in, so an app can run it in

@@ -1128,8 +1128,8 @@ Requires BugKit 0.3.3 or later (pin up to the next minor from 0.4.13, as in [Clo
 in a Settings `List` or `Form` inside the app's `NavigationStack`. It opens the
 shared `BugKitAboutView`: app name, version (build), short commit linked to GitHub, and repository link.
 The same view supports iOS, macOS and watchOS. For a custom navigation label or a sheet, present
-`BugKitAboutView()` directly; give a Mac sheet/window its usual size. In its place you can
-use one Build entry: [iPhone and iPad](#one-build-entry-on-iphone-and-ipad), [Mac](#mac-apps-that-update-themselves).
+`BugKitAboutView()` directly; give a Mac sheet/window its usual size. On iOS and the Mac,
+use one Build entry instead: [iPhone and iPad](#one-build-entry-on-iphone-and-ipad), [Mac](#mac-apps-that-update-themselves).
 
 The metadata comes from the **built app's Info.plist**, not the BugKit package or runtime git. Reuse
 `BugKitCommit` from report setup above, and add `BugKitRepositoryURL` containing the app's HTTPS GitHub
@@ -1154,7 +1154,7 @@ If the app maintains an explicit Info.plist instead, add `BugKitCommit = $(BUGKI
 Keep this on every build path (local and CI); a hardcoded SHA or a stale generated xcconfig is not build
 provenance. Apps using the existing `git describe --always --dirty --exclude='*'` value may retain it.
 
-After that metadata setup, each app's Settings adoption is one line:
+After that metadata setup, a watch app's Settings adoption is one line, as it is in an app that hasn't moved to the Build entry:
 
 | App | Settings row | `BugKitRepositoryURL` |
 | --- | --- | --- |
@@ -1187,7 +1187,8 @@ Updates lists every build, with Install where available, and says it can't compa
 `BugProblem` (not filed automatically: offline is expected) with Retry. With no Cockpit address, the `cockpit:` form
 shows that same error. The settings-only form hides Updates.
 
-Settings-only, the usual way: set the Cockpit in the app's Info.plist and add the one row.
+Settings-only, the usual way: set the Cockpit in the app's Info.plist. `BugKitBuildEntry(logger:)` reads it, and so does
+the deprecated row.
 
 ```xml
 <key>BugKitCockpitURL</key><string>https://your-cockpit.example</string>   <!-- or $(BUGKIT_COCKPIT_URL) from an xcconfig -->
@@ -1247,19 +1248,20 @@ Host tests: `UpdatesTests`.
 ### The automatic check: a banner when a newer build is served
 
 Stories 036–037 (spec `docs/superpowers/specs/2026-12-14-automatic-update-check-design.md`). One line on the app's
-root view, beside `.bugReporting(…)`:
+root view, beside `.bugReporting(…)`, with the value of the app's [one Build entry](#one-build-entry-on-iphone-and-ipad):
 
 ```swift
-ContentView()
-  .bugKitUpdates(logger: log.logger)  // reads BugKitCockpitURL; no usable key, no check
+let build = BugKitBuildEntry(logger: log.logger)  // reads BugKitCockpitURL; no usable key, no check
 // or, when the Cockpit address is the app's own setting:
-  .bugKitUpdates(cockpit: cockpitURL, logger: log.logger)  // nil: no check
+let build = BugKitBuildEntry(cockpit: cockpitURL, logger: log.logger)  // nil: no check
+
+ContentView().bugKitUpdates(build)
 ```
 
 On launch and each return to the foreground, at most every 30 minutes (shared by every window, kept across launches
 in UserDefaults; a check cancelled before its answer doesn't count), it reads the same `/builds/index.json` as Updates. When a newer build of this bundle id is served,
-a small banner at the top says "Build N is ready" with *What's new* (opens `BugKitUpdatesView` in a sheet, or the
-[Build page](#one-build-entry-on-iphone-and-ipad) with `.bugKitUpdates(build)`),
+a small banner at the top says "Build N is ready" with *What's new* (opens the
+[Build page](#one-build-entry-on-iphone-and-ipad) in a sheet, or the old Updates page with the deprecated forms),
 *Install* (the build's `itms-services://` link: iOS asks, then installs over the web) and a close button. Closing it
 hides that build (by commit) for good; a later build shows again.
 
@@ -1331,7 +1333,7 @@ Story 104, off by default. **Turn it on only once the app's builds are tested be
 is marked.**
 
 ```swift
-ContentView().bugKitUpdates(logger: log.logger, asksOnOpen: true)
+ContentView().bugKitUpdates(build, asksOnOpen: true)
 ```
 
 When the app is launched or brought back from the background and a newer build is served, BugKit opens the build's
@@ -1354,15 +1356,17 @@ install link, so iOS asks "… would like to install …" without a tap on *Inst
 #### Say something before an install
 
 Story 110, off by default. For an app that costs the person something while iOS replaces it, such as a watch app that is
-gone for some minutes. Give the same caution to the root view and to the Settings row; nil is the same as none, so an
-app can pass one only when it applies.
+gone for some minutes. Give the caution to the app's `BugKitBuildEntry`, which the banner and the Build page share; nil
+is the same as none, so an app can pass one only when it applies.
 
 ```swift
 let caution = BugKitInstallCaution(
   "The watch app is gone for some minutes while iOS replaces it.", later: "After my workout")
 
-ContentView().bugKitUpdates(logger: log.logger, asksOnOpen: true, caution: caution)
-BugKitUpdatesLink(logger: log.logger, caution: caution)
+let build = BugKitBuildEntry(caution: caution, logger: log.logger)
+
+ContentView().bugKitUpdates(build, asksOnOpen: true)
+BugKitBuildLink(build)  // in Settings
 
 // Wherever the app learns that the workout is over. Any thread, also in the background.
 BugKitUpdates.endInstallWait(logger: log.logger)
@@ -1391,7 +1395,7 @@ needs background refresh, so three pieces rather than one line:
 
 ```swift
 WindowGroup {
-  ContentView().bugKitUpdates(logger: log.logger, backgroundRefresh: "com.example.app.bugkit-updates")
+  ContentView().bugKitUpdates(build, backgroundRefresh: "com.example.app.bugkit-updates")
 }
 .bugKitUpdateNotifications("com.example.app.bugkit-updates", logger: log.logger)  // `cockpit:` when it's a setting
 ```

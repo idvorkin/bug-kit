@@ -4,8 +4,8 @@
 
 import Foundation
 
-/// What to say before an install is offered, and the choice to put it off. Pass the same one to `.bugKitUpdates(…)`
-/// and to `BugKitUpdatesLink`.
+/// What to say before an install is offered, and the choice to put it off. Pass it to `BugKitBuildEntry`, which the
+/// banner and the Build page share.
 public struct BugKitInstallCaution: Equatable, Sendable {
   /// One sentence: "The watch app is gone for some minutes while iOS replaces it."
   public let sentence: String
