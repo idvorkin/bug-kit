@@ -71,6 +71,7 @@ public struct BugKitAboutRow: Equatable, Sendable {
   import SwiftUI
 
   /// A shared About destination for iOS, macOS and watchOS Settings.
+  @available(*, deprecated, message: "Each app has one Build entry: BugKitBuildView, or BugKitBuildMenuItem on the Mac")
   public struct BugKitAboutView: View {
     private let info: BugKitAboutInfo
     private let extraRows: [BugKitAboutRow]
@@ -120,6 +121,7 @@ public struct BugKitAboutRow: Equatable, Sendable {
   }
 
   /// Place inside a Settings NavigationStack to use the common label and destination.
+  @available(*, deprecated, message: "Each app has one Build entry: BugKitBuildLink, or BugKitBuildMenuItem on the Mac")
   public struct BugKitAboutLink: View {
     private let info: BugKitAboutInfo
     private let extraRows: [BugKitAboutRow]

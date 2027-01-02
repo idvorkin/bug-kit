@@ -17,6 +17,7 @@
     /// opened and nothing is busy (`BugKitBusy`). Turn it on only once the app's builds are tested before they are served.
     /// `caution` (story 110): said in the banner, and with `asksOnOpen` in a dialog before iOS's question, each with its
     /// later choice first; that one holds every offer back until `BugKitUpdates.endInstallWait` or the next day.
+    @available(*, deprecated, message: "Each app has one Build entry: give bugKitUpdates(_:) its BugKitBuildEntry")
     public func bugKitUpdates(
       logger: BugLogger? = nil, bundle: Bundle = .main, backgroundRefresh: String? = nil,
       about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = [], asksOnOpen: Bool = false,
@@ -30,6 +31,7 @@
 
     /// Story 036, for an app whose Cockpit address is its own setting: nil checks nothing and shows nothing.
     /// `asksOnOpen` and `caution`: see the settings-only form.
+    @available(*, deprecated, message: "Each app has one Build entry: give bugKitUpdates(_:) its BugKitBuildEntry")
     public func bugKitUpdates(
       cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
       backgroundRefresh: String? = nil, about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = [],
@@ -157,7 +159,7 @@
               if let entry {
                 BugKitBuildView(entry)
               } else {
-                BugKitUpdatesView(
+                UpdatesList(
                   cockpit: cockpit, running: running, logger: logger, about: about, extraRows: extraRows,
                   caution: caution)
               }

@@ -946,3 +946,31 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 **Issues:** #16
 
 Given a dismissed newest change, when the app constructs its retained `WhatsNewSeen` with a launch prefix and `<PREFIX>_WHATS_NEW_RESET=1`, its first read has no dismissed change. Other defaults remain intact, and `bug_hook.whats_new_reset` is true. Missing, wrong-prefix and non-`1` values preserve the dismissal. Host coverage: `whatsNewResetHookIsExplicitAndPrefixScoped`, `whatsNewResetRunsBeforeFirstReadAndPreservesOtherDefaults`.
+
+---
+
+### One Build entry in every app
+
+- **Summary:** One command names each app that still shows its build in more than one place (technical)
+- **From:** a check of every app on 2026-12-31, where About, Updates and What's new were separate items in each of ten apps
+- **Issues:** bug-jld8
+- **Status:** `scripts/check-build-entry`, verified on the host by `scripts/tests/test_check_build_entry.py` (throwaway app
+  checkouts). Run on ten apps' main on 2027-01-01: it named all ten, and listed Hand Control as the known exception. The
+  old names (`BugKitAboutLink`, `BugKitAboutView`, `BugKitUpdatesLink`, `BugKitUpdatesView`, `.bugKitUpdates(…)` without a
+  Build entry, `BugKitMacUpdateMenuItem`, `updater.menuTitle`, `updater.pressMenu()`) are deprecated and still work.
+
+#### Acceptance Criteria:
+- **Scenario:** An app with one entry per platform
+- **Then:** the command says so and exits 0. The update banner and the home screen's What's new row are not named.
+
+- **Scenario:** An app with something left over
+- **Given:** an old BugKit name, macOS's own About, a version, build or commit row, an About, Updates, What's new or GitHub
+  item of its own, a second Build entry, or none
+- **Then:** each is named with its file and line, and the command exits 1. A comment or a test that mentions one is not named.
+
+- **Scenario:** Every app
+- **When:** `scripts/check-build-entry --all` runs
+- **Then:** each app is fetched and read on its main, not as its checkout stands. An app that can't be read counts as not
+  done, and a repository that uses BugKit but isn't listed is named.
+- **And:** an app that shows no build at all can be a known exception, with its reason; an old or second entry there is
+  still named.

@@ -12,6 +12,7 @@
   }
 
   /// *Restart to Update…* for the app's menu or its menu bar item; nothing when there is nothing to restart into.
+  @available(*, deprecated, message: "Each app has one Build entry: BugKitBuildMenuItem")
   public struct BugKitMacUpdateMenuItem: View {
     @ObservedObject private var updater: BugKitMacUpdater
 

@@ -14,12 +14,31 @@ stays short and the detail lives in one place. Link this page from each app's AG
 | Session log | One `SessionLog` per launch; the report names its position; old logs pruned at launch | [Integration](integration.md), [logging conventions](ops/logging.md) |
 | Crash capture | `CrashReports.shared.install` at launch, after the session log | [Crash capture and automatic filing](../README.md#crash-capture-and-automatic-filing) |
 | What's new | The `whats-new.sh` build phase, with each entry linked to its user story; the home screen shows `WhatsNewRow` | [Integration](integration.md), step 4; [user stories](stories/README.md) |
-| About and version | A Settings row shows the version, build and commit linked to GitHub | [About / version in Settings](integration.md#about--version-in-settings) or [About and updates](integration.md#updates), or one Build entry: [iPhone and iPad](integration.md#one-build-entry-on-iphone-and-ipad), or [a Mac app's menu](integration.md#mac-apps-that-update-themselves) |
+| One Build entry | One entry per platform shows the build, a newer one, what's new and the details, and `scripts/check-build-entry` names nothing | [One Build entry](#one-build-entry) |
 | Mac updates | A Mac app shows *Restart to update*, marks what must not be interrupted, and has a `mac` entry in `apps.json` | [Mac apps that update themselves](integration.md#mac-apps-that-update-themselves), [the helper](ops/deploying.md#mac-apps-mac-updatesh) |
 | CloudKit delivery | Opt-in, the shared container entitled, `prepare(documents:)` before showing the reporter, `start()` at launch and foreground | [Private CloudKit delivery](integration.md#private-cloudkit-delivery) |
 | Watch | A watch app saves reports with `WatchBugReportView` and has its own `apps.json` entry | [watchOS reporting](integration.md#watchos-reporting) |
 | Data survives a reinstall | On by default: deleting the app, installing it again and opening it brings back everything that existed only on the device, without a tap | [Keeping people's data](principles.md#keeping-peoples-data) |
 | BugKit pin | An exact BugKit tag, never `main`, bumped once per train | [Each app's agent](integration.md#each-apps-agent) |
+
+### One Build entry
+
+Everything about the build is behind one entry, "Build 412", or "Build 412 · 415 is ready" while a newer one waits.
+
+- **iPhone and iPad:** `BugKitBuildLink` in Settings, or a button that opens `BugKitBuildView`, and `.bugKitUpdates(build)`
+  on the root view ([how](integration.md#one-build-entry-on-iphone-and-ipad)).
+- **Mac:** `BugKitBuildMenuItem` in place of macOS's own About, and once more in the menu bar menu of an app that has both
+  ([how](integration.md#mac-apps-that-update-themselves)).
+- **Goes:** separate About, Updates, Restart to Update, What's new and GitHub items, rows that show the version, build or
+  commit, and macOS's own About. The app's own rows and its licences move to the page's *Details*.
+- **Stays:** the "Build N is ready" banner and the home screen's `WhatsNewRow`.
+
+`scripts/check-build-entry` names what is left, with file and line, in the checkout it runs in, so an app can run it in
+its lint. `scripts/check-build-entry --all` reads every listed app on its main, and names each repository beside them that
+uses BugKit but isn't in `apps.json`. It reads text: an item whose title comes from a variable is not seen.
+
+Known exception: Hand Control, which shows no build at all. The reason stands beside its name in the script
+(`EXCEPTIONS`), and an old or second entry there is still named.
 
 ## Around the app
 

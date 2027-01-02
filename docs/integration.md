@@ -1120,6 +1120,9 @@ Host tests: `BuildEntryTests`.
 
 ## About / version in Settings
 
+**Deprecated:** `BugKitAboutLink` and `BugKitAboutView` go once every app has [one Build entry](app-checklist.md#one-build-entry).
+The Info.plist keys below stay: the Build page reads them.
+
 Requires BugKit 0.3.3 or later (pin up to the next minor from 0.4.13, as in [CloudKit adoption](#each-apps-agent)). Place `BugKitAboutLink()`
 in a Settings `List` or `Form` inside the app's `NavigationStack`. It opens the
 shared `BugKitAboutView`: app name, version (build), short commit linked to GitHub, and repository link.
@@ -1164,6 +1167,9 @@ Host tests cover metadata fallback, short/dirty commits and repository/commit UR
 pass, verify the actual built Info.plist and open both links in each adopting app's Settings.
 
 ## Updates
+
+**Deprecated:** `BugKitUpdatesLink`, `BugKitUpdatesView` and `.bugKitUpdates(…)` without a `BugKitBuildEntry` go once every
+app has [one Build entry](app-checklist.md#one-build-entry). What the app needs, below, stays.
 
 Story 035 (#151). By default, `BugKitUpdatesLink` opens `BugKitUpdatesView` (iOS) from a separate Settings row
 alongside `BugKitAboutLink()`. Updates compares this build against the Cockpit's over-the-air
@@ -1443,8 +1449,9 @@ also with Command-U before the menu was ever opened. Put it in every menu the ap
 - **Plain AppKit menus** add `updater.buildMenuItem()`, an `NSMenuItem` that keeps its own words up to date.
 - **Mac Catalyst** needs the `BugKitBuildWindow(updater)` scene and `UIApplicationSupportsMultipleScenes`. Without the
   scene the menu item opens nothing, and the banner's *What's new* stays a sheet.
-- `BugKitMacUpdateMenuItem` still works, but SwiftUI adds an item that comes and goes only when its menu opens, so a
-  shortcut on it is dead until then.
+- `BugKitMacUpdateMenuItem`, `updater.menuTitle` and `updater.pressMenu()` are deprecated. They still work, but SwiftUI
+  adds an item that comes and goes only when its menu opens, so a shortcut on `BugKitMacUpdateMenuItem` is dead until
+  then.
 
 Before an app turns it on:
 
