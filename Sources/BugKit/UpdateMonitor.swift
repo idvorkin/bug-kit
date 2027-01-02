@@ -62,7 +62,7 @@ extension BugKitUpdates {
   }
 
   /// This build is one the Cockpit lists as a branch's (bug-0fb), so Updates names it a branch build rather than
-  /// "not on the Cockpit".
+  /// "not on the Engine".
   public static func isBranchBuild(running: BugKitRunningBuild, index: CockpitBuildIndex) -> Bool {
     index.builds.contains { build in
       build.bundleID == running.bundleID && !build.isMain && sameCommit(commit(of: build), running.commit)
