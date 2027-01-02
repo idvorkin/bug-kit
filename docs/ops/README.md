@@ -31,6 +31,7 @@ Pulling and deployment use `~/.config/bug-kit/apps.json`, the listener's file. W
 - `scripts/test-rounds.py`: `ota-watch.sh`'s other half, for an app with a `test-release` recipe: runs that full test round for each new build and releases the build in the Cockpit when it passes ([deploying.md](deploying.md#tested-before-it-is-offered-test-release)).
 - `scripts/whats-new.sh <out.json> --repo … --base-url …`: the What's new build phase; `--check <base>..<head>` instead says whether a change would go unmentioned ([integration.md](../integration.md)).
 - `scripts/bump-apps.py <version> [--apply] [--only …] [--pin minor]`: moves every app's pin and lockfile onto a release ([releasing.md](releasing.md)).
+- `scripts/check-build-entry [folder]`, or `--all [--repo NAME=FOLDER]`: names, with file and line, where an app shows its build more than once ([the checklist](../app-checklist.md#one-build-entry)).
 - `scripts/bugkit-scripts.sh [--min n]`: which BugKit's scripts an app runs: `$BUG_KIT`, `~/gits/bug-kit`, then the package checkout ([releasing.md](releasing.md#scripts-from-one-place)).
 
 ## Background jobs

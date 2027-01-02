@@ -5,7 +5,29 @@
 #if canImport(UIKit) && os(iOS)
   import SwiftUI
 
+  @available(*, deprecated, message: "Each app has one Build entry: BugKitBuildView")
   public struct BugKitUpdatesView: View {
+    private let list: UpdatesList
+
+    /// `cockpit`: the Cockpit's base URL (the app's own setting); nil shows "Can't reach the Cockpit".
+    /// `about`: merges About into this page, for an app that wants one page rather than two: the update first, then
+    /// About's rows and `extraRows` in place of "This build". Without it `extraRows` are not shown.
+    /// `caution` (story 110): its sentence stands above the Install buttons.
+    public init(
+      cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
+      load: @escaping @Sendable (URL) async throws -> Data = BugKitUpdates.urlSessionLoad,
+      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = [], caution: BugKitInstallCaution? = nil
+    ) {
+      list = UpdatesList(
+        cockpit: cockpit, running: running, logger: logger, load: load, about: about, extraRows: extraRows,
+        caution: caution)
+    }
+
+    public var body: some View { list }
+  }
+
+  /// The old Updates page, which the banner opens in an app without a Build entry.
+  struct UpdatesList: View {
     private let cockpit: URL?
     private let running: BugKitRunningBuild
     private let logger: BugLogger?
@@ -22,14 +44,10 @@
     /// Why no build may be installed now (story 103); nil when nothing is busy.
     @State private var waitLine: String?
 
-    /// `cockpit`: the Cockpit's base URL (the app's own setting); nil shows "Can't reach the Cockpit".
-    /// `about`: merges About into this page, for an app that wants one page rather than two: the update first, then
-    /// About's rows and `extraRows` in place of "This build". Without it `extraRows` are not shown.
-    /// `caution` (story 110): its sentence stands above the Install buttons.
-    public init(
-      cockpit: URL?, running: BugKitRunningBuild = BugKitRunningBuild(), logger: BugLogger? = nil,
+    init(
+      cockpit: URL?, running: BugKitRunningBuild, logger: BugLogger?,
       load: @escaping @Sendable (URL) async throws -> Data = BugKitUpdates.urlSessionLoad,
-      about: BugKitAboutInfo? = nil, extraRows: [BugKitAboutRow] = [], caution: BugKitInstallCaution? = nil
+      about: BugKitAboutInfo?, extraRows: [BugKitAboutRow], caution: BugKitInstallCaution?
     ) {
       self.cockpit = cockpit; self.running = running; self.logger = logger; self.load = load
       self.about = about; self.extraRows = extraRows; self.caution = caution
@@ -39,7 +57,7 @@
       BugKitUpdateMonitor(cockpit: cockpit, running: running, load: load)
     }
 
-    public var body: some View {
+    var body: some View {
       List {
         ForEach(BugKitUpdatesPage.parts(withAbout: about != nil), id: \.self) { part($0) }
       }
@@ -266,6 +284,7 @@
   }
 
   /// Place inside a Settings NavigationStack. When you pass `about`, this link replaces `BugKitAboutLink`.
+  @available(*, deprecated, message: "Each app has one Build entry: BugKitBuildLink")
   public struct BugKitUpdatesLink: View {
     private let cockpit: URL?
     private let running: BugKitRunningBuild

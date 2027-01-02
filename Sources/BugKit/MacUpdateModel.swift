@@ -179,6 +179,7 @@
     }
 
     /// "Restart to Update…", for a menu; it stays after the banner is closed. Nil when there is nothing to restart into.
+    @available(*, deprecated, message: "Each app has one Build entry: BugKitBuildMenuItem or buildMenuItem()")
     public var menuTitle: String? {
       guard let running, let inPlace else { return nil }
       return BugKitMacUpdate.words(running: running, inPlace: inPlace)?.menu
@@ -236,6 +237,7 @@
     enum Source: String { case banner, menu, build, idle }
 
     /// The menu's *Restart to Update…*.
+    @available(*, deprecated, message: "Each app has one Build entry: BugKitBuildMenuItem or buildMenuItem()")
     public func pressMenu() {
       guard let key = inPlace?.key else { return }
       press(from: .menu, offeredKey: key)
