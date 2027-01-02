@@ -71,8 +71,14 @@ public struct BugKitAboutRow: Equatable, Sendable {
   import SwiftUI
 
   /// A shared About destination for iOS, macOS and watchOS Settings.
-  @available(iOS, deprecated: 17.0, message: "Each app has one Build entry: BugKitBuildView, or BugKitBuildMenuItem on the Mac")
-  @available(macOS, deprecated: 14.0, message: "Each app has one Build entry: BugKitBuildView, or BugKitBuildMenuItem on the Mac")
+  @available(
+    iOS, deprecated: 17.0,
+    message: "Each app has one Build entry: BugKitBuildView, on the Mac BugKitBuildMenuItem"
+  )
+  @available(
+    macOS, deprecated: 14.0,
+    message: "Each app has one Build entry: BugKitBuildView, on the Mac BugKitBuildMenuItem"
+  )
   public struct BugKitAboutView: View {
     private let info: BugKitAboutInfo
     private let extraRows: [BugKitAboutRow]
@@ -122,8 +128,14 @@ public struct BugKitAboutRow: Equatable, Sendable {
   }
 
   /// Place inside a Settings NavigationStack to use the common label and destination.
-  @available(iOS, deprecated: 17.0, message: "Each app has one Build entry: BugKitBuildLink, or BugKitBuildMenuItem on the Mac")
-  @available(macOS, deprecated: 14.0, message: "Each app has one Build entry: BugKitBuildLink, or BugKitBuildMenuItem on the Mac")
+  @available(
+    iOS, deprecated: 17.0,
+    message: "Each app has one Build entry: BugKitBuildLink, on the Mac BugKitBuildMenuItem"
+  )
+  @available(
+    macOS, deprecated: 14.0,
+    message: "Each app has one Build entry: BugKitBuildLink, on the Mac BugKitBuildMenuItem"
+  )
   public struct BugKitAboutLink: View {
     private let info: BugKitAboutInfo
     private let extraRows: [BugKitAboutRow]

@@ -123,7 +123,8 @@ def test_leaves_alone(tmp_path, path, text):
 
 @pytest.mark.parametrize("text, says", [
     ("@main @MainActor\nstruct Demo: App {}\n", "App.swift:1: no Build entry: iPhone and iPad"),
-    ("@main\nclass AppDelegate: UIResponder, UIApplicationDelegate {}\n", "App.swift:1: no Build entry: iPhone and iPad"),
+    ("@main\nclass AppDelegate: UIResponder, UIApplicationDelegate {}\n",
+     "App.swift:1: no Build entry: iPhone and iPad"),
     ("@main\nfinal class AppDelegate: NSObject, NSApplicationDelegate {}\n", "App.swift:1: no Build entry: Mac"),
     ("struct Settings: View {}\n", "no app entry point found"),
     (None, "no Swift file found"),
@@ -143,6 +144,34 @@ def test_a_catalyst_app_needs_its_mac_entry_too(tmp_path):
     phone = {n: t for n, t in GOOD.items() if n.startswith("iOS")}
     code, out = run(checkout(tmp_path / "demo", {**phone, "project.yml": "    SUPPORTS_MACCATALYST: YES\n"}))
     assert code == 1 and "no Build entry: Mac" in out and "macOS's own About stays" in out, out
+
+
+def test_a_catalyst_app_with_mac_names_needs_its_iphone_entry_too(tmp_path):
+    app = MAC_APP.replace("import AppKit\n", "")
+    app = app.replace('    MenuBarExtra { MenuBarMenu() } label: { Text("Demo") }\n', "")
+    app = app.replace("Window(", "WindowGroup(")
+    code, out = run(checkout(tmp_path / "demo", {"App.swift": app, "project.yml": "    SUPPORTS_MACCATALYST: YES\n"}))
+    assert code == 1 and "App.swift:2: no Build entry: iPhone and iPad" in out and "1 to fix" in out, out
+
+
+@pytest.mark.parametrize("scene", [
+    'Window("Demo", id: "main") { Home() }.commands { DemoCommands() }',
+    "WindowGroup { Home() }.commands { CommandGroup(replacing: .appInfo) { BugKitBuildMenuItem(updater) } }",
+])
+def test_a_mac_app_that_imports_only_swiftui_is_a_mac_app(tmp_path, scene):
+    app = f"import SwiftUI\n@main\nstruct Demo: App {{\n  var body: some Scene {{ {scene} }}\n}}\n"
+    commands = "CommandGroup(replacing: .appInfo) { BugKitBuildMenuItem(updater) }\n" if "DemoCommands" in scene else ""
+    code, out = run(checkout(tmp_path / "demo", {"App.swift": app, "Commands.swift": commands}))
+    assert code == 0 and "one Build entry" in out, out
+
+
+def test_an_appkit_app_may_have_it_in_two_menus(tmp_path):
+    files = {"main.swift": "import AppKit\nNSApplication.shared.run()\n",
+             "Menus.swift": "appMenu.addItem(updater.buildMenuItem())\nstatusMenu.addItem(updater.buildMenuItem())\n"}
+    code, out = run(checkout(tmp_path / "demo", files))
+    assert code == 0 and "one Build entry" in out, out
+    code, out = run(checkout(tmp_path / "demo", {"More.swift": "dockMenu.addItem(updater.buildMenuItem())\n"}))
+    assert code == 1 and "More.swift:1: second Build entry: Mac: the first is Menus.swift:1" in out, out
 
 
 def test_all_reads_origins_main_and_finds_what_the_list_misses(tmp_path):

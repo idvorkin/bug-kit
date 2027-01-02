@@ -5,9 +5,9 @@
 """Says where an app shows its build more than once: each app has one Build entry per platform (docs/app-checklist.md).
 
   check-build-entry [folder]                  the app checkout as it is on disk (default: this folder), for its own lint
-  check-build-entry --all                     every app in ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG), each fetched and
-                                              read on origin's main; then the repositories beside them that use BugKit
-                                              and are not in that list
+  check-build-entry --all                     every app in ~/.config/bug-kit/apps.json (BUG_KIT_CONFIG), each fetched
+                                              and read on origin's main; then the repositories beside them that use
+                                              BugKit and are not in that list
   check-build-entry --all --repo NAME=FOLDER  reads that app from another checkout, as for one the list
                                               names no repository for; repeat for more
 
@@ -20,10 +20,11 @@ It names, with file and line:
 It also fails an app in which it finds no Swift file or no app entry point.
 
 BugKit's "Build N is ready" banner and the home screen's WhatsNewRow stay, so they are not named. Previews and tests are
-read for old BugKit names only. A watch app keeps BugKitAboutLink and BugKitAboutView. It reads text, not types: an item whose title comes from a variable is not seen.
+read for old BugKit names only. A watch app keeps BugKitAboutLink and BugKitAboutView. It reads text, not types: an item
+whose title comes from a variable is not seen.
 
-Exit 0 when every app has one entry or is a known exception, 1 when something was named or an app could not be read, 2 on
-bad arguments.
+Exit 0 when every app has one entry or is a known exception, 1 when something was named or an app could not be read, 2
+on bad arguments.
 """
 
 import argparse
@@ -67,7 +68,8 @@ WATCH_KEEPS = ("BugKitAboutLink", "BugKitAboutView")
 ABOUT_PANEL = re.compile(r"\borderFrontStandardAboutPanel\b")
 STRING = r'"((?:\\.|[^"\\\n])*)"'
 # A view, a menu item or an app's own row whose title is a literal: Button("…"), SettingsRow(title: "…"), add("…").
-TITLED = re.compile(r"\b((?:[A-Z]\w*)?(?:Button|Row|Item|Link|Label)|Text|LabeledContent|add|keyed)\s*\(\s*(?:(?:title|titleKey)\s*:\s*)?" + STRING
+TITLED = re.compile(r"\b((?:[A-Z]\w*)?(?:Button|Row|Item|Link|Label)|Text|LabeledContent|add|keyed)"
+                    r"\s*\(\s*(?:(?:title|titleKey)\s*:\s*)?" + STRING
                     + r"|\.(accessibilityLabel)\s*\(\s*(?:Text\s*\(\s*)?" + STRING)
 # Capitalized, as a title is: a list of keys says "restart to update" in lower case.
 RESTART = re.compile(r'"(Restart to [Uu]pdate(?:…|\.\.\.)?)"')
@@ -75,7 +77,8 @@ OWN_ITEM = re.compile(r"about(?: / version| and updates| this app)?|updates|chec
                       r"|restart to update|what's new|everything new this month|release notes|github"
                       r"|(?:view on|repository on|source on) github")
 BUILD_ROW = re.compile(r"version|app version|build|build number|commit|branch|built|(?:version|build|commit):? *\\\(.*")
-BUILD_VALUE = re.compile(r"\b(?:Text|LabeledContent)\s*\([^\n]*\b(CFBundleShortVersionString|CFBundleVersion|BugKitCommit)\b")
+BUILD_VALUE = re.compile(r"\b(?:Text|LabeledContent)\s*\([^\n]*"
+                         r"\b(CFBundleShortVersionString|CFBundleVersion|BugKitCommit)\b")
 IOS_ENTRY = re.compile(r"\bBugKitBuild(?:Link|View)\s*\(")
 MAC_ENTRY = re.compile(r"\bBugKitBuildMenuItem\s*\(|\.buildMenuItem\s*\(")
 APP_MENU = re.compile(r"\bCommandGroup\s*\(\s*(replacing|after|before)\s*:\s*\.appInfo\s*\)")
@@ -83,7 +86,8 @@ PREVIEW = re.compile(r"#Preview\b|\bstruct\s+\w+\s*:\s*PreviewProvider\b")
 MAIN = r"@main\s+(?:@?[\w.]+(?:\([^)]*\))?\s+)*"
 SWIFTUI_APP = re.compile(MAIN + r"struct\s+\w+\s*:[^{]*\bApp\b")
 DELEGATE_APP = re.compile(MAIN + r"class\s+\w+\s*:[^{]*\b(?:NS|UI)ApplicationDelegate\b")
-MAC_CODE = re.compile(r"\bimport (?:AppKit|Cocoa)\b|\bNSApplication|\bMenuBarExtra\b|\b[bB]ugKitMacUpdate")
+MAC_CODE = re.compile(r"\bimport (?:AppKit|Cocoa)\b|\bNSApplication|\bMenuBarExtra\b|\bWindow\s*\("
+                      r"|\b[bB]ugKitMacUpdate|\bBugKitBuild(?:MenuItem|Window)\b|\.buildMenuItem\b")
 IOS_CODE = re.compile(r"\bimport UIKit\b|\bUIApplication|os\(iOS\)")
 TEST_PATH = re.compile(r"Tests?/|Tests?\.swift$")
 PREVIEW_PATH = re.compile(r"Previews?(?:/|\.swift$)")
@@ -132,7 +136,7 @@ class Source:
 
 def entry_points(sources: list[Source], catalyst: bool) -> dict[str, tuple[Source, int, bool]]:
     """Each platform's app: where it starts, and whether its menus are SwiftUI's. The one with the most code beside it,
-    when a repository has several."""
+    when a repository has several. A Catalyst project is on both, so its one app is also the other platform's."""
     found: dict[str, tuple[int, Source, int, bool]] = {}
     for source in sources:
         if source.test or NOT_THE_APP.search(source.path):
@@ -145,13 +149,15 @@ def entry_points(sources: list[Source], catalyst: bool) -> dict[str, tuple[Sourc
             continue
         folder = source.path.rpartition("/")[0]
         size = sum(other.path.startswith(folder) for other in sources)
-        mac = bool(MAC_CODE.search(source.bare))
-        platforms = {"Mac"} if mac else {"iPhone and iPad"} | ({"Mac"} if catalyst else set())
-        if mac and IOS_CODE.search(source.bare):
-            platforms.add("iPhone and iPad")
+        platforms = ["Mac"] if MAC_CODE.search(source.bare) else ["iPhone and iPad"]
+        if platforms == ["Mac"] and IOS_CODE.search(source.bare):
+            platforms.append("iPhone and iPad")
         for platform in platforms:
             if platform not in found or size > found[platform][0]:
                 found[platform] = (size, source, (app or kit).start(), bool(app))
+    if catalyst and found:
+        only = next(iter(found.values()))
+        found = {"iPhone and iPad": only, "Mac": only} | found
     return {platform: entry[1:] for platform, entry in found.items()}
 
 
@@ -195,11 +201,12 @@ def find(files: dict[str, str], catalyst: bool) -> list[Finding]:
             inside = any(group.start() < m.start() < end for group, end in groups)
             entries["Mac app menu" if inside else "Mac"].append((source, m.start()))
 
+    apps = entry_points(sources, catalyst)
+    appkit_menus = "Mac" in apps and not apps["Mac"][2]  # its app menu can't be told from its other menus
     for place, where in entries.items():
-        for source, at in where[1:]:
+        for source, at in where[2 if place == "Mac" and appkit_menus else 1:]:
             first = f"{where[0][0].path}:{where[0][0].line(where[0][1])}"
             found.append(Finding(source.path, source.line(at), "second Build entry", f"{place}: the first is {first}"))
-    apps = entry_points(sources, catalyst)
     if not apps:
         found.append(Finding("", 0, "no app entry point found" if sources else "no Swift file found",
                              "can't tell whether it has one Build entry"))
@@ -317,7 +324,8 @@ def uses_bugkit(repo: Path) -> bool:
         commit = main_commit(repo)
     except ValueError:
         return False
-    return subprocess.run(["git", "-C", str(repo), "grep", "-qE", "^ *import BugKit *$", commit, "--", "*.swift"], capture_output=True).returncode == 0
+    return subprocess.run(["git", "-C", str(repo), "grep", "-qE", "^ *import BugKit *$", commit, "--", "*.swift"],
+                          capture_output=True).returncode == 0
 
 
 def unlisted(listed: set[Path]) -> list[Path]:
