@@ -33,7 +33,7 @@ public struct BugKitBuildEntry: Sendable {
       whatsNew: whatsNew, reports: reports, caution: caution, logger: logger)
   }
 
-  /// For an app whose Cockpit address is its own setting: nil shows "Can't reach the Cockpit" on the page.
+  /// For an app whose Cockpit address is its own setting: nil shows "Can't reach the Engine" on the page.
   /// `rows`: the app's own, such as its model, under Details. `whatsNew`: this build's own list, the one it bundled
   /// unless given. `reports`: the device's own, so a change that fixed one says so.
   /// `caution` (story 110): said with Install.

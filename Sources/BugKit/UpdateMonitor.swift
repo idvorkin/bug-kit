@@ -292,10 +292,11 @@ public final class BugKitUpdateMonitor {
         fields["dismissed"] = .bool(isDismissed(found))
       }
     case .failure(let failure):
-      // The copyable error Updates shows, in the session log: a background check never shows one on screen.
+      // The error Updates shows, in the session log: a background check never shows one on screen. The log keeps the
+      // name Cockpit.
       let problem = failure.problem(build: running.buildLine)
       fields["status"] = .string("unreachable")
-      fields["error"] = .string(problem.message)
+      fields["error"] = .string("Can't reach the Cockpit")
       fields["context"] = .string(problem.context)
       fields["reason"] = .string(failure.reason)
       if let url = failure.url { fields["url"] = .string(url) }

@@ -146,16 +146,18 @@ request from one device and revoking a device, is Larry's. The link flow above s
     that is gone, the end after 20 minutes, `checkNow`, the return to the front, a cancel). Not yet run: a real
     suspension on a device.
   - Not yet run: a pairing against the live keyring, which needs an app to adopt it.
+  - The words an app shows, these and the send client's (story 060), say Engine where they said Cockpit. Host:
+    `CockpitPairingFlowTests` (`theWordsAppsShow`).
 
 #### Use Case:
 - **As** Igor
-- **I want to** tap *Pair with the Cockpit* and approve one card
+- **I want to** tap *Pair with the Engine* and approve one card
 - **so that** I never need a code from anyone to sign an app in
 
 #### Acceptance Criteria:
 - **Scenario:** Approve
-- **Given:** I tapped *Pair with the Cockpit*
-- **When:** the app shows *Waiting for you to approve on the Cockpit… code 4F2K* and I approve the card showing
+- **Given:** I tapped *Pair with the Engine*
+- **When:** the app shows *Waiting for you to approve on the Engine… code 4F2K* and I approve the card showing
   4F2K
 - **Then:** the app shows *Paired* within a few seconds and keeps the Cockpit's address for my other apps.
 
@@ -231,7 +233,7 @@ request from one device and revoking a device, is Larry's. The link flow above s
 - **Scenario:** A service refuses the key
 - **Given:** a service answered that the key is expired, revoked or unknown
 - **Then:**
-  - the app shows *Your Cockpit pairing expired, approve again?* and stops sending the key;
+  - the app shows *Your Engine pairing expired, approve again?* and stops sending the key;
   - it starts one new request on its own;
   - further refusals before a new key start no more.
 

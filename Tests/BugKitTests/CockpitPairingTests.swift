@@ -535,8 +535,13 @@ private func dumped(_ value: some Any) -> String {
 
   @Test func theWordsAppsShow() {
     #expect(
-      CockpitPairingStatus.waiting(code: "4F2K").message == "Waiting for you to approve on the Cockpit… code 4F2K")
-    #expect(CockpitPairingStatus.lapsed.message == "Your Cockpit pairing expired, approve again?")
+      CockpitPairingStatus.waiting(code: "4F2K").message == "Waiting for you to approve on the Engine… code 4F2K")
+    #expect(CockpitPairingStatus.lapsed.message == "Your Engine pairing expired, approve again?")
+    #expect(CockpitPairingStatus.unpaired.message == "Not paired with the Engine.")
+    #expect(
+      CockpitPairingError.badRequest("the Cockpit knows no such scope").message
+        == "The Engine refused the pairing request: the Engine knows no such scope")
+    #expect(CockpitStop.offline.message == "Can't reach the Engine. It will be sent when the Engine is back.")
     #expect(CockpitPairingStatus.unpaired.needsPairing)
     #expect(!CockpitPairingStatus.paired(until: morning).needsPairing)
   }

@@ -1,5 +1,5 @@
 //  Updates (story 035, #151): the shared screen. Up to date, or newer builds with Install for the newest and what
-//  each newer build added; "Can't reach the Cockpit" with a copyable error when the list can't be read. iOS only:
+//  each newer build added; "Can't reach the Engine" with a copyable error when the list can't be read. iOS only:
 //  an over-the-air install (`itms-services://`) exists only there.
 
 #if canImport(UIKit) && os(iOS)
@@ -9,7 +9,7 @@
   public struct BugKitUpdatesView: View {
     private let list: UpdatesList
 
-    /// `cockpit`: the Cockpit's base URL (the app's own setting); nil shows "Can't reach the Cockpit".
+    /// `cockpit`: the Cockpit's base URL (the app's own setting); nil shows "Can't reach the Engine".
     /// `about`: merges About into this page, for an app that wants one page rather than two: the update first, then
     /// About's rows and `extraRows` in place of "This build". Without it `extraRows` are not shown.
     /// `caution` (story 110): its sentence stands above the Install buttons.
@@ -106,7 +106,7 @@
         case nil:
           Section {
             HStack {
-              ProgressView(); Text("Checking the Cockpit…")
+              ProgressView(); Text("Checking the Engine…")
             }
           }
         case .failure(let failure)?:
@@ -136,11 +136,11 @@
       case .behind(let newer):
         Section {
           Label(
-            newer.count == 1 ? "A newer build is on the Cockpit" : "\(newer.count) newer builds are on the Cockpit",
+            newer.count == 1 ? "A newer build is on the Engine" : "\(newer.count) newer builds are on the Engine",
             systemImage: "arrow.down.circle"
           )
           .accessibilityIdentifier("bugkit-updates-behind")
-          Text("The Cockpit keeps one build a day for a week, so this counts kept builds, not commits.")
+          Text("The Engine keeps one build a day for a week, so this counts kept builds, not commits.")
             .font(.caption).foregroundStyle(.secondary)
           installNewest(newer, index: index)
         }
@@ -152,28 +152,28 @@
               Text("This is a branch build. Updates offers main's builds only.")
             } else {
               Text(
-                "This build isn't one of main's builds on the Cockpit (a local or branch build, or older than its page keeps)."
+                "This build isn't one of main's builds on the Engine (a local or branch build, or older than its page keeps)."
               )
             }
           }
           .accessibilityIdentifier("bugkit-updates-not-listed")
           installNewest(builds, index: index)
         }
-        buildList(builds, title: "Builds on the Cockpit", index: index)
+        buildList(builds, title: "Builds on the Engine", index: index)
       case .cantCompare(let builds):
         Section {
           Text(LocalizedStringKey(BugKitUpdatesPage.comparisonLine(running: running, index: index)))
             .accessibilityIdentifier("bugkit-updates-cant-compare")
           installNewest(builds, index: index)
         }
-        buildList(builds, title: "Builds on the Cockpit", index: index)
+        buildList(builds, title: "Builds on the Engine", index: index)
       case .noBuilds:
         Section {
           Group {
             if BugKitUpdates.onlyBranchBuilds(running: running, index: index) {
-              Text("The Cockpit has only branch builds of this app; Updates offers main's builds only.")
+              Text("The Engine has only branch builds of this app; Updates offers main's builds only.")
             } else {
-              Text("The Cockpit has no builds of this app.")
+              Text("The Engine has no builds of this app.")
             }
           }
           .accessibilityIdentifier("bugkit-updates-no-builds")
