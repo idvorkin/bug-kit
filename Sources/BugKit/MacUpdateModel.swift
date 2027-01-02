@@ -22,7 +22,8 @@
     /// Something else that holds a restart by itself, as one word for the log; nil for nothing.
     public var holds: () -> String? = { nil }
     /// The app opens its windows as they were by itself. Without it, an app with several windows, one in the Dock, one
-    /// in full screen or none restarts only when pressed. (An app that lives in the menu bar needs no window.)
+    /// in full screen or none restarts only when pressed. (An app that lives in the menu bar needs no window,
+    /// and the Build window doesn't count.)
     public var keepsWindows = false
     /// Brings up a window, for a menu press with none (a Catalyst app can show a question only in one).
     public var showWindow: () -> Void = {}

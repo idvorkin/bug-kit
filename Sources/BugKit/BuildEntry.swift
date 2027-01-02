@@ -11,7 +11,7 @@ public struct BugKitLicence: Equatable, Sendable {
 }
 
 /// One value for `BugKitBuildLink`, `BugKitBuildView` and `.bugKitUpdates(_:)`, so that all three name the same builds
-/// and open the same page.
+/// and open the same page. On a Mac, `BugKitMacUpdater` takes it for the Build window.
 public struct BugKitBuildEntry: Sendable {
   public let cockpit: URL?
   public let running: BugKitRunningBuild

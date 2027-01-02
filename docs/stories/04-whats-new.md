@@ -665,7 +665,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** A newer build is in place
 - **Given:** the helper (story 107) put build N in the app's place in Applications while the app runs
 - **When:** the app comes to the front, or a minute has passed
-- **Then:** a banner says "Build N is ready" with *What's new* (of build N), *Restart to update* and a close button, and the app's menu has *Restart to Update…*
+- **Then:** a banner says "Build N is ready" with *What's new* (of build N), *Restart to update* and a close button, and the app's Build item says it too (an app with the older menu item has *Restart to Update…*)
 - **And when:** I close the banner
 - **Then:** it stays away for that build, also after a relaunch; the menu item stays, and a later build shows again
 
@@ -689,6 +689,8 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Scenario:** A press
 - **When:** I press *Restart to update*
 - **Then:** the app saves, opens the new build, and quits once that one is open
+- **And if:** another build took the place of the one shown before I pressed
+- **Then:** it doesn't restart; it shows that build and waits for another press
 - **And if:** the build in place changes while the app saves
 - **Then:** it cancels that attempt without opening a copy or counting a try, and refreshes the banner
 - **And given:** a screen with something half-written is open
@@ -722,7 +724,7 @@ Part of the [BugKit stories](README.md). What's new was built in Context Grabber
 - **Then:** it doesn't restart, however long the Mac is untouched
 
 - **Scenario:** In doubt it stays
-- **Given:** a screen or dialog is open, the app has no window, several, or one in the Dock, full screen or on another desktop, or the build in place is not a newer one
+- **Given:** a screen or dialog is open, the app has no window, several, or one in the Dock, full screen or on another desktop (the Build window doesn't count), or the build in place is not a newer one
 - **Then:** it doesn't restart by itself; the banner stays
 - **And given:** the app restores its own windows and sets `options.keepsWindows`
 - **Then:** the window arrangement alone can allow a restart, subject to the same checks for open screens and busy work

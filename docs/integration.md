@@ -1111,7 +1111,7 @@ Cockpit address clears the page's result.
   local changes and no stamp shows "Unknown".
 - `BugKitBuildView(build)` is the page alone, for an app that opens it from a button. Give it a `NavigationStack`.
 - `BugKitBuildLink` and `BugKitBuildView` are for iOS only, not Mac Catalyst. `BugKitBuildEntry` and `.bugKitUpdates(_:)`
-  compile everywhere.
+  compile everywhere. A Mac app gives the entry to [its updater](#mac-apps-that-update-themselves).
 
 For UI tests: the row is `bugkit-build-link`, the newest build's Install `bugkit-updates-install-newest`, another kept
 build's `bugkit-updates-install-<name>`, and the folded row `bugkit-build-details`.
@@ -1124,8 +1124,8 @@ Requires BugKit 0.3.3 or later (pin up to the next minor from 0.4.13, as in [Clo
 in a Settings `List` or `Form` inside the app's `NavigationStack`. It opens the
 shared `BugKitAboutView`: app name, version (build), short commit linked to GitHub, and repository link.
 The same view supports iOS, macOS and watchOS. For a custom navigation label or a sheet, present
-`BugKitAboutView()` directly; give a Mac sheet/window its usual size. On iOS, you can also
-use [one Build entry](#one-build-entry-on-iphone-and-ipad) in its place.
+`BugKitAboutView()` directly; give a Mac sheet/window its usual size. In its place you can
+use one Build entry: [iPhone and iPad](#one-build-entry-on-iphone-and-ipad), [Mac](#mac-apps-that-update-themselves).
 
 The metadata comes from the **built app's Info.plist**, not the BugKit package or runtime git. Reuse
 `BugKitCommit` from report setup above, and add `BugKitRepositoryURL` containing the app's HTTPS GitHub
@@ -1458,7 +1458,8 @@ Before an app turns it on:
 
 Create the updater at launch. It reports busy work and starts watching even without a window. The modifier and the types exist in Mac builds
 only, so a root view shared with iOS wraps the line in `#if targetEnvironment(macCatalyst)`. Outside Applications the
-updater does nothing, so a copy run from Xcode or a test never restarts; `options.hook`
+updater never looks or restarts, so in a copy run from Xcode or a test the Build window shows that build and says that
+only the copy in Applications updates itself; `options.hook`
 (`BugKitMacUpdate.Hook.allowed`) lets a debug copy with another bundle id try it on its own bundle.
 
 See the [Mac update records](report-format.md#mac-update-records) for the session log fields.
